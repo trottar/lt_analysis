@@ -1422,3 +1422,59 @@ operational approval remains withdrawn, and the abandoned isolated repair
 contract remains inactive. Work prepares the specification. Codex implements
 only the independently reviewed contract. No source change, publication,
 farm execution or diamond implementation was authorized for this memory update.
+
+### November 25 minimal fourth-channel local implementation
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING. The bounded
+[contract](../../../kaonlt_ksigma0_minimal_channel_task_contract.md) replaces the
+isolated Sigma execution/approval protocol with RUN_SIGMA0 (default false), the
+ordinary background launcher and the native run_simc_tree owner. Preparation
+stages the pinned archive/model and one dedicated tree from committed SIMC
+objects; the launcher serializes that tree across the selected high/low settings.
+Native CTP, generator, converter, reconstruction and lossless output checks fail
+closed; only the launcher's final fresh-arrival check records completion.
+
+SOURCE VERIFIED: focused local fixtures cover high/low and mixed launches,
+physical aliases, invalid selection/overlap, internal native CTP links, failed
+stages and missing/stale products, unchanged legacy routing, signed Weight,
+ordered membership, Sumw2 and Float_t phi endpoints. The local pinned SIMC Git
+export/native CTP link target were checked. The optional real-archive test was
+not run because its external path was not configured. No farm, ROOT/PyROOT,
+genuine generated-event, production or scientific acceptance is established.
+The external Sigma consumer binding remains unchanged and unset by this code.
+Operational approval remains withdrawn. Independent actual-diff review is NEXT;
+user publication and pushed-state review precede any farm-validation decision.
+
+### November 28 bounded Sigma integration corrections
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING under the existing minimal-channel
+contract. The prior local checks missed two integration boundaries. The launcher
+now resolves and validates the physical Sigma output/log destinations against
+their facility role roots and protected SIMC trees before locking, preparation
+or link writes; legitimate facility aliases are retained. First-use preparation
+uses the configured compatible Git source, or a temporary clone of the existing
+published SIMC ref when the installed source lacks the pin. It exports only the
+exact pinned commit and leaves the installed repository untouched.
+
+SOURCE VERIFIED: exactly two added regressions reproduced the previous failures
+and pass after correction. The relevant WSL module ran 29 tests: 28 passed, one
+existing optional original-archive skip. The published-ref transport is exercised
+through a local Git fixture; live network availability remains NOT VERIFIED.
+The native runner, including CTP build-success and archive-completeness checks,
+is byte-for-byte unchanged from the starting candidate. No farm, ROOT/PyROOT or
+scientific acceptance follows. Independent actual-diff review remains NEXT;
+operational approval remains withdrawn.
+
+### November 29 strict background-destination containment
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING. The destination admission now
+requires Sigma outputs and logs to be strictly beneath their respective resolved
+background roots and disjoint in both directions from all neutron/Delta/SIDIS
+output and log destinations, including disabled channels. Physical facility
+aliases remain valid. These checks precede locking, preparation and link writes.
+The accepted provisioning correction, native runner/CTP checks and scientific
+inputs are unchanged. SOURCE VERIFIED: the existing destination regression now
+covers 25 subcases, including background escapes, root equality, every legacy
+channel with equality/descendant/ancestor overlap, and valid aliases. Each rejected
+case verifies an unchanged fixture filesystem. No new test method or contract
+was added; independent actual-diff review remains NEXT, without farm acceptance.

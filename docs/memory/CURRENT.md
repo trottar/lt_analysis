@@ -206,11 +206,11 @@ no strength is selected. None of these separate scopes defines the present NEXT.
 
 ## Next Action
 
-KSigma0 operational approval remains withdrawn. The user authorized a minimal
-fourth channel through existing background infrastructure.
-NEXT — Codex implementation of the reviewed minimal KSigma0 channel contract.
-Offline diamond remains BLOCKED on pre-diamond data, dummy and KLambda rows
-with existing weights. Its implementation contract stays parked.
+KSigma0: DEVELOPMENT COMPLETE, FARM VALIDATION PENDING (local checks only).
+NEXT — independent actual-diff review of the minimal channel; user publication
+and pushed-state review precede any farm-validation decision.
+Operational approval remains withdrawn. Offline diamond remains BLOCKED on
+pre-diamond data, dummy and KLambda rows with existing weights; contract parked.
 
 ## Success Criteria
 

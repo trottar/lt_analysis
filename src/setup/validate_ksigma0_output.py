@@ -11,9 +11,11 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 
 
 def require(ok, message):
@@ -163,14 +165,8 @@ def root_identity(ROOT):
     require(len(paths) == 1, 'PyROOT loaded core library unavailable/ambiguous')
     core = paths.pop()
     module = str(Path(ROOT.__file__).resolve(strict=True))
-    def sha(name):
-        h = hashlib.sha256()
-        with open(name, 'rb') as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b''):
-                h.update(block)
-        return h.hexdigest()
-    return {'version_int': int(ROOT.gROOT.GetVersionInt()), 'module': module,
-            'module_sha256': sha(module), 'core': core, 'core_sha256': sha(core)}
+    return {'version_int': int(ROOT.gROOT.GetVersionInt()), 'module': module, 'core': core}
+
 
 
 def validate_attempt(root, receipt):
@@ -188,10 +184,11 @@ def validate_attempt(root, receipt):
         result = check_rows(rows(raw, IMMUTABLE), rows(reconstructed, IMMUTABLE), stem)
         require(result['raw_entries'] == hist['Ncontribute'], 'converter/generator count mismatch')
         support = {n: [math.inf, -math.inf] for n in ('Q2', 'W', 't', 'phipq', 'missmass')}
+        phi_bound = f32(math.pi) if reconstructed.GetLeaf('phipq').GetTypeName() == 'Float_t' else math.pi
         for row in rows(reconstructed, REQUIRED):
             require(0 < row['Q2'] < 4 * (hist['Ebeam_MeV'] / 1000.) ** 2 and
                     0 < row['W'] < hist['Ebeam_MeV'] / 1000. + 0.938272 and
-                    row['t'] < 0 and -math.pi <= row['phipq'] <= math.pi and
+                    row['t'] < 0 and -phi_bound <= row['phipq'] <= phi_bound and
                     row['missmass'] > 0, 'incompatible kinematic coordinates/support')
             for axis in ('x', 'y'):
                 pos, slope = ('ssxfp', 'ssxpfp') if axis == 'x' else ('ssyfp', 'ssypfp')
@@ -218,7 +215,7 @@ def validate_attempt(root, receipt):
             copied_weights.append(copied['iter_weight'])
         require(math.fsum(w ** 2 for w in copied_weights) == result['sumw2_Weight'],
                 'identity Sumw2 mismatch')
-        result.update(histogram=hist, iter_weight_identity=True,
+        result.update(stem=stem, histogram=hist, iter_weight_identity=True,
                       units={'Q2': 'GeV^2', 't': 'signed GeV^2', 'W': 'GeV',
                              'missmass': 'GeV; kaon hypothesis 0.493677', 'phipq': 'radians'},
                       support=support,
@@ -231,19 +228,104 @@ def validate_attempt(root, receipt):
         raw_file.Close()
 
 
+def report(text):
+    matches = re.findall(r'^KSIGMA0_VALIDATOR=(.*)$', text, re.M)
+    require(len(matches) == 1, 'missing/ambiguous validator report')
+    return json.loads(matches[0])
+
+
+def runtime(probe, root, stem, prefix):
+    pyroot = report(probe.read_text())
+    prefix = prefix.resolve(strict=True)
+    for name in ('module', 'core'):
+        require(prefix in Path(pyroot[name]).resolve().parents, 'PyROOT outside active ROOT')
+    version = subprocess.check_output(['root-config', '--version'], text=True).strip()
+    parts = re.fullmatch(r'(\d+)\.(\d+)[/.](\d+)', version)
+    require(parts and pyroot['version_int'] == sum(int(v) * scale for v, scale in
+            zip(parts.groups(), (10000, 100, 1))), 'ROOT/PyROOT version mismatch')
+    expression = ('{ printf("KSIGMA0_VERSION=%d\\n", gROOT->GetVersionInt()); '
+                  'FILE *f=fopen("/proc/self/maps","r"); char b[4096]; '
+                  'while(f && fgets(b,sizeof(b),f)) if(strstr(b,"/libCore.so")) '
+                  'printf("KSIGMA0_MAP=%s",b); if(f) fclose(f); }')
+    output = subprocess.check_output(['root', '-n', '-l', '-b', '-q', '-e', expression], text=True)
+    require(re.findall(r'^KSIGMA0_VERSION=(\d+)$', output, re.M) == [str(pyroot['version_int'])],
+            'reconstruction ROOT version mismatch')
+    cores = {str(Path(line.split(None, 5)[5]).resolve()) for line in
+             re.findall(r'^KSIGMA0_MAP=(.*)$', output, re.M)}
+    require(cores == {pyroot['core']}, 'reconstruction ROOT/PyROOT core mismatch')
+    result = {'stem': stem, 'root_runtime': {'pyroot': pyroot}}
+    (root / 'runtime.json').write_text(json.dumps(result) + '\n')
+    return result
+
+
+def loader(root, log):
+    expected = json.loads((root / 'runtime.json').read_text())['root_runtime']['pyroot']['core']
+    output = log.read_text()
+    require(not re.search(r'=>\s*not found\b', output), 'converter dependency unavailable')
+    cores = re.findall(r'^\s*libCore\.so(?:\.[^\s]+)?\s+=>\s+(/.*?)\s+\(0x[0-9a-fA-F]+\)', output, re.M)
+    require(len(cores) == 1 and str(Path(cores[0]).resolve()) == expected,
+            'converter ROOT/PyROOT core mismatch')
+    return {'core': expected}
+
+
+def complete(root, stem):
+    """Launcher-only final arrival check; native child never accepts itself."""
+    started = root / 'started'
+    require(started.is_file(), 'missing invocation start marker')
+    for name in [stem + suffix for suffix in
+                 ('.root', '_recon.root', '_consumer.root', '.hist', '.gen', '.geni')] + ['validation.json']:
+        path = root / name
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0 and
+                path.stat().st_mtime_ns >= started.stat().st_mtime_ns, 'missing/stale arrival: ' + name)
+    result = json.loads((root / 'validation.json').read_text())
+    require(result['stem'] == stem and result['native_Weight_preserved'] is True and
+            result['iter_weight_identity'] is True and result['sumw2_Weight'] > 0 and
+            result['histogram'] == parse_hist((root / (stem + '.hist')).read_text()),
+            'inconsistent arrived validation')
+    receipt = {'state': 'checked', 'accepted_candidate': True, 'stem': stem,
+               'scientific_acceptance': False, 'consumer_binding_exported': False}
+    require(not (root / 'receipt.json').exists(), 'completion already recorded')
+    pending = root / 'receipt.pending'
+    with pending.open('x') as stream:
+        stream.write(json.dumps(receipt, sort_keys=True) + '\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+    pending.rename(root / 'receipt.json')
+    return receipt
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
     modes.add_parser('probe')
     validate = modes.add_parser('validate')
     validate.add_argument('root', type=Path)
+    active = modes.add_parser('runtime')
+    active.add_argument('probe', type=Path)
+    active.add_argument('root', type=Path)
+    active.add_argument('stem')
+    active.add_argument('prefix', type=Path)
+    linked = modes.add_parser('loader')
+    linked.add_argument('root', type=Path)
+    linked.add_argument('log', type=Path)
+    completed = modes.add_parser('complete')
+    completed.add_argument('root', type=Path)
+    completed.add_argument('stem')
     args = parser.parse_args()
     if args.mode == 'probe':
         import ROOT
         result = root_identity(ROOT)
+    elif args.mode == 'runtime':
+        result = runtime(args.probe, args.root, args.stem, args.prefix)
+    elif args.mode == 'loader':
+        result = loader(args.root, args.log)
+    elif args.mode == 'complete':
+        complete(args.root, args.stem)
+        return
     else:
-        receipt = json.loads((args.root / 'receipt.json').read_text())
-        result = validate_attempt(args.root, receipt)
+        context = json.loads((args.root / 'runtime.json').read_text())
+        result = validate_attempt(args.root, context)
+        (args.root / 'validation.json').write_text(json.dumps(result, sort_keys=True, allow_nan=False) + '\n')
     print('KSIGMA0_VALIDATOR=' + json.dumps(result, sort_keys=True, allow_nan=False))
 
 
