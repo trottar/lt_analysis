@@ -206,11 +206,10 @@ no strength is selected. None of these separate scopes defines the present NEXT.
 
 ## Next Action
 
-KSigma0: DEVELOPMENT COMPLETE, FARM VALIDATION PENDING (local checks only).
-NEXT — independent actual-diff review of the minimal channel; user publication
-and pushed-state review precede any farm-validation decision.
-Operational approval remains withdrawn. Offline diamond remains BLOCKED on
-pre-diamond data, dummy and KLambda rows with existing weights; contract parked.
+ChatGPT approved divergent KSigma0 output routing. Standard delivery is pending.
+NEXT — Recover and validate reported KSigma0 samples, starting with all five
+Q4p4W2p74 settings if present. Use the flat Sigma channel. Diamond remains
+BLOCKED on pre-diamond data, dummy and KLambda rows; its contract stays parked.
 
 ## Success Criteria
 

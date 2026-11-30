@@ -1478,3 +1478,38 @@ covers 25 subcases, including background escapes, root equality, every legacy
 channel with equality/descendant/ancestor overlap, and valid aliases. Each rejected
 case verifies an unchanged fixture filesystem. No new test method or contract
 was added; independent actual-diff review remains NEXT, without farm acceptance.
+
+### November 30 standard Sigma output delivery and sample recovery
+
+The user again requires the ordinary fourth-channel output convention. ChatGPT
+approved an unnecessary task-design divergence and missed it in source review.
+At published test `be3bb7342e3462f9ea83014b3755214d760921f7`, neutron, Delta and
+SIDIS use native OUTPUTS symlink routing. The Sigma launcher creates separate
+per-setting result directories and the runner copies products into them.
+This is ChatGPT's design and review failure. The prior accountability history
+and accepted source findings retain their scope.
+
+The user reports completed KΣ⁰ simulations in
+`background_samples/simc_gfortran/OUTPUTS/` and a farm HEAD matching the reviewed
+publication. The supplied destination listing showed five older Q3p0W3p14
+`.hist` files and no new per-setting directories or receipts. The expected
+Sigma log directory was reported absent. The exact invocation, generated file
+inventory, reaction/setting provenance and delivery sequence are unverified.
+The evidence establishes no attempted or failed copy. Preserve existing
+farm-local model modifications.
+
+The authorized correction is standard flat
+`background_samples/OUTPUTS/sigma0/` routing via the existing symlink machinery,
+with native Weight, normalization and the necessary kaon reconstruction and
+identity adapter. Inventory and verify the reported existing products before
+copying. Preserve originals and historical files. Existing events may be
+reconstructed or adapted only where genuinely needed and without regeneration.
+No inferred completion receipts or assumed setting count. Implementation and
+farm activities remain separate from this memory and contract handoff.
+
+The next scientific step is recovery and validation beginning with the five
+possible Q4p4W2p74 settings, using only the samples actually available and
+verified. Assess missing mass, accepted phase space and contamination beneath
+Lambda across the 15 canonical t parents before resuming the existing
+background-decomposition roadmap. No fit, subtraction, cut, normalization,
+cross-section or roadmap change was adopted.
