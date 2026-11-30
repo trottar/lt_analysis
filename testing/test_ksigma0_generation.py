@@ -358,6 +358,10 @@ class AdapterTests(unittest.TestCase):
                         self.assertTrue(result['iter_weight_identity'])
                         self.assertFalse(result['scientific_acceptance'])
                         self.assertEqual(result['sumw2_Weight'], 13.)
+                        files[str(root / 'OUTPUTS' / (stem + '.root'))] = files[str(root / 'recon_hcana' / (stem + '.root'))]
+                        files[str(root / 'OUTPUTS' / (stem + '_recon.root'))] = files[str(root / 'recon_hcana' / (stem + '_recon.root'))]
+                        flat = v.validate_attempt(root, {'stem': stem, 'root_runtime': {'pyroot': {'stub': True}}}, root / 'OUTPUTS')
+                        self.assertEqual(flat['sumw2_Weight'], result['sumw2_Weight'])
 
 
 class ShellTests(unittest.TestCase):
@@ -447,6 +451,7 @@ with open(os.environ['TRACE'],'a') as f: f.write('generator '+s+'\\n')
 if os.environ.get('FAIL_STAGE')=='generator': sys.exit(7)
 (r/'worksim'/(s+'.bin')).write_text('new binary')
 for ext in ('hist','gen','geni'): (r/'OUTPUTS'/(s+'.'+ext)).write_text('new '+ext)
+(r/'OUTPUTS'/(s+'_start_random_state.dat')).write_text('native random state')
 ''')
         executable(sigma / 'util/root_tree/make_root_tree', '''#!/usr/bin/env python3
 import os, pathlib, sys
@@ -486,14 +491,9 @@ if mode=='runtime':
     pathlib.Path(sys.argv[3],'stem').write_text(sys.argv[4])
 if mode=='validate':
     r=pathlib.Path(sys.argv[2]); s=(r/'stem').read_text()
-    (r/'OUTPUTS'/(s+'_consumer.root')).write_text('identity clone')
+    out=pathlib.Path(sys.argv[sys.argv.index('--output')+1])
+    (out/(s+'_consumer.root')).write_text('identity clone')
     if os.environ.get('FAIL_STAGE')!='missing-validation': (r/'validation.json').write_text('{"scientific_acceptance":false}')
-if mode=='complete':
-    r=pathlib.Path(sys.argv[2]); s=sys.argv[3]
-    for ext in ('.root','_recon.root','_consumer.root','.hist','.gen','.geni'):
-        assert (r/(s+ext)).stat().st_size>0
-    assert (r/'validation.json').stat().st_size>0
-    (r/'receipt.json').write_text('{"accepted_candidate":true}')
 print('KSIGMA0_VALIDATOR={}')
 ''')
         tools = Path(tmp) / 'tools'
@@ -554,23 +554,69 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
         return subprocess.run(['bash', root / 'background_samples/set_BackgroundInput.sh', epsilon, q2, '2p74'],
                               env=env, capture_output=True, text=True)
 
+    def write_launcher_config(self, root, sigma=None, *, sigma_only=False):
+        config = REPO / 'background_samples/background_samples.conf'
+        text = config.read_text().replace(
+            '/u/group/c-kaonlt/USERS/${USER}/simc_gfortran_tmp', str(root.parent / 'simc'))
+        if sigma_only:
+            for channel in ('NEUTRON', 'DELTA', 'SIDIS'):
+                text = text.replace(f'RUN_{channel}=true', f'RUN_{channel}=false')
+            text = text.replace('RUN_SIGMA0=false', 'RUN_SIGMA0=true')
+        if sigma is not None:
+            text = text.replace('KSIGMA0_BASE=""', f'KSIGMA0_BASE="{sigma}"')
+            archive = root.parent / 'colleague.zip'
+            text = text.replace('KSIGMA0_ARCHIVE=""', f'KSIGMA0_ARCHIVE="{archive}"')
+        (root / 'background_samples' / config.name).write_text(text)
+
+    def test_sourced_default_config_and_missing_sigma_roles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, sigma, _, env, trace = self.fixture(tmp)
+            self.write_launcher_config(root)
+            result = self.launch(root, env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            launches = trace.read_text()
+            self.assertEqual(launches.count('"production"'), 9)
+            self.assertNotIn('prepare', launches)
+            self.assertNotIn('generator Prod_', launches)
+            self.assertEqual((Path(tmp) / 'simc/OUTPUTS').resolve().name, 'sidis')
+            self.assertFalse((sigma / 'OUTPUTS').is_symlink())
+
+            self.write_launcher_config(root, sigma_only=True)
+            result = self.launch(root, env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('configure KSIGMA0_ARCHIVE and KSIGMA0_BASE', result.stderr)
+            self.assertEqual(trace.read_text(), launches)
+            self.assertFalse((sigma / 'OUTPUTS').is_symlink())
+
     def test_exact_high_low_alias_and_reused_tree(self):
         for epsilon, count in (('high', 3), ('low', 2)):
             with self.subTest(epsilon=epsilon), tempfile.TemporaryDirectory() as tmp:
                 root, sigma, volatile, env, trace = self.fixture(tmp)
                 alias = Path(tmp) / 'alias'
                 alias.symlink_to(sigma, target_is_directory=True)
-                conf = root / 'background_samples/background_samples.conf'
-                conf.write_text(conf.read_text().replace(str(sigma), str(alias)))
-                for _ in range(2):
+                self.write_launcher_config(root, alias, sigma_only=True)
+                for _ in range(1):
                     result = self.launch(root, env, epsilon)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 text = trace.read_text()
-                self.assertEqual(text.count('prepare\n'), 2)
-                self.assertEqual(text.count('generator Prod_'), count * 2)
-                self.assertEqual(text.count('"kaon", 0.493677)'), count * 2)
+                self.assertEqual(text.count('prepare\n'), 1)
+                self.assertNotIn('"production"', text)
+                self.assertEqual(text.count('generator Prod_'), count)
+                self.assertEqual(text.count('"kaon", 0.493677)'), count)
                 outputs = volatile / 'OUTPUT/Analysis/KaonLT/background_samples/sigma0'
-                self.assertEqual(len(list(outputs.glob('*/receipt.json'))), count * 2)
+                self.assertEqual(len(list(outputs.glob('*_consumer.root'))), count)
+                self.assertFalse(list(outputs.glob('*/')))
+                for stem in text.splitlines():
+                    if stem.startswith('generator Prod_'):
+                        name = stem.split()[1]
+                        for suffix in v.PRODUCT_SUFFIXES:
+                            self.assertTrue((outputs / (name + suffix)).is_file(), suffix)
+                self.assertEqual((sigma / 'OUTPUTS').resolve(), outputs)
+                prior = {p.name: p.read_bytes() for p in outputs.iterdir()}
+                result = self.launch(root, env, epsilon)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(prior, {p.name: p.read_bytes() for p in outputs.iterdir()})
+                self.assertEqual(trace.read_text().count('generator Prod_'), count)
                 self.assertTrue((sigma / 'CTP/O.Linux/Makefile').is_symlink())
                 self.assertFalse((root / 'background_samples/simc_gfortran').exists())
                 self.assertEqual((sigma / 'physics_iterate.f').read_text(), 'physics_iterate.f')
@@ -589,6 +635,39 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((root / 'background_samples/OUTPUTS').exists())
                 self.assertNotIn('generator Prod_', trace.read_text() if trace.exists() else '')
+
+    def test_flat_output_link_guard_and_all_product_collisions(self):
+        for case in ('correct-alias', 'wrong-link', 'nonempty', 'other-escape', *v.PRODUCT_SUFFIXES):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root, sigma, volatile, env, trace = self.fixture(tmp)
+                out = volatile / 'OUTPUT/Analysis/KaonLT/background_samples/sigma0'
+                out.mkdir(parents=True)
+                placeholder = sigma / 'OUTPUTS'
+                if case in ('correct-alias', 'wrong-link'):
+                    placeholder.rmdir()
+                    referent = out if case == 'correct-alias' else Path(tmp) / 'old-output'
+                    referent.mkdir(exist_ok=True)
+                    (referent / 'historical.hist').write_text('preserve')
+                    placeholder.symlink_to(referent, target_is_directory=True)
+                    original_link = os.readlink(placeholder)
+                elif case == 'nonempty':
+                    (placeholder / 'historical.hist').write_text('preserve')
+                elif case == 'other-escape':
+                    (sigma / 'escape').symlink_to(Path(tmp), target_is_directory=True)
+                else:
+                    stem = 'Prod_Coin_Q4p4W2p74right_highe'
+                    (out / (stem + case)).write_bytes(b'prior product')
+                result = self.launch(root, env)
+                if case in ('correct-alias', 'wrong-link'):
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((referent / 'historical.hist').read_text(), 'preserve')
+                    self.assertEqual(placeholder.resolve(), out)
+                    if case == 'correct-alias': self.assertEqual(os.readlink(placeholder), original_link)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('generator Prod_', trace.read_text() if trace.exists() else '')
+                    if case == 'nonempty': self.assertEqual((placeholder / 'historical.hist').read_text(), 'preserve')
+                    if case in v.PRODUCT_SUFFIXES: self.assertEqual((out / (stem + case)).read_bytes(), b'prior product')
 
     def test_sigma_output_and_log_physical_destinations_before_writes(self):
         cases = [(role, None, None, None) for role in
@@ -650,7 +729,7 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
                 result = self.launch(root, env)
                 if role == 'facility-aliases':
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertEqual(len(list(output.resolve().glob('*/receipt.json'))), 3)
+                    self.assertEqual(len(list(output.resolve().glob('*_consumer.root'))), 3)
                     self.assertEqual(len(list(logs.resolve().glob('*/generator.log'))), 3)
                     self.assertTrue(output.is_symlink() and logs.is_symlink() and (root / 'log').is_symlink())
                 else:
@@ -670,7 +749,7 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
             base = volatile / 'OUTPUT/Analysis/KaonLT/background_samples'
             for channel in ('neutron', 'delta', 'sidis'):
                 self.assertEqual(len(list((base / channel).glob('*.root'))), 3)
-            self.assertEqual(len(list((base / 'sigma0').glob('*/receipt.json'))), 3)
+            self.assertEqual(len(list((base / 'sigma0').glob('*_consumer.root'))), 3)
             simc = Path(tmp) / 'simc'
             self.assertEqual((simc / 'physics_iterate.f').read_text(), 'legacy model')
             self.assertEqual((simc / 'par.pl').read_text(), 'legacy parameters')
@@ -679,7 +758,7 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
 
     def test_native_failures_and_missing_products_never_complete(self):
         for stage in ('ctp-build', 'ctp-incomplete', 'build', 'generator', 'converter', 'missing-raw',
-                      'reconstruction', 'validate', 'missing-validation', 'complete'):
+                      'reconstruction', 'validate'):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
                 root, sigma, volatile, env, trace = self.fixture(tmp)
                 result = self.launch(root, {**env, 'FAIL_STAGE': stage})
@@ -745,27 +824,6 @@ class StagingTests(unittest.TestCase):
             subprocess.run(['make', '-C', root / 'CTP', 'O.Linux/Makefile'], check=True, capture_output=True)
             self.assertEqual(os.readlink(root / 'CTP/O.Linux/Makefile'), '../Makefile.Unix')
             p.safe_tree(root)
-
-    def test_final_arrival_receipt_rejects_missing_stale_or_mismatched_files(self):
-        for failure in (None, 'missing', 'stale', 'mismatch'):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                stem = 'Prod_Coin_Q4p4W2p74center_highe'
-                (root / 'started').touch()
-                for suffix in ('.root', '_recon.root', '_consumer.root', '.hist', '.gen', '.geni'):
-                    (root / (stem + suffix)).write_text(hist() if suffix == '.hist' else 'new')
-                result = dict(stem=stem, native_Weight_preserved=True, iter_weight_identity=True,
-                              sumw2_Weight=13, histogram=v.parse_hist(hist()))
-                if failure == 'missing': (root / (stem + '.root')).unlink()
-                if failure == 'stale': os.utime(root / (stem + '.hist'), ns=(1, 1))
-                if failure == 'mismatch': result['histogram']['normfac'] = 0
-                (root / 'validation.json').write_text(json.dumps(result))
-                if failure:
-                    with self.assertRaises(ValueError): v.complete(root, stem)
-                    self.assertFalse((root / 'receipt.json').exists())
-                else:
-                    self.assertTrue(v.complete(root, stem)['accepted_candidate'])
-                    with self.assertRaises(ValueError): v.complete(root, stem)
 
     def test_selection_and_contained_native_aliases(self):
         self.assertEqual(len(p.settings_for('high', '4p4', '2p74')[1]), 3)

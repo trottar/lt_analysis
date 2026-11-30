@@ -85,19 +85,26 @@ if [[ -f /site/12gev_phys/softenv.sh ]]; then
 fi
 # Sigma keeps the facility-selected installation coherent across all stages.
 if [[ "${3:-}" == "sigma0" ]]; then
-    [[ "$#" == 3 && "$2" == "kaon" && -n "${SIGMA_RESULT_DIR:-}" ]] || exit 1
+    [[ "$#" == 3 && "$2" == "kaon" && -n "${SIGMA_OUTPUT_PATH:-}" ]] || exit 1
     set -e -o pipefail
     STEM="$1"
     [[ "$STEM" =~ ^Prod_Coin_Q[0-9]p[0-9]W[0-9]p[0-9]{2}(left|right|center)_(lowe|highe)$ ]] || exit 1
-    python3 -B "${REPO_ROOT}/background_samples/prepare_ksigma0.py" guard --base "${SIMC_RUNTIME_PATH}"
+    python3 -B "${REPO_ROOT}/background_samples/prepare_ksigma0.py" guard --base "${SIMC_RUNTIME_PATH}" --output "${SIGMA_OUTPUT_PATH}"
     [[ -f "${SIMC_RUNTIME_PATH}/.kaonlt-sigma0.json" ]] || exit 1
+    [[ -L "${SIMC_RUNTIME_PATH}/OUTPUTS" && "$(resolve_physical_path "${SIMC_RUNTIME_PATH}/OUTPUTS")" == "$(resolve_physical_path "${SIGMA_OUTPUT_PATH}")" ]] || exit 1
+    # All native and derived names are exclusive; failed prior products survive.
+    for suffix in .root .hist .gen .geni _start_random_state.dat _recon.root _consumer.root; do
+        [[ ! -e "${SIGMA_OUTPUT_PATH}/${STEM}${suffix}" && ! -L "${SIGMA_OUTPUT_PATH}/${STEM}${suffix}" ]] || {
+            echo "ERROR: preserve existing Sigma product ${STEM}${suffix}" >&2; exit 1;
+        }
+    done
     JOB=$(mktemp -d "${SIMC_RUNTIME_PATH}/sigma0-job.XXXXXX")
     LOGS=$(mktemp -d "${SIMC_RUNTIME_LOG_DIR}/${STEM}.XXXXXX")
     echo "sigma0 ${STEM}: native stages; products ${JOB}; logs ${LOGS}"
     trap 'echo "Sigma stage failed; retained products ${JOB}; logs ${LOGS}" >&2' ERR
-    mkdir "${JOB}/worksim" "${JOB}/OUTPUTS" "${JOB}/recon_hcana"
+    mkdir "${JOB}/worksim" "${JOB}/recon_hcana"
     # Only internal dedicated-tree links are changed, under the launcher lock.
-    for name in worksim OUTPUTS; do
+    for name in worksim; do
         if [[ -L "${SIMC_RUNTIME_PATH}/${name}" ]]; then
             unlink "${SIMC_RUNTIME_PATH}/${name}"
         else
@@ -123,7 +130,7 @@ if [[ "${3:-}" == "sigma0" ]]; then
         "${LOGS}/root-probe.log" "${JOB}" "${STEM}" "${ROOTSYS}"
     # Use the native top-level rule: CTP's flags depend on recursive MAKELEVEL.
     stage ctp-build make -C "${SIMC_RUNTIME_PATH}" CTP/O.Linux/Linux/lib/libctp.a
-    python3 -B "${REPO_ROOT}/background_samples/prepare_ksigma0.py" guard --base "${SIMC_RUNTIME_PATH}"
+    python3 -B "${REPO_ROOT}/background_samples/prepare_ksigma0.py" guard --base "${SIMC_RUNTIME_PATH}" --output "${SIGMA_OUTPUT_PATH}"
     stage ctp-archive ar t "${SIMC_RUNTIME_PATH}/CTP/O.Linux/Linux/lib/libctp.a"
     for member in thTest thTestParse thTestExecute thHandlers thParm thUtils thLoad thGroup thReport \
         daVarRegister daVarRpcProc daVarHandlers daVarServ daVarRpc_svc daVarRpc_xdr daVarHashLib thTree; do
@@ -137,8 +144,8 @@ if [[ "${3:-}" == "sigma0" ]]; then
     [[ -x ./simc ]]
     stage generator ./simc <<< "${STEM}"
     fresh "${JOB}/worksim/${STEM}.bin"
-    fresh "${JOB}/OUTPUTS/${STEM}.hist"
-    for suffix in gen geni; do fresh "${JOB}/OUTPUTS/${STEM}.${suffix}"; done
+    fresh "${SIGMA_OUTPUT_PATH}/${STEM}.hist"
+    for suffix in gen geni; do fresh "${SIGMA_OUTPUT_PATH}/${STEM}.${suffix}"; done
     cd "${SIMC_RUNTIME_PATH}/util/root_tree"
     stage converter-clean make "ROOTSYS=${ROOTSYS}" clean
     stage converter-build make "ROOTSYS=${ROOTSYS}"
@@ -147,20 +154,16 @@ if [[ "${3:-}" == "sigma0" ]]; then
     python3 -B "${SCRIPT_DIR}/validate_ksigma0_output.py" loader "${JOB}" "${LOGS}/converter-loader.log"
     stage converter ./make_root_tree <<< "${STEM}"
     fresh "${JOB}/worksim/${STEM}.root"
-    cp "${JOB}/worksim/${STEM}.root" "${JOB}/recon_hcana/"
-    cp "${JOB}/OUTPUTS/${STEM}.hist" "${JOB}/recon_hcana/"
+    # Native OUTPUTS owns raw ROOT and sidecars; reconstruct at that location.
+    mv -n "${JOB}/worksim/${STEM}.root" "${SIMC_RUNTIME_PATH}/OUTPUTS/"
+    [[ ! -e "${JOB}/worksim/${STEM}.root" ]]
     cp "${SIMC_RUNTIME_PATH}/recon_hcana/recon_hcana."{C,h} "${JOB}/recon_hcana/"
-    cd "${JOB}/recon_hcana"
-    stage reconstruction root -n -q -l -b "recon_hcana.C(\"${STEM}\", \"kaon\", 0.493677)"
-    fresh "${JOB}/recon_hcana/${STEM}_recon.root"
-    stage validation python3 -B "${SCRIPT_DIR}/validate_ksigma0_output.py" validate "${JOB}"
-    fresh "${JOB}/OUTPUTS/${STEM}_consumer.root"
-    # The supplied destination is a new, empty directory created by the launcher.
-    [[ -d "${SIGMA_RESULT_DIR}" && "$(ls -A "${SIGMA_RESULT_DIR}")" == started ]]
-    cp "${JOB}/OUTPUTS/${STEM}"{.hist,.gen,.geni,_consumer.root} "${SIGMA_RESULT_DIR}/"
-    cp "${JOB}/recon_hcana/${STEM}"{.root,_recon.root} "${SIGMA_RESULT_DIR}/"
-    cp "${JOB}/validation.json" "${SIGMA_RESULT_DIR}/validation.json"
-    # No accepted child receipt: the launcher owns the final arrival check.
+    cd "${SIGMA_OUTPUT_PATH}"
+    stage reconstruction root -n -q -l -b "${JOB}/recon_hcana/recon_hcana.C(\"${STEM}\", \"kaon\", 0.493677)"
+    fresh "${SIGMA_OUTPUT_PATH}/${STEM}_recon.root"
+    stage validation python3 -B "${SCRIPT_DIR}/validate_ksigma0_output.py" validate "${JOB}" --output "${SIGMA_OUTPUT_PATH}"
+    fresh "${SIGMA_OUTPUT_PATH}/${STEM}_consumer.root"
+    # Completion is the checked ordinary flat product set; no arrival receipts.
     exit 0
 fi
 

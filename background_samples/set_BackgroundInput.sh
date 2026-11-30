@@ -43,6 +43,18 @@ sync_symlink() {
     local label="$3"
     local current_target=""
 
+    if [[ "${4:-}" == owned-empty && ( -e "${link_path}" || -L "${link_path}" ) ]]; then
+        [[ "$(stat -c %u -- "${link_path}")" == "$(id -u)" ]] || {
+            echo "ERROR: Sigma OUTPUTS is not owned by this user" >&2; return 1;
+        }
+        if [[ -L "${link_path}" && "$(resolve_physical_path "${link_path}")" == "$(resolve_physical_path "${target_path}")" ]]; then
+            return 0
+        fi
+        if [[ ! -L "${link_path}" ]]; then
+            rmdir -- "${link_path}" || { echo "ERROR: preserve nonempty Sigma OUTPUTS directory" >&2; return 1; }
+        fi
+    fi
+
     if [ -L "${link_path}" ]; then
         current_target=$(readlink "${link_path}")
         if [ "${current_target}" = "${target_path}" ] && [ -e "${link_path}" ]; then
@@ -321,9 +333,25 @@ if [[ " ${ACTIVE_BACKGROUNDS[*]} " == *" sigma0 "* ]]; then
     [[ ! -L "${SIGMA_PATH}.lock" ]] || { echo "ERROR: Sigma lock is an alias" >&2; exit 1; }
     exec {SIGMA_LOCK}<>"${SIGMA_PATH}.lock" || exit 1
     flock -x "${SIGMA_LOCK}" || exit 1
+    # Admit the complete selected batch before any setting can generate events.
+    for input_name in ${SIGMA_STEMS}; do
+        for suffix in .root .hist .gen .geni _start_random_state.dat _recon.root _consumer.root; do
+            [[ ! -e "${SIGMA_OUTPUT_PATH}/${input_name}${suffix}" && ! -L "${SIGMA_OUTPUT_PATH}/${input_name}${suffix}" ]] || {
+                echo "ERROR: preserve existing Sigma product ${input_name}${suffix}" >&2; exit 1;
+            }
+        done
+    done
+    # Existing owned Sigma trees may have an old link; never touch its referent.
+    if [[ -f "${SIGMA_PATH}/.kaonlt-sigma0.json" ]]; then
+        [[ -O "${SIGMA_PATH}" && -O "${SIGMA_PATH}/.kaonlt-sigma0.json" ]] || exit 1
+        mkdir -p "${SIGMA_OUTPUT_PATH}" || exit 1
+        sync_symlink "${SIGMA_PATH}/OUTPUTS" "${SIGMA_OUTPUT_PATH}/" "Sigma output" owned-empty || exit 1
+    fi
     python3 -B "${SCRIPT_DIR}/prepare_ksigma0.py" prepare --base "${SIGMA_PATH}" \
         --source "${KSIGMA0_SOURCE:-${SIMCPATH}}" --archive "${KSIGMA0_ARCHIVE}" \
-        --epsilon "${EPSILON}" --q2 "${Q2}" --w "${W}" || exit 1
+        --epsilon "${EPSILON}" --q2 "${Q2}" --w "${W}" --output "${SIGMA_OUTPUT_PATH}" || exit 1
+    mkdir -p "${SIGMA_OUTPUT_PATH}" || exit 1
+    sync_symlink "${SIGMA_PATH}/OUTPUTS" "${SIGMA_OUTPUT_PATH}/" "Sigma output" owned-empty || exit 1
 fi
 
 mkdir -p "${BACKGROUND_OUTPUT_BASE}" "${LTANAPATH}/log/background_samples"
@@ -354,7 +382,7 @@ if [[ " ${ACTIVE_BACKGROUNDS[*]} " =~ [[:space:]](neutron|delta|sidis)[[:space:]
 fi
 
 run_sigma_setting() {
-    local phi_setting input_name result_dir
+    local phi_setting input_name
     local selected=0 completed=0
     local output_dir="${SIGMA_OUTPUT_PATH}"
     local log_dir="${SIGMA_LOG_PATH}"
@@ -365,14 +393,10 @@ run_sigma_setting() {
             continue
         fi
         selected=$((selected + 1))
-        result_dir=$(mktemp -d "${output_dir}/${input_name}.XXXXXX") || return 1
-        touch "${result_dir}/started" || return 1
-        echo "Running sigma0 ${input_name}; results ${result_dir}; logs ${log_dir}"
+        echo "Running sigma0 ${input_name}; flat output ${output_dir}; logs ${log_dir}"
         if SIMC_OVERRIDE_PATH="${SIGMA_PATH}" SIMC_LOG_DIR="${log_dir}" \
-            SIGMA_RESULT_DIR="${result_dir}" "${LTANAPATH}/src/setup/run_simc_tree" \
-            "${input_name}" "kaon" "sigma0" &&
-            python3 -B "${LTANAPATH}/src/setup/validate_ksigma0_output.py" complete "${result_dir}" "${input_name}"; then
-            # Completion belongs to this final arrival check, never the child.
+            SIGMA_OUTPUT_PATH="${output_dir}" "${LTANAPATH}/src/setup/run_simc_tree" \
+            "${input_name}" "kaon" "sigma0"; then
             COMPLETED_RUNS+=("sigma0:${input_name}")
             completed=$((completed + 1))
         else

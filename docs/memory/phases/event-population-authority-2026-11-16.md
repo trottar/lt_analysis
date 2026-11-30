@@ -1513,3 +1513,38 @@ verified. Assess missing mass, accepted phase space and contamination beneath
 Lambda across the 15 canonical t parents before resuming the existing
 background-decomposition roadmap. No fit, subtraction, cut, normalization,
 cross-section or roadmap change was adopted.
+
+### November 30 farm configuration and reaction correction
+
+The user-supplied farm configuration has RUN_NEUTRON, RUN_DELTA and RUN_SIDIS
+true, RUN_SIGMA0 false, BACKGROUND_REACTION production, and empty KSIGMA0
+archive, base and source roles. The reported source OUTPUTS link resolves to
+the SIDIS channel, not the Sigma channel. All five inspected Q4p4W2p74
+normalization files have which_kaon=0 and proton recoil 938.272 MeV.
+Requested Ngen and Ncontribute are 500,000 at high epsilon and 200,000 at low.
+These inspected products are inadmissible as genuine KΣ⁰. The expected Sigma
+destination has historical normalization files only and the Sigma log directory
+was absent. The historical invocation and genuine Sigma availability elsewhere
+remain unverified. No copy failure or successful Sigma generation is inferred.
+
+ChatGPT and Codex failed to examine the actual operational configuration before
+approval and spent time developing recovery machinery for the wrong products.
+This is an assistant planning, execution-chain and review failure. Preserve
+the user's farm-local model modifications and accepted scientific decisions.
+The published ordinary launcher matches the observed legacy-only toggles.
+KΣ⁰ remains default-off and fails closed when enabled alone without its archive
+and dedicated tree. Correct configuration can select Sigma, but the published
+Sigma path still writes per-setting result directories instead of ordinary
+flat native OUTPUTS routing.
+
+Preserve the source-reviewed unpublished flat-delivery changes. Suspend the
+speculative unpublished recovery path and do not deliver inspected SIDIS files
+as Sigma. Neither local fixture tests nor recovery-copy mechanics establish
+sample reaction or provenance. The next scientific decision is whether genuine
+Sigma samples exist. Recover only verified existing samples without regenerating
+them. If unavailable, use the ordinary Sigma-only workflow after verified
+configuration, bounded flat-delivery review and pushed-state synchronization.
+The archive location is supplied privately; its farm presence and the dedicated
+Sigma tree are unverified. No new source/analysis change or farm run follows
+from this memory update. The scientific target remains genuine Q4p4W2p74
+missing-mass and acceptance distributions across five settings and 15 parents.

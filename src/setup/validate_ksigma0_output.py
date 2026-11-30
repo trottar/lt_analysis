@@ -11,10 +11,10 @@ import argparse
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import struct
+import sys
 import subprocess
 
 
@@ -169,16 +169,23 @@ def root_identity(ROOT):
 
 
 
-def validate_attempt(root, receipt):
-    import ROOT  # Actual facility runtime only. Local tests use deterministic stubs.
+def validate_attempt(root, receipt, output=None):
+    import ROOT
     require(root_identity(ROOT) == receipt['root_runtime']['pyroot'],
             'validator ROOT identity changed since pre-generation admission')
     stem = receipt['stem']
-    recon_dir = root / 'recon_hcana'
-    hist = parse_hist((root / 'OUTPUTS' / (stem + '.hist')).read_text())
-    raw_file, raw = open_tree(ROOT, recon_dir / (stem + '.root'))
-    recon_file, reconstructed = open_tree(ROOT, recon_dir / (stem + '_recon.root'))
-    candidate = root / 'OUTPUTS' / (stem + '_consumer.root')
+    recon = output if output is not None else root / 'recon_hcana'
+    output = output or root / 'OUTPUTS'
+    return validate_products(output / (stem + '.hist'), recon / (stem + '.root'),
+                             recon / (stem + '_recon.root'), output / (stem + '_consumer.root'), stem)
+
+
+def validate_products(hist_path, raw_path, recon_path, candidate, stem):
+    """Same event/weight checker for fresh flat delivery or existing products."""
+    import ROOT
+    hist = parse_hist(hist_path.read_text())
+    raw_file, raw = open_tree(ROOT, raw_path)
+    recon_file, reconstructed = open_tree(ROOT, recon_path)
     candidate_file = None
     try:
         result = check_rows(rows(raw, IMMUTABLE), rows(reconstructed, IMMUTABLE), stem)
@@ -268,30 +275,30 @@ def loader(root, log):
     return {'core': expected}
 
 
-def complete(root, stem):
-    """Launcher-only final arrival check; native child never accepts itself."""
-    started = root / 'started'
-    require(started.is_file(), 'missing invocation start marker')
-    for name in [stem + suffix for suffix in
-                 ('.root', '_recon.root', '_consumer.root', '.hist', '.gen', '.geni')] + ['validation.json']:
-        path = root / name
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0 and
-                path.stat().st_mtime_ns >= started.stat().st_mtime_ns, 'missing/stale arrival: ' + name)
-    result = json.loads((root / 'validation.json').read_text())
-    require(result['stem'] == stem and result['native_Weight_preserved'] is True and
-            result['iter_weight_identity'] is True and result['sumw2_Weight'] > 0 and
-            result['histogram'] == parse_hist((root / (stem + '.hist')).read_text()),
-            'inconsistent arrived validation')
-    receipt = {'state': 'checked', 'accepted_candidate': True, 'stem': stem,
-               'scientific_acceptance': False, 'consumer_binding_exported': False}
-    require(not (root / 'receipt.json').exists(), 'completion already recorded')
-    pending = root / 'receipt.pending'
-    with pending.open('x') as stream:
-        stream.write(json.dumps(receipt, sort_keys=True) + '\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    pending.rename(root / 'receipt.json')
-    return receipt
+NATIVE_SUFFIXES = ('.root', '.hist', '.gen', '.geni')
+PRODUCT_SUFFIXES = NATIVE_SUFFIXES + ('_start_random_state.dat', '_recon.root', '_consumer.root')
+
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def inventory(source, stem):
+    manifest = Path(__file__).resolve().parents[2] / 'background_samples/ksigma0_inputs_manifest.json'
+    require(stem in {s['canonical_stem'] for s in json.loads(manifest.read_text())['settings']},
+            'unknown canonical Sigma setting')
+    result = {}
+    for suffix in PRODUCT_SUFFIXES:
+        path = source / (stem + suffix)
+        if path.exists():
+            require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0,
+                    'invalid existing product: ' + str(path))
+            result[path.name] = file_hash(path)
+    return result
 
 
 def main():
@@ -300,6 +307,7 @@ def main():
     modes.add_parser('probe')
     validate = modes.add_parser('validate')
     validate.add_argument('root', type=Path)
+    validate.add_argument('--output', type=Path)
     active = modes.add_parser('runtime')
     active.add_argument('probe', type=Path)
     active.add_argument('root', type=Path)
@@ -308,9 +316,6 @@ def main():
     linked = modes.add_parser('loader')
     linked.add_argument('root', type=Path)
     linked.add_argument('log', type=Path)
-    completed = modes.add_parser('complete')
-    completed.add_argument('root', type=Path)
-    completed.add_argument('stem')
     args = parser.parse_args()
     if args.mode == 'probe':
         import ROOT
@@ -319,12 +324,13 @@ def main():
         result = runtime(args.probe, args.root, args.stem, args.prefix)
     elif args.mode == 'loader':
         result = loader(args.root, args.log)
-    elif args.mode == 'complete':
-        complete(args.root, args.stem)
-        return
     else:
         context = json.loads((args.root / 'runtime.json').read_text())
-        result = validate_attempt(args.root, context)
+        result = validate_attempt(args.root, context, args.output)
+        output = args.output or args.root / 'OUTPUTS'
+        result['products'] = inventory(output, context['stem'])
+        result['reconstruction_sources'] = {name: file_hash(args.root / 'recon_hcana' / name)
+                                            for name in ('recon_hcana.C', 'recon_hcana.h')}
         (args.root / 'validation.json').write_text(json.dumps(result, sort_keys=True, allow_nan=False) + '\n')
     print('KSIGMA0_VALIDATOR=' + json.dumps(result, sort_keys=True, allow_nan=False))
 

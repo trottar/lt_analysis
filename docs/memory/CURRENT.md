@@ -206,10 +206,10 @@ no strength is selected. None of these separate scopes defines the present NEXT.
 
 ## Next Action
 
-ChatGPT approved divergent KSigma0 output routing. Standard delivery is pending.
-NEXT — Recover and validate reported KSigma0 samples, starting with all five
-Q4p4W2p74 settings if present. Use the flat Sigma channel. Diamond remains
-BLOCKED on pre-diamond data, dummy and KLambda rows; its contract stays parked.
+ChatGPT/Codex missed the farm config. Inspected SIDIS files cannot supply KSigma0.
+NEXT — Establish genuine KSigma0 availability before recovery or generation.
+Speculative recovery is paused. Keep standard flat Sigma delivery.
+Diamond stays BLOCKED on pre-diamond data, dummy and KLambda rows; contract parked.
 
 ## Success Criteria
 

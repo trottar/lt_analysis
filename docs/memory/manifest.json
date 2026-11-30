@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 16315,
+      "bytes": 16313,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "cf03f8d6f7769bfb14ddea25a943c02d835006c6bc3391c09fa186fe9aa4d7db"
+      "sha256": "1fb279a316e77a83bd953c0dfd90b01cb5c6416d5896348428f3898edb8f14ec"
     },
     {
       "bytes": 11186,
@@ -1226,9 +1226,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 102193,
+      "bytes": 104524,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "439dc59e595932f9106175a1c275feb6b9c5cb9a346c066dc0e8c8a9c779cdea"
+      "sha256": "df04c509a781226f1e7cf3e393def936c12863b1166312c65995f1799f8ac948"
     },
     {
       "bytes": 23544,

@@ -158,10 +158,13 @@ def reconstruction_macro(raw, expected):
 
 
 
-def safe_tree(root):
+def safe_tree(root, output=None):
     """Allow internal native aliases (including CTP), reject escaping writes."""
     root = root.resolve()
     for path in root.rglob('*'):
+        if path == root / 'OUTPUTS' and path.is_symlink() and output is not None:
+            require(path.resolve() == output.resolve() and output.is_dir(), 'unadmitted OUTPUTS link')
+            continue
         require(contains(root, path.resolve()), 'escaping write target: ' + str(path))
         if path.is_file():
             require(path.stat().st_nlink == 1, 'shared hardlink: ' + str(path))
@@ -179,13 +182,13 @@ def writable(root, name):
     return path
 
 
-def provision(root, source):
+def provision(root, source, output=None):
     marker = root / '.kaonlt-sigma0.json'
     if marker.exists():
         require(json.loads(marker.read_text()) == {'commit': REFERENCE_COMMIT,
                 'channel': 'sigma0'}, 'incompatible Sigma tree')
         require(root.stat().st_uid == os.getuid(), 'Sigma tree owner mismatch')
-        safe_tree(root)
+        safe_tree(root, output)
         return
     require(not root.exists() or not any(root.iterdir()), 'not a Sigma-owned tree')
     # Git archive consumes the exact pin, including committed file modes/aliases.
@@ -239,13 +242,13 @@ def settings_for(epsilon, q2, w):
     return data, settings
 
 
-def prepare(root, source, archive, epsilon, q2, w):
+def prepare(root, source, archive, epsilon, q2, w, output=None):
     data, settings = settings_for(epsilon, q2, w)
     payloads = archive_payloads(archive, data)
-    provision(root, source)
+    provision(root, source, output)
     prefix = settings[0]['settings_member'].rsplit('/', 1)[0] + '/'
     mapping = {**STAGE, **{name: name for name in data['common_tables']}}
-    safe_tree(root)
+    safe_tree(root, output)
     for name, destination in mapping.items():
         raw = payloads[prefix + name]
         if name == 'recon_hcana.C':
@@ -273,18 +276,19 @@ def main(argv=None):
     parser.add_argument('--base', type=Path)
     parser.add_argument('--source', type=Path)
     parser.add_argument('--archive', type=Path)
+    parser.add_argument('--output', type=Path, help='admitted Sigma OUTPUTS target only')
     args = parser.parse_args(argv)
     require(not any(key.startswith('LT_BG_SIGMA0_') and value for key, value in os.environ.items()),
             'Sigma consumer bindings must remain unset during generation')
     if args.mode == 'select':
         _, settings = settings_for(args.epsilon, args.q2, args.w)
     elif args.mode == 'guard':
-        safe_tree(args.base.resolve())
+        safe_tree(args.base.resolve(), args.output)
         return 0
     else:
         require(args.base and args.source and args.archive, 'Sigma site configuration required')
         settings = prepare(args.base.resolve(), args.source.resolve(), args.archive.resolve(),
-                           args.epsilon, args.q2, args.w)
+                           args.epsilon, args.q2, args.w, args.output)
     for setting in settings:
         print(setting['canonical_stem'])
     return 0
