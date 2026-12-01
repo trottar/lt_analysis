@@ -314,6 +314,7 @@ class AdapterTests(unittest.TestCase):
         class File:
             def __init__(self, tree): self.tree = tree
             def IsZombie(self): return False
+            def TestBit(self, bit): return False
             def Get(self, name): return self.tree if name == 'h10' else None
             def Close(self): pass
         with tempfile.TemporaryDirectory() as tmp:
@@ -327,8 +328,16 @@ class AdapterTests(unittest.TestCase):
                 r = dict(r, **dict.fromkeys(set(v.REQUIRED) - set(r), 0.))
                 r.update(Q2=4.4, W=2.74, t=-0.5, missmass=1.19264, phipq=v.f32(math.pi))
                 after.append(r)
-            for failure in (None, 'missing-axis', 'wrong-units', 'lossy-copy'):
+            for failure in (None, 'signed-native', 'nonfinite-t', 'nonfinite-mm', 'wrong-detector',
+                            'missing-axis', 'wrong-units', 'lossy-copy'):
+                (root / 'OUTPUTS' / (stem + '_consumer.root')).unlink(missing_ok=True)
                 data = copy.deepcopy(after)
+                if failure == 'signed-native':
+                    data[0].update(t=0., missmass=0.)
+                    data[1].update(t=-101., missmass=-6.)  # extreme with in-window ssdelta
+                if failure == 'nonfinite-t': data[0]['t'] = math.inf
+                if failure == 'nonfinite-mm': data[0]['missmass'] = math.nan
+                if failure == 'wrong-detector': data[0]['phgcer_x_det'] = 99.
                 if failure == 'missing-axis':
                     del data[0]['phgcer_x_det']
                 if failure == 'wrong-units':
@@ -337,38 +346,422 @@ class AdapterTests(unittest.TestCase):
                          str(root / 'recon_hcana' / (stem + '_recon.root')): Tree(data)}
                 class ROOT:
                     class TFile:
+                        kRecovered = 1
                         @staticmethod
                         def Open(path, mode): return File(files[path])
                 def clone(ROOT, source, target):
                     copied = [dict(r, iter_weight=r['Weight']) for r in source.data]
                     if failure == 'lossy-copy':
                         copied[0]['iter_weight'] = 1.
+                    target.write_bytes(b'checked ROOT stub')
                     files[str(target)] = Tree(copied)
+                for path in files:
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).write_bytes(b'input ROOT stub')
                 parsed = v.parse_hist(hist())
                 parsed['Ncontribute'] = 3  # Explicit tiny ROOT stub; not generator evidence.
                 with self.subTest(failure=failure), patch.dict(sys.modules, {'ROOT': ROOT}), \
                         patch.object(v, 'parse_hist', return_value=parsed), \
                         patch.object(v, 'root_identity', return_value={'stub': True}), \
+                        patch.object(v, 'downstream_selection', side_effect=ValueError('fixture has no production context')), \
                         patch.object(v, 'clone_identity', side_effect=clone):
-                    if failure:
+                    if failure not in (None, 'signed-native'):
                         with self.assertRaises(ValueError):
                             v.validate_attempt(root, {'stem': stem, 'root_runtime': {'pyroot': {'stub': True}}})
+                        self.assertFalse((root / 'OUTPUTS' / (stem + '_consumer.root')).exists())
                     else:
                         result = v.validate_attempt(root, {'stem': stem, 'root_runtime': {'pyroot': {'stub': True}}})
                         self.assertTrue(result['iter_weight_identity'])
                         self.assertFalse(result['scientific_acceptance'])
+                        self.assertEqual(result['native_support']['downstream']['status'], 'BLOCKED')
                         self.assertEqual(result['sumw2_Weight'], 13.)
+                        if failure == 'signed-native':
+                            groups = result['native_support']['groups']
+                            self.assertEqual(groups['union']['count'], 2)
+                            self.assertEqual(groups['extreme']['count'], 1)
+                            self.assertEqual(groups['delta_outside_SHMS']['count'], 0)
+                            self.assertEqual(result['support']['missmass'], [-6., 0.])
                         files[str(root / 'OUTPUTS' / (stem + '.root'))] = files[str(root / 'recon_hcana' / (stem + '.root'))]
                         files[str(root / 'OUTPUTS' / (stem + '_recon.root'))] = files[str(root / 'recon_hcana' / (stem + '_recon.root'))]
+                        (root / 'OUTPUTS' / (stem + '_consumer.root')).unlink()
+                        for suffix in ('.root', '_recon.root'):
+                            (root / 'OUTPUTS' / (stem + suffix)).write_bytes(b'input ROOT stub')
                         flat = v.validate_attempt(root, {'stem': stem, 'root_runtime': {'pyroot': {'stub': True}}}, root / 'OUTPUTS')
                         self.assertEqual(flat['sumw2_Weight'], result['sumw2_Weight'])
+                        retained = root / 'OUTPUTS' / (stem + '_consumer.root')
+                        before = retained.read_bytes()
+                        with self.assertRaisesRegex(ValueError, 'already exists'):
+                            v.validate_attempt(root, {'stem': stem, 'root_runtime': {'pyroot': {'stub': True}}}, root / 'OUTPUTS')
+                        self.assertEqual(retained.read_bytes(), before)
+                        if failure is None:
+                            # Actual CLI publication path from independent probe.
+                            # Admission is isolated here; the identity fixture above
+                            # exercises that separate guard with retained evidence.
+                            retained.unlink()
+                            context={'stem':stem,'root_runtime':{'pyroot':{'stub':True}}}
+                            (root/'runtime.json').write_text(json.dumps(context))
+                            for suffix in ('.C','.h'):
+                                (root/'recon_hcana'/('recon_hcana'+suffix)).write_text('stub macro')
+                            receipt=root/'validation.json'
+                            original_open,original_link,original_fsync=Path.open,os.link,os.fsync
+                            original_cleanup,original_print=tempfile.TemporaryDirectory.cleanup,print
+                            for fault in ('create','write','flush','close','fsync','inventory','record-link',
+                                          'after-record-link','raced-record','raced-consumer','consumer-cleanup','receipt-cleanup','print'):
+                                with self.subTest(publication_fault=fault):
+                                    def opener(path,mode='r',*args,**kwargs):
+                                        if path.name!='validation.json' or mode!='x':
+                                            return original_open(path,mode,*args,**kwargs)
+                                        if fault=='create':raise PermissionError('injected receipt create')
+                                        handle=original_open(path,mode,*args,**kwargs)
+                                        class Record:
+                                            def __enter__(self):return self
+                                            def write(self,text):
+                                                if fault=='write':
+                                                    handle.write(text[:5]);raise OSError('injected receipt write')
+                                                return handle.write(text)
+                                            def flush(self):
+                                                if fault=='flush':raise OSError('injected receipt flush')
+                                                return handle.flush()
+                                            def fileno(self):return handle.fileno()
+                                            def __exit__(self,*args):
+                                                handle.close()
+                                                if fault=='close':raise OSError('injected receipt close')
+                                        return Record()
+                                    def link(source,target):
+                                        target=Path(target)
+                                        if fault=='raced-consumer' and target==retained:
+                                            target.write_bytes(b'preserve concurrent consumer');raise FileExistsError('injected concurrent consumer')
+                                        if target==receipt:
+                                            if fault=='record-link':raise OSError('injected receipt link')
+                                            if fault=='raced-record':
+                                                target.write_text('preserve concurrent receipt');raise FileExistsError('injected concurrent receipt')
+                                            if fault=='after-record-link':
+                                                original_link(source,target);raise OSError('injected after receipt link')
+                                        original_link(source,target)
+                                    def sync(fd):
+                                        if fault=='fsync':raise OSError('injected receipt fsync')
+                                        original_fsync(fd)
+                                    def cleanup(directory):
+                                        original_cleanup(directory)
+                                        if (fault=='consumer-cleanup' and Path(directory.name).name.startswith('.sigma0-validation-')) or (fault=='receipt-cleanup' and Path(directory.name).name.startswith('.sigma-receipt-')):
+                                            raise OSError('injected staging cleanup')
+                                    def output(*args,**kwargs):
+                                        if fault=='print':raise OSError('injected owner output')
+                                        return original_print(*args,**kwargs)
+                                    def inv(*args):
+                                        if fault=='inventory':raise OSError('injected owner inventory')
+                                        return {}
+                                    with patch.object(v,'attempt_sources',return_value={}), \
+                                            patch.object(v,'inventory',side_effect=inv),patch.object(Path,'open',opener), \
+                                            patch.object(v.os,'link',side_effect=link),patch.object(v.os,'fsync',side_effect=sync), \
+                                            patch.object(tempfile.TemporaryDirectory,'cleanup',cleanup),patch('builtins.print',output), \
+                                            patch.object(sys,'argv',['validator','validate',str(root),'--output',str(root/'OUTPUTS')]):
+                                        with self.assertRaises(OSError):v.main()
+                                    if fault=='raced-record':
+                                        self.assertEqual(receipt.read_text(),'preserve concurrent receipt');self.assertFalse(retained.exists())
+                                        receipt.unlink()  # fixture-owned conflict, after preservation assertion
+                                    elif fault=='raced-consumer':
+                                        self.assertEqual(retained.read_bytes(),b'preserve concurrent consumer');self.assertFalse(receipt.exists())
+                                        retained.unlink()  # fixture-owned conflict
+                                    else:
+                                        self.assertFalse(retained.exists());self.assertFalse(receipt.exists())
+                                    self.assertFalse(list(root.glob('.sigma-receipt-*')))
+                                    self.assertFalse(list((root/'OUTPUTS').glob('.sigma0-validation-*')))
+                                    # Same untouched inputs can immediately retry.
+                                    with patch.object(v,'attempt_sources',return_value={}), \
+                                            patch.object(v,'inventory',return_value={}),patch('builtins.print'), \
+                                            patch.object(sys,'argv',['validator','validate',str(root),'--output',str(root/'OUTPUTS')]):
+                                        v.main()
+                                        completed=(retained.read_bytes(),receipt.read_bytes())
+                                        with self.assertRaisesRegex(ValueError,'existing validation record preserved'):v.main()
+                                        self.assertEqual((retained.read_bytes(),receipt.read_bytes()),completed)
+                                    self.assertEqual(json.loads(receipt.read_text())['products'][retained.name],v.file_hash(retained))
+                                    retained.unlink();receipt.unlink()  # successful fixture pair only
+
+    def test_retained_attempt_binding_before_after_hashes_and_aliases(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();job=root/'job';analysis=root/'analysis';volatile=root/'volatile'
+            out=volatile/'OUTPUT/Analysis/KaonLT/background_samples/sigma0'
+            macro=job/'recon_hcana/recon_hcana.C';macro.parent.mkdir(parents=True);out.mkdir(parents=True)
+            stem='Prod_Coin_Q4p4W2p74right_highe'
+            original=b'prefix\n'+p.ARCHIVED_DESTRUCTOR
+            macro.write_bytes(p.reconstruction_macro(original,p.digest(original)))
+            header=macro.with_suffix('.h');header.write_bytes(b'reviewed synthetic header')
+            for suffix in v.NATIVE_SUFFIXES+('_recon.root',): (out/(stem+suffix)).write_text('retained '+suffix)
+            identity={'stub': True};context=dict(stem=stem,root_runtime=dict(pyroot=identity))
+            (job/'runtime.json').write_text(json.dumps(context))
+            logs=analysis/'log/background_samples/sigma0'/(stem+'.attempt');logs.mkdir(parents=True)
+            alias=root/'job-alias';alias.symlink_to(job)
+            (logs/'reconstruction.log').write_text('Processing '+str(alias/'recon_hcana/recon_hcana.C')+'("'+stem+'", "kaon", 0.493677)...')
+            (logs/'generator.log').write_text('filename= input/'+stem+'.inp\n')
+            (logs/'converter.log').write_text('opening file: ../../worksim/'+stem+'.bin\n')
+            (logs/'root-probe.log').write_text('KSIGMA0_VALIDATOR='+json.dumps(identity)+'\n')
+            data={'common_sources':{'recon_hcana.C':{'archive_sha256':p.digest(original)},
+                                    'recon_hcana.h':{'archive_sha256':v.file_hash(header)}}}
+            helper=dict(load_manifest=lambda:data,FILE_OWNED_DESTRUCTOR=p.FILE_OWNED_DESTRUCTOR,
+                        ARCHIVED_DESTRUCTOR=p.ARCHIVED_DESTRUCTOR,reconstruction_macro=p.reconstruction_macro)
+            roles=dict(LTANAPATH=str(analysis),VOLATILEPATH=str(volatile),ANATYPE='Kaon',SIMCPATH=str(root/'production'),
+                       BACKGROUND_SIMC_PATH=str(root/'ordinary'),KSIGMA0_BASE=str(root/'dedicated'))
+            evidence=logs/'validation.log'
+            bound_paths=list(out.iterdir())+[job/'runtime.json',macro,header]+list(logs.glob('*.log'))
+            retained_bindings={str(q.resolve()):v.file_hash(q) for q in bound_paths}
+            evidence.write_text('KSIGMA0_VALIDATOR='+json.dumps(dict(stem=stem,products=v.inventory(out,stem),
+                                retained_attempt_sources_sha256=retained_bindings))+'\n')
+            before={str(q):q.read_bytes() for q in root.rglob('*') if q.is_file()}
+            with patch.object(runpy,'run_path',return_value=helper), \
+                    patch.object(v,'launcher_roles',return_value=roles):
+                result=v.attempt_sources(job,out,context)
+                self.assertTrue(all(v.file_hash(Path(q))==sha for q,sha in result.items()))
+                # Independent probe: same JOB/logs must not bless a second
+                # same-stem output directory or changed bytes in the real one.
+                other=root/'different-attempt-output';other.mkdir()
+                for suffix in v.NATIVE_SUFFIXES+('_recon.root',): (other/(stem+suffix)).write_text('different '+suffix)
+                with self.assertRaisesRegex(ValueError,'admitted flat'):v.attempt_sources(job,other,context)
+                for q in other.iterdir():q.unlink()
+                other.rmdir()
+                raw=out/(stem+'.root');old=raw.read_bytes();raw.write_bytes(b'different same-stem run')
+                with self.assertRaisesRegex(ValueError,'contemporaneous'):v.attempt_sources(job,out,context)
+                raw.write_bytes(old)
+                archived=evidence.read_bytes()
+                incomplete=json.loads(archived.decode().split('=',1)[1]);incomplete.pop('retained_attempt_sources_sha256')
+                evidence.write_text('KSIGMA0_VALIDATOR='+json.dumps(incomplete)+'\n')
+                with self.assertRaisesRegex(ValueError,'contemporaneous JOB/product bindings'):v.attempt_sources(job,out,context)
+                evidence.unlink()
+                with self.assertRaisesRegex(ValueError,'no contemporaneous product-to-JOB'):v.attempt_sources(job,out,context)
+                runtime_before=(job/'runtime.json').read_bytes()
+                with self.assertRaisesRegex(ValueError,'do not stamp retained'):v.producer_products(job,out)
+                self.assertEqual((job/'runtime.json').read_bytes(),runtime_before)
+                evidence.write_bytes(archived)
+                (logs/'root-probe.log').write_text('KSIGMA0_VALIDATOR={}\n')
+                with self.assertRaisesRegex(ValueError,'ROOT identity mismatch'):v.attempt_sources(job,out,context)
+                (logs/'root-probe.log').write_bytes(before[str(logs/'root-probe.log')])
+                (logs/'reconstruction.status').write_text('22\n')
+                with self.assertRaisesRegex(ValueError,'failed retained stage'):v.attempt_sources(job,out,context)
+                (logs/'reconstruction.status').unlink()
+            self.assertEqual(before,{str(q):q.read_bytes() for q in root.rglob('*') if q.is_file()})
+            # A future live producer captures evidence only after successful
+            # current stages; no historical sample is stamped by validation.
+            with patch.object(v,'launcher_roles',return_value=roles), patch.object(runpy,'run_path',return_value=helper):
+                (job/'started').write_text('new attempt');os.utime(job/'started',(1,1))
+                for name in ('generator','converter','reconstruction'): (logs/(name+'.status')).write_text('0\n')
+                produced=v.producer_products(job,out)
+                (logs/'product-identity.log').write_text('KSIGMA0_VALIDATOR='+json.dumps(produced)+'\n')
+                (logs/'product-identity.status').write_text('0\n')
+                context=json.loads((job/'runtime.json').read_text())
+                v.attempt_sources(job,out,context)
+                wrong=dict(produced,job=str(root/'another-JOB'))
+                wrong_context=dict(context,producer_products=wrong)
+                (logs/'product-identity.log').write_text('KSIGMA0_VALIDATOR='+json.dumps(wrong)+'\n')
+                with self.assertRaisesRegex(ValueError,'JOB identity mismatch'):v.attempt_sources(job,out,wrong_context)
+                (logs/'product-identity.log').write_text('KSIGMA0_VALIDATOR='+json.dumps(produced)+'\n')
+                with self.assertRaisesRegex(ValueError,'identity preserved'):v.producer_products(job,out)
+
+
+class PublicationInterruptionTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'actual SIGTERM subprocess regression requires POSIX')
+    def test_sigterm_publication_rollback_and_retry(self):
+        # Supplied probe: actual publisher, SIGTERM immediately after final link.
+        # Corrected expectations: nonzero termination, no orphan, safe retry.
+        import signal
+        child = r"""
+import importlib.util, os, pathlib, signal, sys
+path, directory, boundary = sys.argv[1:]
+spec=importlib.util.spec_from_file_location('sigma_validator',path)
+v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
+work=pathlib.Path(directory);link=os.link
+previous=signal.getsignal(signal.SIGTERM)
+def interrupt(source,destination):
+    link(source,destination)
+    if pathlib.Path(destination).name==boundary:os.kill(os.getpid(),signal.SIGTERM)
+v.os.link=interrupt
+try:
+    v.publish_validation(work,work/'clone.tmp',work/'sample_consumer.root',{'test':True})
+except SystemExit as error:
+    assert signal.getsignal(signal.SIGTERM)==previous
+    raise
+raise AssertionError('SIGTERM did not stop publication')
+"""
+        for boundary in ('sample_consumer.root','validation.json'):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as tmp:
+                work=Path(tmp);source=work/'clone.tmp';source.write_bytes(b'checked synthetic clone')
+                historical=work/'historical.root';historical.write_bytes(b'preserve original')
+                result=subprocess.run([sys.executable,'-B','-c',child,str(REPO/'src/setup/validate_ksigma0_output.py'),tmp,boundary],
+                                      capture_output=True,text=True)
+                self.assertEqual(result.returncode,128+signal.SIGTERM,result.stderr)
+                self.assertFalse((work/'sample_consumer.root').exists())
+                self.assertFalse((work/'validation.json').exists())
+                self.assertFalse(list(work.glob('.sigma-receipt-*')))
+                self.assertEqual(historical.read_bytes(),b'preserve original')
+                self.assertEqual(source.read_bytes(),b'checked synthetic clone')
+                previous=signal.getsignal(signal.SIGTERM)
+                def prior(signum,frame): pass
+                signal.signal(signal.SIGTERM,prior)
+                try:
+                    v.publish_validation(work,source,work/'sample_consumer.root',{'test':True})
+                    self.assertIs(signal.getsignal(signal.SIGTERM),prior)
+                    self.assertEqual(json.loads((work/'validation.json').read_text()),{'test':True})
+                    completed=((work/'sample_consumer.root').read_bytes(),(work/'validation.json').read_bytes())
+                    with self.assertRaisesRegex(ValueError,'existing consumer preserved'):
+                        v.publish_validation(work,source,work/'sample_consumer.root',{'test':True})
+                    self.assertEqual(completed,((work/'sample_consumer.root').read_bytes(),(work/'validation.json').read_bytes()))
+                    self.assertIs(signal.getsignal(signal.SIGTERM),prior)
+                finally: signal.signal(signal.SIGTERM,previous)
+
+
+class CompletionTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('g++'), 'C++ surrogate requires g++; not an actual ROOT test')
+    def test_actual_entry_macro_with_root_api_surrogate(self):
+        # Compile the actual entry source. ROOT APIs are explicit stand-ins.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            header = r"""
+#include <string>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+using Int_t = int;
+class TString { std::string s; public:
+ TString(const char *x):s(x){} bool Contains(const char *x) const {return s.find(x)!=std::string::npos;}
+ const char *Data() const {return s.c_str();} operator const char *() const {return Data();}
+ static TString Format(const char *fmt,...) {char b[4096];va_list a;va_start(a,fmt);vsnprintf(b,sizeof b,fmt,a);va_end(a);return TString(b);}
+};
+namespace TInterpreter {enum {kNoError=0};}
+std::string mode;
+struct TObject {virtual ~TObject(){};};
+struct TTree:TObject {int GetEntries(){return mode=="empty"?0:3;} int GetEntry(int){return mode=="unreadable"?0:1;}};
+struct TFile {enum {kRecovered=1};TTree t;
+ static TFile *Open(const char*,const char*){return mode=="missing-handle"?nullptr:new TFile;}
+ bool IsOpen(){return mode!="closed";} bool IsZombie(){return mode=="corrupt";}
+ bool TestBit(int){return mode=="recovered";}
+ TObject *Get(const char*){return mode=="wrong-tree"?nullptr:&t;}
+};
+struct TROOT {int calls=0;long ProcessLine(const char*,Int_t *error){
+ ++calls;*error=0;
+ if(mode=="load-error" && calls==1){*error=1;return 0;}
+ if(calls==1)return mode=="load-return-error"?-1:0;
+ if(mode=="interpreter-zero"){*error=1;return 0;}
+ if(mode=="exception")throw std::runtime_error("fixture reconstruction failure");
+ if(mode=="signal")raise(SIGTERM);
+ if(mode!="missing"){
+  std::ofstream("setting_recon.root")<<"ROOT surrogate";
+  if(mode=="stale"){timespec ts[2]={{1,0},{1,0}};utimensat(AT_FDCWD,"setting_recon.root",ts,0);}
+ }
+ return 0x12345; // reproduces the historical object-valued expression
+}};
+TROOT runtime;TROOT *gROOT=&runtime;
+"""
+            (root / 'Fake.h').write_text('#pragma once\n' + header)
+            for name in ('TFile.h','TInterpreter.h','TROOT.h','TString.h','TTree.h'):
+                (root / name).write_text('#include "Fake.h"\n')
+            main = root / 'main.cc'
+            main.write_text('#include "' + str(REPO / 'src/setup/sigma0_reconstruct.C') +
+                            '"\nint main(int argc,char **argv){mode=argv[1];return sigma0_reconstruct("reviewed.C","setting","started");}\n')
+            binary = root / 'probe'
+            subprocess.run(['g++','-std=c++11','-I',str(root),str(main),'-o',str(binary)], check=True, capture_output=True)
+            (root / 'started').write_text('attempt marker')
+            os.utime(root / 'started', (1,1))
+            expected = {'success':0,'load-error':21,'load-return-error':21,'interpreter-zero':22,'exception':26,'signal':-15,
+                        'missing':23,'stale':23,'missing-handle':24,'closed':24,'corrupt':24,
+                        'recovered':24,'wrong-tree':25,'empty':25,'unreadable':25}
+            for mode, code in expected.items():
+                with self.subTest(mode=mode):
+                    (root / 'setting_recon.root').unlink(missing_ok=True)
+                    result = subprocess.run([binary,mode],cwd=root,capture_output=True)
+                    self.assertEqual(result.returncode,code,result.stderr)
+
+
+class NativeSupportTests(unittest.TestCase):
+    def test_signed_joint_weights_and_actual_production_selection(self):
+        import bisect
+        import types
+        # apply_cuts is scalar Python. Its numpy import is unused in these
+        # predicates; on minimal WSL only searchsorted gets a bisect surrogate.
+        try: import numpy as np
+        except ImportError: np = types.SimpleNamespace(searchsorted=lambda e,x,side: bisect.bisect_right(e,x))
+        class Polygon:
+            def __init__(self, name, n): self.points = [None]*n
+            def SetVarX(self,*a): pass
+            def SetVarY(self,*a): pass
+            def SetPoint(self,i,x,y): self.points[i]=(x,y)
+            def IsInside(self,x,y):
+                inside=False
+                for (x1,y1),(x2,y2) in zip(self.points,self.points[1:]+self.points[:1]):
+                    if (y1>y)!=(y2>y) and x < (x2-x1)*(y-y1)/(y2-y1)+x1: inside=not inside
+                return inside
+        class Axis:
+            def __init__(self,n,lo,hi): self.n,self.lo,self.hi=n,lo,hi
+            def FindFixBin(self,x):
+                return 0 if x<self.lo else self.n+1 if x>=self.hi else 1+int(self.n*(x-self.lo)/(self.hi-self.lo))
+        fake_root = types.SimpleNamespace(TCutG=Polygon,TAxis=Axis)
+        stem='Prod_Coin_Q4p4W2p74right_highe'
+        inp=dict(Q2='4p4',W='2p74',EPSSET='high',POL='1',ParticleType='kaon',tmin=.4,tmax=.9,
+                 mm_min=.7,mm_max=1.3,cut_mode='poly',poly_points=[[4,2.5],[5,2.5],[5,3],[4,3]])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(sys.modules,{'ROOT':fake_root,'numpy':np}):
+            analysis=Path(tmp)/'existing-analysis.json'
+            analysis.write_text(json.dumps(dict(inpDict=inp,histlist=[dict(phi_setting='Right',t_bins=[.4,.6,.9],phi_bins=[-180,0,180])])) )
+            selection=v.downstream_selection(stem,analysis)
+            def event(weight=1., **changes):
+                return dict(Q2=4.4,W=2.74,t=-.8,missmass=1.19264,ssdelta=4.323230,hsdelta=0.,
+                            hsxptar=0.,hsyptar=0.,ssxptar=0.,ssyptar=0.,phgcer_x_det=25.,phgcer_y_det=0.,
+                            phipq=0.,Weight=weight,**changes)
+            base=event()
+            def changed(weight=1.,**changes): return dict(base,Weight=weight,**changes)
+            records=[changed(2),changed(-3,missmass=-6),changed(5,t=0),changed(-7,t=-101),
+                     changed(11,ssdelta=-1279.8),changed(-13,t=0,missmass=0),changed(0,missmass=0),
+                     changed(17,missmass=1.4),changed(19,phgcer_x_det=0.,phgcer_y_det=0.),changed(23,phipq=math.pi)]
+            result=v.native_support(records,selection);groups=result['groups'];down=result['downstream']
+            self.assertEqual(groups['union']['count'],4)
+            self.assertEqual(groups['intersection']['count'],1)
+            self.assertEqual(groups['tmm_t_only']['count'],1)
+            self.assertEqual(groups['tmm_mm_only']['count'],2)
+            self.assertEqual(groups['extreme']['count'],2)
+            self.assertEqual(groups['delta_outside_SHMS']['count'],1)
+            self.assertEqual(groups['total']['sum_Weight'],54)
+            self.assertEqual(groups['total']['sumw2_Weight'],1556)
+            self.assertTrue(result['disjoint_closure'])
+            # MM-only finite anomaly survives broad cuts at in-range delta,
+            # contributes signed underflow, and is absent from the MM-window.
+            self.assertEqual(down['groups']['extreme']['broad']['retained']['count'],1)
+            self.assertEqual(down['groups']['extreme']['broad']['underflow']['sum_Weight'],-3)
+            self.assertEqual(down['groups']['extreme']['mm_window']['retained']['count'],0)
+            self.assertEqual(down['groups']['total']['broad']['in_range']['sum_Weight'],25)
+            self.assertEqual(down['groups']['total']['broad']['overflow']['sum_Weight'],17)
+            self.assertEqual(down['broad_spectra']['extreme']['t_bin2/phi_bin2']['0']['normalized_contribution'],-1.5)
+            self.assertEqual(down['normal_bin_signed_denominators']['setting'],25)
+            self.assertEqual(down['groups']['total']['mm_window']['retained']['count'],2)
+            outside=down['broad_spectra']['total']['t_bin2/outside_phi']
+            self.assertEqual(sum(v['sum_Weight'] for v in outside.values()),23)
+            self.assertTrue(all(v['normalized_contribution'] is None for v in outside.values()))
+            self.assertTrue(down['bin_closure'])
+            for axis in ('t','missmass','ssdelta'):
+                with self.assertRaisesRegex(ValueError,'nonfinite'):
+                    v.native_support([dict(base,**{axis:math.nan})],selection)
+            saved=Path(tmp)/'json';saved.mkdir()
+            ordinary=saved/'kaon_existing_Q4p4W2p74_highe.json';ordinary.write_bytes(analysis.read_bytes())
+            fields=['unused']*18;fields[6]=tmp
+            with patch.object(v.subprocess,'check_output',return_value=','.join(fields)):
+                automatic=v.downstream_selection(stem)
+                self.assertEqual(automatic['context']['analysis_json'],str(ordinary.resolve()))
+                duplicate=saved/'kaon_other_Q4p4W2p74_highe.json';duplicate.write_bytes(ordinary.read_bytes())
+                with self.assertRaisesRegex(ValueError,'ambiguous'):v.downstream_selection(stem)
+            for bad in (dict(inp,EPSSET='low'),dict(inp,ParticleType='pion')):
+                analysis.write_text(json.dumps(dict(inpDict=bad,histlist=[])))
+                with self.assertRaisesRegex(ValueError,'setting mismatch'):v.downstream_selection(stem,analysis)
 
 
 class ShellTests(unittest.TestCase):
     def fixture(self, tmp):
         root = Path(tmp) / 'repo'
         for name in ('background_samples/set_BackgroundInput.sh', 'src/setup/run_simc_tree',
-                     'background_samples/background_samples.conf'):
+                     'background_samples/background_samples.conf', 'src/setup/sigma0_reconstruct.C'):
             dst = root / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes((REPO / name).read_bytes())
@@ -533,9 +926,17 @@ import pathlib,sys,os,re
 with open(os.environ['TRACE'],'a') as f: f.write('root '+' '.join(sys.argv[1:])+'\\n')
 if os.environ.get('FAIL_STAGE')=='reconstruction': sys.exit(9)
 if '"production"' in sys.argv[-1]: sys.exit(0)
-stem=re.search(r'recon_hcana.C\\("([^"]+)"',sys.argv[-1]).group(1)
+if 'sigma0_reconstruct.C' not in sys.argv[-1]: sys.exit(73)  # object-valued historical result
+if os.environ.get('FAIL_STAGE')=='interpreter-zero': sys.exit(22)
+if os.environ.get('FAIL_STAGE')=='signal': os.kill(os.getpid(), 15)
+stem=re.search(r'sigma0_reconstruct.C\\("[^"]+", "([^"]+)"',sys.argv[-1]).group(1)
 assert pathlib.Path(stem+'.root').exists() and pathlib.Path(stem+'.hist').exists()
-pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
+if os.environ.get('FAIL_STAGE') not in ('missing-recon', 'stale-recon'):
+    pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
+if os.environ.get('FAIL_STAGE')=='stale-recon':
+    pathlib.Path(stem+'_recon.root').write_text('old reconstruction')
+    os.utime(stem+'_recon.root',(1,1))
+if os.environ.get('FAIL_STAGE') in ('corrupt-recon','invalid-tree','recovered-recon'): sys.exit(24)
 ''')
         executable(tools / 'root', '#!/bin/bash\nexec "' + str(tools / 'bin/root') + '" "$@"\n')
         executable(tools / 'ldd', '#!/bin/bash\necho fixture-loader\n')
@@ -602,7 +1003,8 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
                 self.assertEqual(text.count('prepare\n'), 1)
                 self.assertNotIn('"production"', text)
                 self.assertEqual(text.count('generator Prod_'), count)
-                self.assertEqual(text.count('"kaon", 0.493677)'), count)
+                self.assertEqual(text.count('sigma0_reconstruct.C('), count)
+                self.assertEqual(text.count('validator validate'), count)
                 outputs = volatile / 'OUTPUT/Analysis/KaonLT/background_samples/sigma0'
                 self.assertEqual(len(list(outputs.glob('*_consumer.root'))), count)
                 self.assertFalse(list(outputs.glob('*/')))
@@ -726,6 +1128,13 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
                             ('file', f.read_bytes()) if f.is_file() else ('directory',)
                             for f in Path(tmp).rglob('*')}
                 before_launch = snapshot()
+                fields=env['STUB_PATH_FIELDS'].split(',')
+                roles=dict(VOLATILEPATH=fields[0],ANATYPE=fields[13],LTANAPATH=fields[17],SIMCPATH=fields[16],
+                           BACKGROUND_SIMC_PATH=str(Path(tmp)/'simc'),KSIGMA0_BASE=str(sigma))
+                if role=='facility-aliases': self.assertEqual(v.admitted_output(output,roles),output.resolve())
+                else:
+                    with self.assertRaises(ValueError):v.admitted_output(output,roles)
+                self.assertEqual(before_launch,snapshot(),'validator destination admission must not write')
                 result = self.launch(root, env)
                 if role == 'facility-aliases':
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -758,13 +1167,21 @@ pathlib.Path(stem+'_recon.root').write_text('new reconstruction')
 
     def test_native_failures_and_missing_products_never_complete(self):
         for stage in ('ctp-build', 'ctp-incomplete', 'build', 'generator', 'converter', 'missing-raw',
-                      'reconstruction', 'validate'):
+                      'reconstruction', 'interpreter-zero', 'signal', 'missing-recon', 'stale-recon',
+                      'corrupt-recon', 'invalid-tree', 'recovered-recon', 'producer-products', 'validate'):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
                 root, sigma, volatile, env, trace = self.fixture(tmp)
                 result = self.launch(root, {**env, 'FAIL_STAGE': stage})
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(list(volatile.rglob('receipt.json')), [])
                 self.assertTrue(list((root / 'log/background_samples/sigma0').rglob('*.log')))
+                self.assertFalse(list(volatile.rglob('*_consumer.root')))
+                expected={'reconstruction':9,'interpreter-zero':22,'signal':143,
+                          'corrupt-recon':24,'invalid-tree':24,'recovered-recon':24}
+                if stage in expected:
+                    statuses=list((root/'log/background_samples/sigma0').rglob('reconstruction.status'))
+                    self.assertTrue(statuses)
+                    self.assertEqual({p.read_text().strip() for p in statuses},{str(expected[stage])})
 
 
 class StagingTests(unittest.TestCase):

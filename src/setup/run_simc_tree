@@ -115,7 +115,10 @@ if [[ "${3:-}" == "sigma0" ]]; then
     stage() {
         local label="$1"; shift
         echo "sigma0 ${STEM}: ${label}; log ${LOGS}/${label}.log"
-        "$@" >"${LOGS}/${label}.log" 2>&1
+        local stage_rc=0
+        "$@" >"${LOGS}/${label}.log" 2>&1 || stage_rc=$?
+        printf '%s\n' "${stage_rc}" >"${LOGS}/${label}.status"
+        return "${stage_rc}"
     }
     fresh() { [[ -s "$1" && ! -L "$1" && "$1" -nt "${JOB}/started" ]]; }
     touch "${JOB}/started"
@@ -159,8 +162,9 @@ if [[ "${3:-}" == "sigma0" ]]; then
     [[ ! -e "${JOB}/worksim/${STEM}.root" ]]
     cp "${SIMC_RUNTIME_PATH}/recon_hcana/recon_hcana."{C,h} "${JOB}/recon_hcana/"
     cd "${SIGMA_OUTPUT_PATH}"
-    stage reconstruction root -n -q -l -b "${JOB}/recon_hcana/recon_hcana.C(\"${STEM}\", \"kaon\", 0.493677)"
+    stage reconstruction root -n -q -l -b "${SCRIPT_DIR}/sigma0_reconstruct.C(\"${JOB}/recon_hcana/recon_hcana.C\", \"${STEM}\", \"${JOB}/started\")"
     fresh "${SIGMA_OUTPUT_PATH}/${STEM}_recon.root"
+    stage product-identity python3 -B "${SCRIPT_DIR}/validate_ksigma0_output.py" producer-products "${JOB}" "${SIGMA_OUTPUT_PATH}"
     stage validation python3 -B "${SCRIPT_DIR}/validate_ksigma0_output.py" validate "${JOB}" --output "${SIGMA_OUTPUT_PATH}"
     fresh "${SIGMA_OUTPUT_PATH}/${STEM}_consumer.root"
     # Completion is the checked ordinary flat product set; no arrival receipts.

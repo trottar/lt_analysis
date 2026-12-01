@@ -1548,3 +1548,263 @@ The archive location is supplied privately; its farm presence and the dedicated
 Sigma tree are unverified. No new source/analysis change or farm run follows
 from this memory update. The scientific target remains genuine Q4p4W2p74
 missing-mass and acceptance distributions across five settings and 15 parents.
+
+### November 30 Sigma reconstruction completion and native support
+
+The user-supplied farm findings at reviewed test
+`a36e86bb0ddb45f7f32e1b9e55e2be8a731d272a` establish dedicated installation
+provisioning and flat native ROOT, reconstructed ROOT and normalization
+sidecars for the three Q4p4W2p74 high-epsilon Sigma settings. The earlier five
+SIDIS files remain ineligible. All three new runs stopped before validation,
+with an object-valued reconstruction result at the end of each log. ROOT 6.24
+TRint uses the evaluated batch expression result when no error or signal takes
+precedence. This is the leading explanation. Historical process statuses
+were not captured.
+
+Direct Right/high validation passed the admitted ROOT runtime identity,
+genuine Sigma reaction/recoil, 200,000 requested and contributing events,
+membership/order and native Weight. It failed the combined native support
+predicate before an identity clone was validated. Of 172,189 rows, 601 had
+t >= 0, 2,344 had MM <= 0, 349 met both and 2,596 met either. The diagnostic
+extreme t < -100 or MM < -5 group has 442 rows. Q2, W and radian phi had no
+reported failures. t spans -2124.318848 to +0.883922 GeV^2, and MM spans
+-49.841583 to +2.364307 GeV. Nine of ten displayed extremes have ssdelta below
+-100%, down to -1279.828369%, and one has +4.323230%. The archived macro uses
+Pf0 * (1 + ssdelta/100), invariant M2 for t and signed ROOT M for MM.
+Generator/transport origin and actual accepted weighted support remain open.
+
+The earlier assistant review missed ROOT's real batch completion semantics
+and accepted fixtures that did not exercise finite signed native tails.
+The corrected stage must preserve failure reporting and the lossless check
+must retain native rows and weights. The existing broad Sigma template path
+uses nommcuts and can carry MM flow. An MM-window cut alone cannot establish
+exclusion from that path. Verify the existing full and broad selection and
+flow handling on the retained rows before scientific binding.
+
+The immediate correction covers both defects. After publication and
+synchronization, use the existing validator on the three retained high-epsilon
+products without regeneration. Then the two low settings are the first planned
+farm execution of the corrected reconstruction entry point. Five-setting and
+15-parent Sigma assessment follows validation. No scientific acceptance,
+consumer activation, physics or roadmap change is recorded.
+
+
+### November 30 reconstruction completion local implementation
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING under the
+[reconstruction-completion contract](../../../kaonlt_ksigma0_reconstruction_completion_task_contract.md).
+The Sigma-only integer entry calls the exact archived constructor/mass after
+checking macro-load and interpreter status independently. Completion also
+requires a fresh regular readable, non-zombie/non-recovered ROOT artifact and
+nonempty readable h10. Stage process statuses are retained alongside logs.
+The ordinary legacy ROOT expression, model, destructor-only source correction,
+flat routing, provisioning, converter and native CTP gates are unchanged.
+
+The validator retains finite signed t/MM including zero and keeps the existing
+Q2/W/phi, geometry, count, membership/order, native Weight, exact iter_weight,
+Sumw2 and full-branch/type checks. It verifies the complete clone privately
+before exclusive final publication; collisions preserve old derivatives.
+Native support reports signed/absolute/positive/negative weights, Sumw2,
+disjoint t/MM partitions, delta/extreme cross-tabs and extrema. Downstream
+assessment calls the actual production predicates and HGCer-hole constructor,
+with native -t/phi/MM binning, rejection, normal-bin and flow support, and
+setting/parent/cell normalization contributions. Outside-t/phi support stays raw.
+It reads existing same-epsilon analysis JSON and matching-arm canonical edges
+from configured OUTPATH; an explicit existing analysis JSON is optional.
+Missing or ambiguous context is an explicit downstream BLOCKED diagnostic.
+No polygon, bins, event or acceptance rule is invented. Scientific acceptance
+and binding remain false, and retained-sample/scientific review remains required.
+
+The existing validate JOB --output interface binds original products, runtime,
+frozen macro pair and matching native logs, with before/after SHA256 checks.
+It neither reconstructs nor regenerates retained events. Local checks use a
+compiled C++ ROOT API surrogate, PyROOT/shell stand-ins and production scalar
+predicates with actual hole CSVs. Minimal WSL uses a searchsorted surrogate;
+the predicate test also runs with installed NumPy. These checks establish no
+actual ROOT/farm behavior or retained-event acceptance. Actual three-high
+validation and subsequent low generation remain user-only after independent
+diff review, publication and pushed-state synchronization. No high sample was
+accessed, regenerated, replaced or scientifically activated in this task.
+
+
+Focused local closeout: WSL module ran 33 tests in 104.906 s: 32 passed,
+one optional original-archive test skipped. The compiled actual entry source
+passed 15 ROOT-API-surrogate completion/failure cases. Final affected-fixture
+rerun passed two tests; the production-predicate fixture also passed separately
+with NumPy 2.3.0. Syntax and whitespace checks pass. Ordinary launcher,
+provisioning, manifest/model inputs and production selection owners are
+byte-identical to task start; the complete legacy runner tail is byte-identical.
+Independent actual-diff review is NEXT; these results do not validate ROOT or
+the three retained high-epsilon samples.
+
+
+### November 30 independent-review correction gate
+
+The independent review reproduced two blocking candidate defects: matching
+JOB/log names plus newly computed hashes admit different same-stem products,
+and receipt-creation failure leaves a final consumer that prevents retry.
+The prior local completion claim does not close these findings. ACTIVE repair
+remains under the same reconstruction-completion contract. Preserve the approved
+entry, signed diagnostics and production owners. Historical product identity
+is not established by a current snapshot; missing contemporaneous links remain
+BLOCKED and must be named without retroactive records or regenerated events.
+
+
+### November 30 corrected product admission and owner publication
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING for the two source repairs.
+SOURCE VERIFIED: the supplied independent_failure_probes.py reproduced both
+blocking defects before repair. Actual-destination admission now mirrors the
+launcher physical output/log containment and all legacy overlap checks, allowing
+facility aliases. Matching stems/log names and current hashes alone are rejected.
+An already-retained validation stream must bind this JOB/runtime, macro pair,
+original stage logs and every emitted product. The current producer records
+JOB/destination/product identities in existing runtime metadata and its stage
+log only after successful generator/converter/reconstruction stages. This is
+forward producer evidence; validation never stamps historical attempts. The
+three high samples are not given retroactive records or fabricated hashes.
+
+Their historical product-to-JOB byte links remain BLOCKED locally. Required
+retained farm evidence is the matching JOB/runtime.json, original macro pair,
+original generator/converter/reconstruction/root-probe logs, original attempt
+marker and any existing stage statuses; the admitted flat products and any
+already-existing contemporaneous checksum records or per-attempt originals.
+The raw binary still in that JOB/worksim, if retained, can establish the original
+converter input but alone does not identify the histogram/normalization sidecars
+or reconstructed ROOT. A new preservation hash inventory is not historical
+proof. Missing links are the actual raw ROOT, reconstructed ROOT, .hist, .gen,
+.geni and emitted random state for each Right/high, Left/high and Center/high
+JOB. Supply existing evidence for review; do not manufacture a new provenance
+document or regenerate events. No farm command or scientific use is authorized.
+
+The CLI finishes inventory, metadata and a checked/fsynced staged validation.json
+before exclusive final links. Handled owner failures, including partial links,
+staging cleanup or output failure, roll back only this invocation's known inodes.
+Pre-existing or concurrent files remain. The same original inputs can retry;
+pre-existing orphans are preserved rather than guessed safe to delete. Native
+integrity/diagnostic rows, approved integer ROOT entry, production predicates,
+flat routing, CTP, converter, models, weights and normalization are unchanged.
+No separate recovery framework or new contract was introduced.
+
+Focused WSL module: 33 tests in 94.691 s, 32 passed, one optional original-archive
+skip. Final adapter rerun: 8 passed in 0.365 s, covering identity substitution,
+missing historical links, forward-only producer metadata and 13 CLI publication
+failure/retry cases. The existing 25 destination subcases also exercise the
+validator guard before writes. The old independent probes now fail their defect-
+confirming assertions and print no CONFIRMED outcomes. Syntax and whitespace
+checks pass. These are deterministic stand-ins, not ROOT/farm or retained-sample
+acceptance. Independent cumulative actual-diff review is NEXT.
+
+
+### November 30 SIGTERM publication correction and historical admission assessment
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING for the narrow interruption fix.
+The supplied probe reproduced SIGTERM after the first final link, bypassing
+exception rollback and leaving an orphan that prevented retry. Publication now
+temporarily handles SIGTERM as SystemExit(143), so the existing inode-owned
+rollback/finally path runs. Repeated SIGTERM during publisher cleanup is ignored;
+the prior signal handler is restored on exit. No-clobber, ownership and ordinary
+exception handling remain. No journal/recovery framework, SIGKILL/power-loss
+promise, or uncatchable-termination protection is added. The supplied scenario
+is an actual subprocess regression after each final link, asserting neither new
+final file remains, prior files survive, and retry publishes a coherent pair.
+
+SOURCE VERIFIED: WSL focused module ran 34 tests in 97.958 s: 33 passed and one
+optional original-archive skip. Initial interruption plus existing adapter rerun:
+9 passed in 0.762 s. Approved runner and ROOT entry are byte-identical to task
+start; every prior validator function except publish_validation is AST-identical.
+No retained sample, generator, farm or actual ROOT execution was performed.
+
+Historical limitation (source facts versus missing observations):
+
+The published a36e86b runner did not capture product hashes or per-stage status
+files. It wrote JOB/runtime.json for the stem and ROOT runtime, retained the
+JOB macro pair/logs, left the native binary under JOB/worksim and moved the raw
+ROOT to flat OUTPUTS. The three high-epsilon attempts never reached validation,
+per the supplied farm findings. Thus old producer_products metadata, successful
+validation.json/validation.log hash receipts and new stage-status files must not
+be demanded as if they had existed. Their expected absence does not by itself
+show corrupt events. Future producer metadata cannot retroactively fill this gap.
+The review and amendment ZIPs inspected here contain no native event payloads;
+actual farm file presence, sizes, completeness and contents are NOT VERIFIED.
+
+What the retained materials can establish, conditional on inspection:
+
+- The original JOB-local worksim/<stem>.bin, linked by original generator and
+  converter logs, is an independent retained event stream. Pinned NtupleInit.f
+  writes its sequential-unformatted header/count and character tags;
+  results_write.f writes real*8 values; make_root_tree.f reads them and casts
+  to real*4. Check the actual framing/endian representation, complete EOF,
+  header/branch inventory, all entries/order, types and every converted value
+  against raw h10, with the actual float32 conversion rules. This can establish
+  complete current raw-event content equality to that retained binary without
+  generating events. It cannot recover historical ROOT container bytes/UUIDs,
+  or by itself prove that the retained binary was never subsequently replaced.
+  JOB/log/custody association must remain explicit, not inferred from names alone.
+- JOB/runtime.json, root-config/root-probe/converter-loader/build logs, the
+  original macro pair, original input and original command paths can establish
+  setting/configuration and coherent runtime association. Matching stems,
+  timestamps or common counts alone are not product identity. Current snapshots
+  protect files from this inspection forward; they are not old production hashes.
+- Existing raw-to-recon checks establish tray membership/order, unchanged FP and
+  other immutable values, native Weight and Sumw2; geometry and finite Q2/W/phi
+  checks add integrity. The complete identity clone preserves all recon rows and
+  exact iter_weight. These are NOT an independent replay of every derived t/MM/
+  phi value. If reconstruction-content parity is used instead of a historical
+  file binding, check the frozen macro's derived values against retained raw
+  inputs, including signed M()/t, float rounding and any required configuration.
+  Name any component that cannot be independently checked; do not clip tails.
+- The original .hist establishes its recorded Sigma reaction/recoil, counts,
+  normalization and settings. Cross-check with the retained input, binary/raw
+  counts and original .gen/.geni counters wherever those observables overlap.
+  simc.f uses luminosity, trial counts and generation volume for normfac;
+  accepted ntuple rows alone do not independently recover all generator-trial
+  information. The report(6) screen summary is commented out in the pinned source,
+  so a generator stdout filename is not a duplicate full .hist report. These
+  checks can establish consistency; they do not prove uncaptured historical
+  sidecar bytes or unique same-run normalization lineage. Preserve normfac and
+  Ncontribute exactly; do not borrow another sidecar, refit or renormalize.
+- All three retained recon populations still need the existing actual same-arm/
+  epsilon cuts and HGCer-hole/bin/flow checks with signed weights. Right/high
+  should reproduce 172189 rows, t>=0:601, MM<=0:2344, both:349, union:2596 and
+  extreme:442. Counts alone are not identity, and no Right/high numbers substitute
+  for Left/high or Center/high evidence. No scientific activation follows.
+
+Exact retained evidence for each of Right/high, Left/high and Center/high:
+use stems Prod_Coin_Q4p4W2p74{right,left,center}_highe and their ORIGINAL JOB/log
+mapping, not the most recent shared worksim link. Retain JOB/started,
+JOB/runtime.json, JOB/worksim/<stem>.bin if still present, JOB/recon_hcana/
+recon_hcana.C and .h and any configuration those sources actually read. Retain
+the corresponding generator/converter/reconstruction/root-probe/root-config and
+converter-loader/build logs, original prepared input/<stem>.inp and the physical
+flat output association. Retain the flat <stem>.root, <stem>_recon.root, .hist,
+.gen, .geni and emitted _start_random_state.dat, plus any original backup or
+independent contemporaneous record that genuinely exists. Absence of new .status,
+producer hash fields or validation receipts is expected for these attempts.
+A random-state file alone is not a file/event or sidecar binding; replaying the
+generator from it is not requested. Inventory sizes first and limit any future
+acquisition to these three attempts/named files, not a whole installation sweep.
+
+Bounded admission-policy decision required for ChatGPT review (NOT implemented):
+
+The current strict checksum-based historical admission cannot admit these three
+attempts merely from their expected records. Decide whether to permit a separate
+EVIDENCE BASIS within the existing validator for ONLY these three retained inputs:
+complete retained-binary/raw event equality, independently supported recon checks,
+original same-setting sidecar/count/normalization consistency, and reviewed JOB/
+log/custody association. This would validate present retained content with
+explicit residual historical-lineage uncertainty; it must NOT assert that old
+product hashes were captured. No new recovery framework or provenance document
+is needed. Existing scientific checks, physical destinations, signed population,
+weights, no-clobber, runtime identity and scientific_acceptance/binding=false
+remain mandatory. Any new verification receipt would be dated current evidence,
+not a retroactive producer attestation.
+
+ChatGPT must explicitly decide whether the remaining sidecar/run association is
+sufficient for bounded retained-input diagnostics, or whether additional original
+copies/independent evidence are necessary. If the binary or normalization lineage
+cannot be adequately supported, keep the affected sample BLOCKED and name that
+specific gap. Do not manufacture hashes/receipts or require event regeneration
+to make an unattainable old-hash rule pass. Actual materials and that policy
+choice require review before changing admission code. The strict default remains
+unchanged in this task; independent cumulative diff/policy review is NEXT.

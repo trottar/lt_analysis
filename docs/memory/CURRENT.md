@@ -206,9 +206,10 @@ no strength is selected. None of these separate scopes defines the present NEXT.
 
 ## Next Action
 
-ChatGPT/Codex missed the farm config. Inspected SIDIS files cannot supply KSigma0.
-NEXT — Establish genuine KSigma0 availability before recovery or generation.
-Speculative recovery is paused. Keep standard flat Sigma delivery.
+Sigma fix: DEVELOPMENT COMPLETE, FARM VALIDATION PENDING.
+High-sample admission: BLOCKED pending evidence/policy review.
+NEXT — Review cumulative diff and bounded historical-admission decision,
+then user publication/synchronization before validation. Low generation waits.
 Diamond stays BLOCKED on pre-diamond data, dummy and KLambda rows; contract parked.
 
 ## Success Criteria
