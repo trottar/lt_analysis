@@ -814,6 +814,9 @@ def historical_metadata(hist_text, input_text):
                     'spec_e_yptar_offset':'spec%e%offset%yptar','spec_p_yptar_offset':'spec%p%offset%yptar'}
     for key, label in associations.items():
         value = number(input_text, r'(?m)^\s*'+re.escape(label))
+        if key in ('spec_e_xptar_offset','spec_p_xptar_offset',
+                   'spec_e_yptar_offset','spec_p_yptar_offset'):
+            value /= 1000.  # Pinned dbase.f converts these four inputs before reporting.
         require(abs(m[key]-f32(value)) <= max(0.000051, math.ulp(f32(value))), 'historical hist/input setting mismatch: '+label)
     m['e_th'] = -m['e_th']
     return m

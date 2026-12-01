@@ -596,12 +596,21 @@ class HistoricalAdmissionTests(unittest.TestCase):
                 self.assertEqual(result['byte_order'],'little' if endian=='<' else 'big')
 
     def test_frozen_hist_input_float_metadata_and_setting_mismatch(self):
-        metadata='momentum = 4707.2900 5378.2202 MeV/c\nangle = 17.0180 12.8730 deg\nxptar offset = 2.5100 -0.1100 mr\nyptar offset = 0.0000 0.0000 mr\nangle = 0.000000E+00 deg abundancy = 0.100000E+03 %\n'
+        metadata='momentum = 4707.2900 5378.2202 MeV/c\nangle = 17.0180 12.8730 deg\nxptar offset = 0.0025 -0.0001 mr\nyptar offset = 0.0017 -0.0006 mr\nangle = 0.000000E+00 deg abundancy = 0.100000E+03 %\n'
         inp='Ebeam = 10590.663\nspec%e%P = 4707.29\nspec%p%P = 5378.22\nspec%e%theta = 17.018\nspec%p%theta = 12.873\n'
-        inp+='spec%e%offset%xptar = 2.51\nspec%p%offset%xptar = -0.11\nspec%e%offset%yptar = 0\nspec%p%offset%yptar = 0\n'
+        # Farm x offsets; additional nonzero y offsets exercise all four conversions.
+        inp+='spec%e%offset%xptar = 2.51\nspec%p%offset%xptar = -0.11\nspec%e%offset%yptar = 1.73\nspec%p%offset%yptar = -0.64\n'
         m=v.historical_metadata(hist()+metadata,inp)
         self.assertEqual(m['kf0'],v.f32(4707.29))
         self.assertEqual(m['e_th'],-v.f32(17.018))
+        for key,reported in [('spec_e_xptar_offset',0.0025),('spec_p_xptar_offset',-0.0001),
+                             ('spec_e_yptar_offset',0.0017),('spec_p_yptar_offset',-0.0006)]:
+            self.assertEqual(m[key],v.f32(reported))  # Returned reconstruction metadata stays as reported.
+        for field,value in [('spec%e%offset%xptar','2.51'),('spec%p%offset%xptar','-0.11'),
+                            ('spec%e%offset%yptar','1.73'),('spec%p%offset%yptar','-0.64')]:
+            broken=inp.replace(field+' = '+value,field+' = 9.0')
+            with self.subTest(field=field),self.assertRaisesRegex(ValueError,'setting mismatch: '+field):
+                v.historical_metadata(hist()+metadata,broken)
         for broken in (inp.replace('5378.22','5379'),inp.replace('Ebeam','other')):
             with self.assertRaises(ValueError):v.historical_metadata(hist()+metadata,broken)
         with self.assertRaises(ValueError):v.historical_metadata(hist()+metadata+metadata,inp)
