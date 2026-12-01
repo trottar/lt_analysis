@@ -206,10 +206,10 @@ no strength is selected. None of these separate scopes defines the present NEXT.
 
 ## Next Action
 
-Sigma fix: DEVELOPMENT COMPLETE, FARM VALIDATION PENDING.
-High-sample admission: BLOCKED pending evidence/policy review.
-NEXT — Review cumulative diff and bounded historical-admission decision,
-then user publication/synchronization before validation. Low generation waits.
+Sigma historical admission: DEVELOPMENT COMPLETE, FARM VALIDATION PENDING.
+NEXT — Review actual diff; after user publication/synchronization,
+validate the three retained high JOBs with original sidecar custody.
+Actual event/derived parity is NOT VERIFIED; low generation waits.
 Diamond stays BLOCKED on pre-diamond data, dummy and KLambda rows; contract parked.
 
 ## Success Criteria

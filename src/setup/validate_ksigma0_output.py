@@ -652,6 +652,289 @@ def attempt_sources(root, output, context):
     return {str(p.resolve()): file_hash(p) for p in paths}
 
 
+HISTORICAL_JOBS = {'sigma0-job.dHFdP0': 'Prod_Coin_Q4p4W2p74right_highe',
+                   'sigma0-job.NF1Jr3': 'Prod_Coin_Q4p4W2p74left_highe',
+                   'sigma0-job.Bmtp3R': 'Prod_Coin_Q4p4W2p74center_highe'}
+# NtupleInit.f, no target field, doing_kaon: the converter's ordered schema.
+SIGMA_TAGS = tuple(('hsdelta hsyptar hsxptar hsytar hsxfp hsxpfp hsyfp hsypfp '
+    'hsdeltai hsyptari hsxptari hsytari ssdelta ssyptar ssxptar ssytar ssxfp ssxpfp ssyfp ssypfp '
+    'ssdeltai ssyptari ssxptari ssytari q nu Q2 W epsilon Em Pm thetapq phipq missmass mmnuc phad t '
+    'pmpar pmper pmoop fry radphot pfermi siglab sigcm Weight decdist Mhadron pdotqhat Q2i Wi ti '
+    'phicm thetacm epscm saghai factor').split())
+
+
+def binary_raw_identity(binary, tree, ncontribute):
+    """Pinned gfortran sequential ABI; bounded streaming, no converter execution.
+
+    Pinned Makefiles use integer*4, real*8, real*4 and no record-marker override.
+    Detect both byte orders/marker widths from framing, but support only the
+    pinned four-byte marker ABI. Never accept the converter's partial-EOF or
+    ten-million-event truncation behavior as complete equality.
+    """
+    with binary.open('rb', buffering=1024*1024) as stream:
+        prefix = stream.read(24)
+        candidates = []
+        for endian in ('<', '>'):
+            for width, code in ((4, 'i'), (8, 'q')):
+                if len(prefix) < 2*width+4: continue
+                lead = struct.unpack(endian+code, prefix[:width])[0]
+                count = struct.unpack(endian+'i', prefix[width:width+4])[0]
+                tail = struct.unpack(endian+code, prefix[width+4:2*width+4])[0]
+                if lead == tail == 4 and 1 <= count <= 80: candidates.append((endian, width, count))
+        require(len(candidates) == 1, 'ambiguous/unsupported native record framing')
+        endian, width, fields = candidates[0]
+        require(width == 4, 'unsupported native record marker width; pinned ABI requires 4')
+        stream.seek(0)
+        def record(size, eof=False):
+            offset = stream.tell()
+            marker = stream.read(4)
+            if not marker and eof: return None
+            require(len(marker) == 4, 'truncated native record marker at byte '+str(offset))
+            require(struct.unpack(endian+'i', marker)[0] == size,
+                    'native record length mismatch at byte '+str(offset))
+            payload, tail = stream.read(size), stream.read(4)
+            require(len(payload) == size and len(tail) == 4 and tail == marker,
+                    'truncated/mismatched native record at byte '+str(offset))
+            return payload
+        require(struct.unpack(endian+'i', record(4))[0] == fields, 'native header changed')
+        names = []
+        for _ in range(fields):
+            tag = record(16)
+            # froot.c truestr stops at the FIRST blank or NUL, not rstrip.
+            name = re.split(b'[ \x00]', tag, maxsplit=1)[0]
+            require(re.fullmatch(rb'[A-Za-z_][A-Za-z_0-9]{0,15}', name) and
+                    all(c in (0, 32) for c in tag[len(name):]), 'invalid native tag')
+            names.append(name.decode('ascii'))
+        require(len(set(names)) == fields and tuple(names) == SIGMA_TAGS, 'native tag inventory/order mismatch')
+        require(branch_names(tree) == names, 'binary/raw branch inventory/order mismatch')
+        scalar_types(tree, names)
+        require(all(tree.GetLeaf(n).GetTypeName() == 'Float_t' for n in names), 'binary/raw branch type mismatch')
+        entries = tree.GetEntries()
+        require(0 < entries == ncontribute <= 10000000, 'binary/raw/Ncontribute count or converter limit mismatch')
+        for event in range(entries):
+            require(tree.GetEntry(event) > 0, 'unreadable raw entry '+str(event))
+            for field, name in enumerate(names):
+                payload = record(8)
+                value = struct.unpack(endian+'d', payload)[0]
+                actual = float(getattr(tree, name))
+                require(math.isfinite(value) and math.isfinite(actual),
+                        'nonfinite binary/raw value at event %d field %d (%s)' % (event, field, name))
+                try: converted = struct.pack('<f', value)
+                except OverflowError: raise ValueError('float32 overflow at event %d field %s' % (event, name))
+                require(math.isfinite(struct.unpack('<f', converted)[0]) and converted == struct.pack('<f', actual),
+                        'binary/raw value mismatch at event %d field %d (%s)' % (event, field, name))
+        require(record(8, eof=True) is None, 'uncompared native tail/extra event')
+        return dict(entries=entries, fields=fields, byte_order='little' if endian == '<' else 'big',
+                    record_marker_bytes=width, all_float32_bits_equal=True, clean_event_EOF=True)
+
+
+def historical_sources(root, output, context, confirmations):
+    """Explicit three-JOB admission; never a fallback from strict evidence."""
+    import runpy
+    root = root.resolve(strict=True)
+    stem = context['stem']
+    require(HISTORICAL_JOBS.get(root.name) == stem, 'unauthorized historical JOB/stem')
+    roles = launcher_roles()
+    output = admitted_output(output, roles)
+    require(root.parent == Path(roles['KSIGMA0_BASE']).resolve(strict=True), 'historical JOB outside configured Sigma installation')
+    logs = attempt_logs(root, stem, roles)
+    require('producer_products' not in context and not any(os.path.lexists(logs/n) for n in
+            ('product-identity.log', 'product-identity.status', 'validation.status', 'validation.log')),
+            'strict evidence present; historical admission cannot bypass failed/malformed strict evidence')
+    found = inventory(output, stem)
+    require(all(stem+s in found for s in NATIVE_SUFFIXES+('_recon.root',)), 'missing historical products')
+    require(stem+'_consumer.root' not in found, 'existing consumer preserved')
+    repo = Path(__file__).resolve().parents[2]
+    helper = runpy.run_path(str(repo/'background_samples/prepare_ksigma0.py'))
+    manifest = helper['load_manifest']()
+    setting = next(s for s in manifest['settings'] if s['canonical_stem'] == stem)
+    macro, header = [root/'recon_hcana'/n for n in ('recon_hcana.C', 'recon_hcana.h')]
+    inp = root.parent/'input'/(stem+'.inp')
+    binary = root/'worksim'/(stem+'.bin')
+    pin = root.parent/'.kaonlt-sigma0.json'
+    paths = [root/'started', root/'runtime.json', binary, inp, macro, header, pin]
+    paths += [output/n for n in found]
+    paths += [logs/(n+'.log') for n in ('generator','converter','reconstruction','root-probe','root-config','converter-loader',
+                                      'generator-build','converter-build')]
+    paths += [p for p in logs.iterdir() if p.is_file() and not p.name.startswith('validation.') and p not in paths]
+    require(all(p.is_file() and not p.is_symlink() and (p == root/'started' or p.stat().st_size > 0) for p in paths),
+            'invalid historical source file')
+    require(not (root/'worksim').is_symlink(), 'historical binary must use original JOB-local worksim')
+    hashes = {str(p.resolve()): file_hash(p) for p in paths}
+    require(json.loads(pin.read_text()).get('commit') == helper['REFERENCE_COMMIT'], 'historical SIMC source pin mismatch')
+    require(json.loads((root/'runtime.json').read_text()) == context, 'historical runtime context changed')
+    raw = macro.read_bytes()
+    original = raw.replace(helper['FILE_OWNED_DESTRUCTOR'], helper['ARCHIVED_DESTRUCTOR'], 1)
+    require(helper['reconstruction_macro'](original, manifest['common_sources']['recon_hcana.C']['archive_sha256']) == raw,
+            'unreviewed historical reconstruction macro')
+    require(file_hash(header) == manifest['common_sources']['recon_hcana.h']['archive_sha256'], 'unreviewed historical header')
+    require(file_hash(inp) == setting['input_sha256'], 'historical original input mismatch')
+    require(re.findall(r'^\s*filename=\s*(\S+)', (logs/'generator.log').read_text(), re.M) == ['input/'+stem+'.inp'],
+            'historical generator/input mismatch')
+    require(re.findall(r'opening file:\s*(\S+)', (logs/'converter.log').read_text()) == ['../../worksim/'+stem+'.bin'],
+            'historical converter/input mismatch')
+    require(report((logs/'root-probe.log').read_text()) == context['root_runtime']['pyroot'] and
+            context['root_runtime']['pyroot']['version_int'] == 62408, 'historical ROOT identity mismatch')
+    require((logs/'root-config.log').read_text().strip() and
+            Path(context['root_runtime']['pyroot']['core']).resolve().is_relative_to(
+                Path((logs/'root-config.log').read_text().strip()).resolve()), 'historical ROOT prefix mismatch')
+    loader(root, logs/'converter-loader.log')
+    for status in logs.glob('*.status'):
+        require(status.read_text().strip() == '0', 'failed historical stage: '+status.stem)
+    for name in ('generator-build','converter-build'):
+        text = (logs/(name+'.log')).read_text()
+        require('gfortran' in text and not re.search(r'-f(?:record-marker|convert|default-integer|default-real|real-8-real-16)',
+                text.replace('-fdefault-real-8','') if name == 'generator-build' else text), 'unsupported/unestablished historical Fortran build ABI')
+    require(all(file_hash(Path(p)) == sha for p,sha in hashes.items()), 'historical source changed during admission')
+    confirmed = {str(p.resolve(strict=True)) for p in confirmations}
+    require(confirmed <= hashes.keys(), 'custody confirmation outside this original per-JOB set')
+    missing = sorted(hashes.keys() - confirmed)
+    return hashes, dict(basis='bounded_historical_three_high', job=str(root), stem=stem,
+        present_day_hashes_only=True, historical_product_checksums='not captured; unknown',
+        historical_ROOT_container_bytes='unknown', custody_confirmed_paths=sorted(confirmed),
+        missing_custody_paths=missing, normalized_admission='BLOCKED' if missing else 'eligible',
+        association='explicit user confirmation of original same-run files; not historical hash proof')
+
+
+def historical_metadata(hist_text, input_text):
+    """Frozen grabHistData: stod beam; num_split float vectors, first labels."""
+    def pair(label):
+        numeric = r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][-+]?\d+)?'
+        matches = re.findall(r'^\s*'+re.escape(label)+r'\s*=\s*('+numeric+r')\s+('+numeric+r')', hist_text, re.M)
+        require(len(matches) == 1, 'missing/ambiguous historical hist '+label)
+        return [f32(float(x.replace('D','e'))) for x in matches[0]]
+    m = dict(Ein=number(hist_text, r'\bEbeam'))
+    for label, keys in [('momentum', ('kf0','Pf0')), ('angle', ('e_th','h_th')),
+                        ('xptar offset', ('spec_e_xptar_offset','spec_p_xptar_offset')),
+                        ('yptar offset', ('spec_e_yptar_offset','spec_p_yptar_offset'))]:
+        m.update(zip(keys, pair(label)))
+    # SIMC reads central values into REAL*4 and prints four decimals in .hist.
+    associations = {'Ein':'Ebeam','kf0':'spec%e%P','Pf0':'spec%p%P','e_th':'spec%e%theta','h_th':'spec%p%theta',
+                    'spec_e_xptar_offset':'spec%e%offset%xptar','spec_p_xptar_offset':'spec%p%offset%xptar',
+                    'spec_e_yptar_offset':'spec%e%offset%yptar','spec_p_yptar_offset':'spec%p%offset%yptar'}
+    for key, label in associations.items():
+        value = number(input_text, r'(?m)^\s*'+re.escape(label))
+        require(abs(m[key]-f32(value)) <= max(0.000051, math.ulp(f32(value))), 'historical hist/input setting mismatch: '+label)
+    m['e_th'] = -m['e_th']
+    return m
+
+
+def historical_derived(ROOT, before, metadata):
+    """Read-only evaluation of frozen kaon formulas, using admitted ROOT vectors.
+
+    No macro loading, reconstruction invocation or file writes. Float buffers
+    and num_split rounding match the frozen C++ source, including signed M().
+    """
+    def transport(p, xp, yp, theta):
+        th = math.pi/180. * theta
+        ct = math.cos(th)
+        ts = math.acos(ct)
+        tmp = math.sqrt(1.-ct*ct)
+        ps = 0. if abs(tmp) < 1e-6 else math.acos(math.sqrt(1.-ct*ct)/tmp)
+        if th/(2*math.pi)-math.floor(th/(2*math.pi)) > .5: ps = math.pi-ps
+        st, ct, sp, cp = math.sin(ts), math.cos(ts), math.sin(ps), math.cos(ps)
+        norm = math.sqrt(ct*ct+st*st*cp*cp)
+        rotation = ROOT.TRotation()
+        rotation.SetToIdentity().RotateAxes(ROOT.TVector3(st*st*sp*cp/norm,-norm,st*ct*sp/norm),
+            ROOT.TVector3(ct/norm,0.,-st*cp/norm), ROOT.TVector3(st*cp,st*sp,ct))
+        v = ROOT.TVector3(xp,yp,1.)
+        v *= p/math.sqrt(1.+xp*xp+yp*yp)
+        return rotation*v
+    m = metadata
+    ein, kf0, pf0 = [m[n]/1000. for n in ('Ein','kf0','Pf0')]
+    kf, pf = kf0*(1.+f32(before['hsdelta']/100)), pf0*(1.+f32(before['ssdelta']/100))
+    e = transport(kf, before['hsxptar']+m['spec_e_xptar_offset']/1000.,
+                  before['hsyptar']+m['spec_e_yptar_offset']/1000., m['e_th'])
+    p = transport(pf, before['ssxptar']+m['spec_p_xptar_offset']/1000.,
+                  before['ssyptar']+m['spec_p_yptar_offset']/1000., m['h_th'])
+    initial = ROOT.TLorentzVector(0.,0.,math.sqrt(ein*ein-.00051099**2),ein)
+    final = ROOT.TLorentzVector(e.X(),e.Y(),e.Z(),math.sqrt(kf*kf+.00051099**2))
+    target = ROOT.TLorentzVector(0.,0.,0.,.938272)
+    q = initial-final
+    x = ROOT.TLorentzVector(); x.SetVectM(p,.493677)
+    b = target+q-x
+    rotation = ROOT.TRotation(); rotation.SetZAxis(q.Vect(),final.Vect()).Invert()
+    xq, bq = x.Vect(), b.Vect()
+    xq *= rotation; bq *= rotation
+    em = f32(f32(q.E())+target.M()-x.E())
+    missing = ROOT.TLorentzVector(-bq.X(),-bq.Y(),-bq.Z(),em)
+    qmag, q2 = f32(q.P()), f32(-q.M2())
+    w2 = (target+q).M2()
+    values = dict(q=qmag,Q2=q2,W=math.sqrt(w2) if w2 > 0 else before['W'],nu=q.E(),Em=em,Pm=bq.Mag(),
+        epsilon=1./(1.+2.*qmag*qmag/q2*math.tan(initial.Angle(final.Vect())/2.)**2),
+        thetapq=xq.Theta(),phipq=xq.Phi(),t=(q-x).M2(),missmass=missing.M(),s=(q+target).M2(),u=(q-b).M2())
+    for detector, z in (('paero',231.),('phgcer',156.27),('pend',300.)):
+        values[detector+'_z_det'] = z
+        for axis, pos, slope in (('x','ssxfp','ssxpfp'),('y','ssyfp','ssypfp')):
+            values[detector+'_'+axis+'_det'] = detector_axis(before[pos],before[slope],z)
+    return {n:f32(v) for n,v in values.items()}
+
+
+def historical_content(root, output, context):
+    import ROOT
+    require(root_identity(ROOT) == context['root_runtime']['pyroot'], 'historical validator ROOT identity mismatch')
+    stem = context['stem']
+    hist_text = (output/(stem+'.hist')).read_text()
+    hist = parse_hist(hist_text)
+    m = historical_metadata(hist_text, (root.parent/'input'/(stem+'.inp')).read_text())
+    log = attempt_logs(root, stem, launcher_roles())
+    reconstruction = (log/'reconstruction.log').read_text()
+    for key, value in dict(m, Ngen=hist['Ngen_requested'], normfac=hist['normfac']).items():
+        matches = re.findall(r'^'+re.escape(key)+r':\s*([-+0-9.eE]+)', reconstruction, re.M)
+        require(len(matches) == 1 and float(matches[0]) == float(format(value,'.6g')),
+                'historical reconstruction metadata mismatch: '+key)
+    ntried = number(hist_text,r'\bNtried')
+    require(ntried == int(ntried) and ntried >= hist['Ncontribute'], 'historical trial count mismatch')
+    generator = (log/'generator.log').read_text()
+    last = re.findall(r'---> Last Event\s+(\d+)\s+\.\.\.\s+(\d+)\s+successes', generator)
+    require(len(last) == 1 and tuple(map(int,last[0])) == (int(ntried),hist['Ncontribute']),
+            'historical generator/sidecar counts mismatch')
+    gen, geni = [(output/(stem+s)).read_text() for s in ('.gen','.geni')]
+    require('HMS Trials:' in geni and 'SHMS Trials:' in geni, 'missing historical transport counters')
+    trials = [int(x) for x in re.findall(r'(?:HMS|SHMS) Trials:\s*(\d+)',geni)]
+    require(len(trials) == 2 and all(hist['Ncontribute'] <= n <= ntried for n in trials),
+            'historical transport/trial count mismatch')
+    # A printed count histogram may lose flow and round bins; do not equate its
+    # integral to all accepted rows. Original E delta deliberately duplicates
+    # contributing E delta in pinned simc.f, and can be checked exactly.
+    def section(label):
+        match = re.search(re.escape(label)+r'\s*\n[^\n]*\n((?:[ \t]*[-+0-9.][^\n]*\n)+)',gen)
+        require(match, 'missing historical .gen section: '+label)
+        result = [[float(x.replace('D','e')) for x in line.split()] for line in match[1].splitlines()]
+        require(result and all(len(r)==6 and all(math.isfinite(v) for v in r) for r in result), 'invalid .gen numeric section')
+        return result
+    contrib = section('Distributions of Contributing E arm Events:')
+    original = section('Original E arm Events:')
+    require([(r[0],r[1]) for r in contrib] == [(r[0],r[1]) for r in original], 'historical .gen overlapping distribution mismatch')
+    section('Distributions of Contributing P arm Events:')
+    raw_file, raw = open_tree(ROOT, output/(stem+'.root'))
+    recon_file = None
+    try:
+        binary = binary_raw_identity(root/'worksim'/(stem+'.bin'),raw,hist['Ncontribute'])
+        recon_file, recon = open_tree(ROOT,output/(stem+'_recon.root'))
+        names = branch_names(recon)
+        scalar_types(recon,names)
+        require(all(recon.GetLeaf(n).GetTypeName() == 'Float_t' for n in names), 'historical reconstructed scalar type mismatch')
+        survivors = iter(rows(recon,names)); count = 0
+        for i,before in enumerate(rows(raw,SIGMA_TAGS)):
+            if not tray(before,stem): continue
+            expected = dict(before, **historical_derived(ROOT,before,m))
+            require(set(names) == set(expected), 'historical reconstructed branch inventory mismatch')
+            after = next(survivors,None)
+            require(after is not None, 'historical derived surviving count mismatch')
+            for name in names:
+                require(struct.pack('<f',after[name]) == struct.pack('<f',expected[name]),
+                        'historical derived mismatch at raw event %d branch %s; need original reconstruction binding or convention evidence' % (i,name))
+            count += 1
+        require(count and next(survivors,None) is None, 'historical derived count mismatch')
+        return dict(binary_raw=binary, reconstructed=dict(entries=count,all_float32_bits_equal=True),
+                    normalization_consistency=dict(histogram=hist, generator_counts=True, overlapping_gen_distribution=True,
+                                                   transport_counters=trials, same_run_lineage='requires explicit original-file custody'))
+    finally:
+        if recon_file: recon_file.Close()
+        raw_file.Close()
+
+
 def rollback_publications(owned):
     """Never unlink a pre-existing or subsequently replaced inode."""
     while owned:
@@ -715,6 +998,10 @@ def main():
     validate.add_argument('root', type=Path)
     validate.add_argument('--output', type=Path)
     validate.add_argument('--analysis-json', type=Path, help='existing ordinary same-epsilon analysis JSON for selection parity')
+    validate.add_argument('--historical-retained', action='store_true',
+                          help='explicit bounded evidence basis for the three authorized original high-epsilon JOBs only')
+    validate.add_argument('--confirm-original', type=Path, action='append', default=[], metavar='FILE',
+                          help='with --historical-retained: attest original same-run custody of this specific retained file; repeat for each named source, including normalization sidecars')
     active = modes.add_parser('runtime')
     active.add_argument('probe', type=Path)
     active.add_argument('root', type=Path)
@@ -739,11 +1026,17 @@ def main():
         context = json.loads((args.root / 'runtime.json').read_text())
         output = (args.output or args.root / 'OUTPUTS').resolve(strict=True)
         args.output = output
-        originals = attempt_sources(args.root, output, context)
+        require(args.historical_retained or not args.confirm_original, 'custody confirmation requires explicit historical choice')
+        historical = None
+        if args.historical_retained:
+            originals, historical = historical_sources(args.root, output, context, args.confirm_original)
+        else:
+            originals = attempt_sources(args.root, output, context)
         def preserve_originals():
             require(all(file_hash(Path(p)) == sha for p,sha in originals.items()), 'retained source changed during validation')
         published = []
         def publish(staged, final, result):
+            if historical is not None: result['admission_evidence'] = historical
             result['retained_attempt_sources_sha256'] = originals
             result['products'] = inventory(output, context['stem'])
             result['products'][final.name] = file_hash(staged)
@@ -752,6 +1045,15 @@ def main():
             preserve_originals()
             publish_validation(args.root, staged, final, result, published)
         try:
+            if historical is not None:
+                historical['content_checks'] = historical_content(args.root, output, context)
+                preserve_originals()
+                if historical['missing_custody_paths']:
+                    print('KSIGMA0_VALIDATOR=' + json.dumps(dict(stem=context['stem'], status='BLOCKED',
+                        detached_event_integrity=True, admission_evidence=historical,
+                        scientific_acceptance=False, consumer_binding_exported=False), sort_keys=True, allow_nan=False))
+                    raise ValueError('BLOCKED: original per-JOB sidecar/file custody unresolved; confirm only genuinely original files named in missing_custody_paths')
+                historical['normalized_admission'] = 'admitted bounded historical basis'
             result = validate_attempt(args.root, context, args.output, args.analysis_json, preserve_originals, publish)
             print('KSIGMA0_VALIDATOR=' + json.dumps(result, sort_keys=True, allow_nan=False))
         except BaseException:

@@ -1808,3 +1808,113 @@ specific gap. Do not manufacture hashes/receipts or require event regeneration
 to make an unattainable old-hash rule pass. Actual materials and that policy
 choice require review before changing admission code. The strict default remains
 unchanged in this task; independent cumulative diff/policy review is NEXT.
+
+### November 30 retained Sigma JOB inventory and bounded admission authorization
+
+Live and local test match `8a952aab22c6f53162c079c504c5c05eb38de3f9`.
+The reconstruction-completion, signed native validation and SIGTERM rollback
+correction is published. No new facility execution was performed for this
+checkpoint. The user reports the following original retained jobs:
+
+| Setting | JOB | Canonical stem |
+| --- | --- | --- |
+| Right/high | sigma0-job.dHFdP0 | Prod_Coin_Q4p4W2p74right_highe |
+| Left/high | sigma0-job.NF1Jr3 | Prod_Coin_Q4p4W2p74left_highe |
+| Center/high | sigma0-job.Bmtp3R | Prod_Coin_Q4p4W2p74center_highe |
+
+Each JOB reportedly contains its original approximately 174 MB worksim
+native binary, macro/header pair and runtime.json recording the matching stem
+and ROOT 6.24.08. The original flat raw ROOT, reconstructed ROOT and normalization
+sidecars were inventoried earlier. This is supplied inventory evidence.
+Exact current sizes/hashes, binary/ROOT equality, derived reconstruction
+parity and user confirmation of original sidecar custody remain NOT VERIFIED.
+
+ChatGPT approved implementation of a bounded historical basis for only these
+three jobs. Use the pinned native framing and converter to prove complete
+ordered event-content parity, separately verify reconstructed content and
+retain the existing strict checks. Same-run sidecar association requires
+credible original custody or equivalent original evidence. Matching counts
+and present file hashes alone cannot prove that association. If event content
+passes but the normalization link remains absent, preserve detached integrity
+findings and keep normalized admission BLOCKED for that sample.
+
+The amended [existing contract](../../kaonlt_ksigma0_reconstruction_completion_task_contract.md)
+owns the implementation. Strict producer checks remain default. Keep the
+published ROOT completion, native signed diagnostics, downstream acceptance,
+normalization, Weight and clone/rollback behavior unchanged. After local
+implementation, independent review, publication and synchronization,
+validate the three retained high settings without regeneration. Then use
+ordinary generation and validation for Left/low and Center/low before the
+five-setting and 15-parent assessment. No scientific promotion follows from
+this inventory and authorization.
+
+### November 30 bounded historical Sigma admission implementation
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING under the amendment at test
+8a952aab22c6f53162c079c504c5c05eb38de3f9. Only the existing validator,
+focused tests and allowlisted memory records changed. Strict producer checksum
+admission remains default and its function is unchanged. The published runner,
+ROOT completion entry, model/source pin, scientific inputs, signed diagnostics,
+production cuts, normalization, clone and inode-owned/SIGTERM rollback are frozen.
+
+The existing validate command now has explicit --historical-retained and repeated
+--confirm-original FILE options. Each confirmation attests original same-run
+custody of that particular file, including normalization sidecars. No blanket
+confirmation, new custody document format, producer stamp or recovery tool is
+created. Only the three authorized resolved JOB basenames/stems in the preceding
+inventory are eligible, directly under configured Sigma base; facility aliases
+resolve normally. Existing producer metadata or identity/validation log/status paths forbid
+historical choice, including empty, dangling, malformed or failed strict evidence. Original macro/header and prepared input hashes, source pin, ROOT
+runtime/log/loader associations, build ABI and existing physical flat admission
+remain required. The original binary is read directly from JOB/worksim; a shared
+worksim link is never consulted. All named originals are hashed before evidence
+checks and rechecked through existing publication hooks. These are present-day
+preservation hashes, never claimed as historical capture.
+
+SOURCE VERIFIED: pinned gfortran Makefiles use explicit integer*4, real*8/real*4
+and no record-marker override. The streaming reader detects marker width/byte
+order unambiguously, supports four-byte framing in both byte orders, and rejects
+unsupported widths, unequal lengths, truncation, partial EOF and any uncompared
+tail. It uses the pinned bridge's first blank/NUL name handling, requires the
+ordered 57-field no-target-field kaon schema and scalar Float_t raw branches,
+and checks every event/branch float32 bit, including Weight and signed zero.
+Counts must equal original Ncontribute and obey converter limits. Size alone
+never establishes ABI. First value mismatch names event/field/branch.
+
+Read-only derived-content comparison uses the frozen macro formulas and admitted
+ROOT vector operations; it does not load or execute the reconstruction macro.
+It respects num_split Float_t metadata, float delta division, buffer rounding,
+signed M()/t/phi, all unchanged branches, all detector axes and tray membership/
+order. Original hist/input settings and reconstruction-printed metadata must
+agree. Original generator final counts match hist Ntried/Ncontribute; transport
+counters are bounded; pinned .gen's duplicated contributing/original electron
+delta distribution is checked without equating truncated/rounded histogram sums
+to all events. Normfac and Ncontribute stay unchanged. A failed derived convention
+check blocks; no runtime replay or tolerance relaxation follows automatically.
+
+Without complete original-file custody, successful content findings are printed
+as detached event integrity with normalized admission BLOCKED and a list of
+specific unconfirmed paths. No consumer or validation.json is created. Admitted
+results use the existing owner publication path and label present equality,
+user-supported associations and unknown historical checksums/container bytes
+separately. Scientific acceptance and consumer binding stay false.
+
+Deterministic WSL checks: full relevant module ran 41 tests in 99.057 s,
+40 passed and one optional original-archive skip. After final metadata parsing,
+snapshot ordering, conditional-W parity and strict-evidence path edits, historical
++ existing adapter + real-subprocess SIGTERM tests ran 16 in 1.717 s, all passed.
+Seven new historical tests cover both endian formats, exact float bits/order,
+record/tag/schema/type/value/count/EOF failures, wrong JOB/stem/base, failed or
+malformed strict evidence isolation, exact-file custody, changed original bytes,
+read-only derived-branch mismatch, sidecar overlap and safe existing publication.
+The original archived Center/high hist/input metadata pair was read-only checked;
+its separate target-angle line exposed and fixed a numeric-token parsing error,
+now included in the fixture. Numerical ROOT API surrogates are not actual ROOT.
+All pre-existing validator functions except CLI main are AST-identical at start.
+
+NOT VERIFIED: actual three retained binaries/ROOT products, derived event parity,
+sidecar custody, farm integration or scientific acceptance. No retained products
+were acquired, mutated, regenerated or executed locally. NEXT: independent actual
+diff review, user publication and pushed-state synchronization, then the three
+retained high JOBs with their original files/custody; ordinary two-low generation
+waits. This is implementation completion, not sample admission or activation.

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -556,6 +557,315 @@ class AdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'JOB identity mismatch'):v.attempt_sources(job,out,wrong_context)
                 (logs/'product-identity.log').write_text('KSIGMA0_VALIDATOR='+json.dumps(produced)+'\n')
                 with self.assertRaisesRegex(ValueError,'identity preserved'):v.producer_products(job,out)
+
+
+class HistoricalAdmissionTests(unittest.TestCase):
+    class Tree:
+        def __init__(self, data, names=None, kind='Float_t'):
+            self.data, self.names, self.kind = data, list(names or v.SIGMA_TAGS), kind
+        def GetListOfBranches(self):
+            from types import SimpleNamespace
+            return [SimpleNamespace(GetName=lambda n=n:n) for n in self.names]
+        def GetLeaf(self,name):
+            from types import SimpleNamespace
+            return SimpleNamespace(GetLenStatic=lambda:1, GetLeafCount=lambda:None, GetTypeName=lambda:self.kind)
+        def GetEntries(self): return len(self.data)
+        def GetEntry(self,i): self.current=self.data[i];return 1
+        def __getattr__(self,n): return self.current[n]
+
+    def binary(self, data, endian='<', width=4, tags=None):
+        tags=list(tags or v.SIGMA_TAGS)
+        def record(payload):
+            size=struct.pack(endian+('i' if width==4 else 'q'),len(payload))
+            return size+payload+size
+        header=record(struct.pack(endian+'i',len(tags)))
+        header+=b''.join(record(n.encode().ljust(16,b' ')) for n in tags)
+        return header+b''.join(record(struct.pack(endian+'d',r[n])) for r in data for n in tags)
+
+    def test_complete_native_stream_float_bits_and_both_byte_orders(self):
+        records=[dict.fromkeys(v.SIGMA_TAGS,0.),dict.fromkeys(v.SIGMA_TAGS,-0.)]
+        records[0].update(Weight=-2.,hsdelta=1.+2**-25)
+        converted=[{n:v.f32(x) for n,x in r.items()} for r in records]
+        with tempfile.TemporaryDirectory() as tmp:
+            binary=Path(tmp)/'original.bin'
+            for endian in ('<','>'):
+                binary.write_bytes(self.binary(records,endian))
+                result=v.binary_raw_identity(binary,self.Tree(converted),2)
+                self.assertTrue(result['all_float32_bits_equal'])
+                self.assertEqual(result['entries'],2)
+                self.assertEqual(result['byte_order'],'little' if endian=='<' else 'big')
+
+    def test_frozen_hist_input_float_metadata_and_setting_mismatch(self):
+        metadata='momentum = 4707.2900 5378.2202 MeV/c\nangle = 17.0180 12.8730 deg\nxptar offset = 2.5100 -0.1100 mr\nyptar offset = 0.0000 0.0000 mr\nangle = 0.000000E+00 deg abundancy = 0.100000E+03 %\n'
+        inp='Ebeam = 10590.663\nspec%e%P = 4707.29\nspec%p%P = 5378.22\nspec%e%theta = 17.018\nspec%p%theta = 12.873\n'
+        inp+='spec%e%offset%xptar = 2.51\nspec%p%offset%xptar = -0.11\nspec%e%offset%yptar = 0\nspec%p%offset%yptar = 0\n'
+        m=v.historical_metadata(hist()+metadata,inp)
+        self.assertEqual(m['kf0'],v.f32(4707.29))
+        self.assertEqual(m['e_th'],-v.f32(17.018))
+        for broken in (inp.replace('5378.22','5379'),inp.replace('Ebeam','other')):
+            with self.assertRaises(ValueError):v.historical_metadata(hist()+metadata,broken)
+        with self.assertRaises(ValueError):v.historical_metadata(hist()+metadata+metadata,inp)
+
+    def test_read_only_signed_kinematics_with_numerical_root_api_surrogate(self):
+        from types import SimpleNamespace
+        class Vector:
+            def __init__(self,x=0.,y=0.,z=0.):self.v=(x,y,z)
+            def X(self):return self.v[0]
+            def Y(self):return self.v[1]
+            def Z(self):return self.v[2]
+            def Mag(self):return math.sqrt(sum(x*x for x in self.v))
+            def Theta(self):return math.atan2(math.hypot(*self.v[:2]),self.Z())
+            def Phi(self):return math.atan2(self.Y(),self.X())
+            def __sub__(self,b):return Vector(*(x-y for x,y in zip(self.v,b.v)))
+            def __mul__(self,k):return Vector(*(x*k for x in self.v))
+            def __imul__(self,k):return k*self if isinstance(k,Rotation) else self*k
+        class Rotation:
+            def SetToIdentity(self):return self
+            def RotateAxes(self,x,y,z):self.columns=(x,y,z);return self
+            def SetZAxis(self,z,x):
+                unit=z*(1/z.Mag());dot=sum(a*b for a,b in zip(x.v,unit.v))
+                xx=x-unit*dot;xx=xx*(1/xx.Mag())
+                a,b=unit.v,xx.v
+                yy=Vector(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
+                return self.RotateAxes(xx,yy,unit)
+            def Invert(self):self.columns=tuple(Vector(*r) for r in zip(*(c.v for c in self.columns)));return self
+            def __mul__(self,v):return Vector(*(sum(c.v[i]*x for c,x in zip(self.columns,v.v)) for i in range(3)))
+        class Lorentz:
+            def __init__(self,x=0.,y=0.,z=0.,e=0.):self.p,self.e=Vector(x,y,z),e
+            def Vect(self):return Vector(*self.p.v)
+            def X(self):return self.p.X()
+            def Y(self):return self.p.Y()
+            def Z(self):return self.p.Z()
+            def E(self):return self.e
+            def P(self):return self.p.Mag()
+            def M2(self):return self.e*self.e-sum(x*x for x in self.p.v)
+            def M(self):return math.copysign(math.sqrt(abs(self.M2())),self.M2())
+            def SetVectM(self,p,m):self.p=p;self.e=math.sqrt(sum(x*x for x in p.v)+m*m)
+            def Angle(self,p):return math.acos(sum(a*b for a,b in zip(self.p.v,p.v))/(self.p.Mag()*p.Mag()))
+            def __add__(self,b):return Lorentz(*(x+y for x,y in zip(self.p.v,b.p.v)),self.e+b.e)
+            def __sub__(self,b):return Lorentz(*(x-y for x,y in zip(self.p.v,b.p.v)),self.e-b.e)
+        ROOT=SimpleNamespace(TVector3=Vector,TRotation=Rotation,TLorentzVector=Lorentz)
+        m=dict(Ein=10590.6631,kf0=v.f32(4707.29),Pf0=v.f32(5378.22),e_th=-v.f32(17.018),h_th=v.f32(12.873),
+               spec_e_xptar_offset=0.,spec_p_xptar_offset=0.,spec_e_yptar_offset=0.,spec_p_yptar_offset=0.)
+        for delta in (0.,-1279.8):
+            before=dict.fromkeys(v.SIGMA_TAGS,0.);before['ssdelta']=v.f32(delta)
+            result=v.historical_derived(ROOT,before,m)
+            # Independent scalar, zero-slope lab-frame calculation, including
+            # negative hadron momentum and signed missing invariant mass.
+            beam,k,p=m['Ein']/1000,m['kf0']/1000,m['Pf0']/1000*(1+v.f32(before['ssdelta']/100))
+            ki=math.sqrt(beam*beam-.00051099**2);ke=math.sqrt(k*k+.00051099**2)
+            qx=-k*math.sin(math.radians(m['e_th']));qz=ki-k*math.cos(math.radians(m['e_th']))
+            px=p*math.sin(math.radians(m['h_th']));pz=p*math.cos(math.radians(m['h_th']))
+            qe=beam-ke;xe=math.sqrt(p*p+.493677**2)
+            mm2=v.f32(v.f32(qe)+.938272-xe)**2-(qx-px)**2-(qz-pz)**2
+            self.assertAlmostEqual(result['Q2'],v.f32(qx*qx+qz*qz-qe*qe),places=5)
+            self.assertAlmostEqual(result['t'],v.f32((qe-xe)**2-(qx-px)**2-(qz-pz)**2),places=4)
+            self.assertAlmostEqual(result['missmass'],v.f32(math.copysign(math.sqrt(abs(mm2)),mm2)),places=5)
+            self.assertTrue(all(math.isfinite(x) for x in result.values()))
+            if delta<0:self.assertLess(result['missmass'],0)
+
+    def test_derived_content_checked_before_any_clone_and_rejects_changed_branch(self):
+        import runpy
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            job,out,context,logs,helper,roles=self.fixture(tmp);stem=context['stem']
+            raw=[dict.fromkeys(v.SIGMA_TAGS,0.),dict.fromkeys(v.SIGMA_TAGS,0.)]
+            raw[0]['Weight']=2.;raw[1]['Weight']=-3.
+            (job/'worksim'/(stem+'.bin')).write_bytes(self.binary(raw))
+            (out/(stem+'.hist')).write_text(hist()+'Ntried = 5\n')
+            (logs/'generator.log').write_text('filename= input/'+stem+'.inp\n---> Last Event 5 ... 2 successes\n')
+            section='Distributions of Contributing E arm Events:\ndelta CONTRIB y CONTRIB x CONTRIB\n 0 2 0 2 0 2\n'
+            section+='Original E arm Events:\ndelta ORIGIN y ORIGIN x ORIGIN\n 0 2 0 4 0 4\n'
+            section+='Distributions of Contributing P arm Events:\ndelta CONTRIB y CONTRIB x CONTRIB\n 0 2 0 2 0 2\n'
+            (out/(stem+'.gen')).write_text(section)
+            (out/(stem+'.geni')).write_text('HMS Trials: 4\nSHMS Trials: 5\n')
+            (logs/'reconstruction.log').write_text((logs/'reconstruction.log').read_text()+'\nNgen: 2\nnormfac: 4.6386e+07\nEin: 10590.7\n')
+            metadata=dict(Ein=10590.6631)
+            parsed=v.parse_hist(hist());parsed.update(Ncontribute=2,Ngen_requested=2)
+            # Small native tree fixture; geometry/production tests own scientific
+            # formulas separately. This exercises every derived-branch comparison.
+            derived=dict(q=2.,Q2=4.4,W=2.74,epsilon=.7,nu=1.,Em=v.f32(-.2),Pm=.4,
+                         thetapq=.1,phipq=-.3,t=0.,missmass=-6.,s=7.,u=-1.)
+            derived={n:v.f32(x) for n,x in derived.items()}
+            after=[dict(r,**derived) for r in raw]
+            closed=[]
+            def opened(ROOT,path):
+                return SimpleNamespace(Close=lambda:closed.append(str(path))),self.Tree(raw if path.name==stem+'.root' else after,
+                                                                                       names=list(raw[0]) if path.name==stem+'.root' else list(after[0]))
+            with patch.dict(sys.modules,{'ROOT':SimpleNamespace()}),patch.object(v,'root_identity',return_value=context['root_runtime']['pyroot']), \
+                    patch.object(v,'launcher_roles',return_value=roles),patch.object(v,'parse_hist',return_value=parsed), \
+                    patch.object(v,'historical_metadata',return_value=metadata),patch.object(v,'historical_derived',return_value=derived), \
+                    patch.object(v,'open_tree',side_effect=opened):
+                before={str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()}
+                result=v.historical_content(job,out,context)
+                self.assertTrue(result['reconstructed']['all_float32_bits_equal'])
+                for name in derived:
+                    old=after[0][name];after[0][name]=old+1
+                    with self.subTest(branch=name),self.assertRaisesRegex(ValueError,'derived mismatch at raw event 0 branch '+name):
+                        v.historical_content(job,out,context)
+                    after[0][name]=old
+                (out/(stem+'.gen')).write_text(section.replace('0 2 0 4','0 3 0 4'))
+                with self.assertRaisesRegex(ValueError,'overlapping distribution mismatch'):v.historical_content(job,out,context)
+                (out/(stem+'.gen')).write_text(section)
+                self.assertEqual(before,{str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()})
+                self.assertEqual(len(closed),2*(1+len(derived)))
+
+    def test_native_framing_schema_types_values_order_counts_and_EOF_fail_closed(self):
+        data=[dict.fromkeys(v.SIGMA_TAGS,0.),dict.fromkeys(v.SIGMA_TAGS,1.)]
+        raw=self.binary(data);header=12+len(v.SIGMA_TAGS)*24
+        bad_tags=bytearray(raw);bad_tags[16:32]=b'hsdelta extra   '
+        duplicate=bytearray(raw);duplicate[40:56]=b'hsdelta'.ljust(16,b' ')
+        nonfinite=bytearray(raw);nonfinite[header+4:header+12]=struct.pack('<d',math.nan)
+        wrongendian=bytearray(raw);wrongendian[header:header+4]=struct.pack('>i',8)
+        broken=bytearray(raw);broken[header+12:header+16]=struct.pack('<i',7)
+        cases=[('partial marker',raw[:-1]),('partial event',raw[:-16]),('trailing byte',raw+b'x'),
+               ('extra event',raw+raw[header:header+16*len(v.SIGMA_TAGS)]),
+               ('record trailer',broken),('mixed endian',wrongendian),('invalid tag',bad_tags),
+               ('duplicate tag',duplicate),('nonfinite',nonfinite),('wide marker',self.binary(data,width=8))]
+        with tempfile.TemporaryDirectory() as tmp:
+            binary=Path(tmp)/'original.bin'
+            for label,payload in cases:
+                with self.subTest(label=label),self.assertRaises(ValueError):
+                    binary.write_bytes(payload);v.binary_raw_identity(binary,self.Tree(data),2)
+            binary.write_bytes(raw)
+            tests=[(self.Tree(data,kind='Double_t'),2),(self.Tree(data,names=list(v.SIGMA_TAGS)[::-1]),2),
+                   (self.Tree(data[::-1]),2),(self.Tree(data),3),(self.Tree(data[:1]),1)]
+            changed=copy.deepcopy(data);changed[0]['Weight']=-0.
+            tests.append((self.Tree(changed),2))  # +0 and -0 differ in stored bits
+            for tree,count in tests:
+                with self.subTest(kind=tree.kind,count=count),self.assertRaises(ValueError):
+                    v.binary_raw_identity(binary,tree,count)
+            changed=copy.deepcopy(data);changed[1]['Weight']=2.
+            with self.assertRaisesRegex(ValueError,'event 1 field 45 .*Weight'):
+                v.binary_raw_identity(binary,self.Tree(changed),2)
+
+    def fixture(self, directory):
+        root=Path(directory).resolve();base=root/'sigma';job=base/'sigma0-job.dHFdP0'
+        out=root/'volatile/OUTPUT/Analysis/KaonLT/background_samples/sigma0'
+        macro=job/'recon_hcana/recon_hcana.C';macro.parent.mkdir(parents=True);out.mkdir(parents=True)
+        stem=v.HISTORICAL_JOBS[job.name]
+        original=b'prefix\n'+p.ARCHIVED_DESTRUCTOR
+        macro.write_bytes(p.reconstruction_macro(original,p.digest(original)))
+        header=macro.with_suffix('.h');header.write_bytes(b'reviewed fixture header')
+        for suffix in v.NATIVE_SUFFIXES+('_recon.root',): (out/(stem+suffix)).write_text('retained '+suffix)
+        (job/'worksim').mkdir();(job/'worksim'/(stem+'.bin')).write_bytes(b'original fixture binary')
+        (base/'input').mkdir();inp=base/'input'/(stem+'.inp');inp.write_text('original fixture input')
+        (base/'.kaonlt-sigma0.json').write_text(json.dumps(dict(commit=p.REFERENCE_COMMIT)))
+        identity=dict(version_int=62408,module=str(root/'ROOT/__init__.py'),core=str(root/'ROOT/libCore.so'))
+        context=dict(stem=stem,root_runtime=dict(pyroot=identity));(job/'runtime.json').write_text(json.dumps(context))
+        (job/'started').touch()
+        logs=root/'analysis/log/background_samples/sigma0'/(stem+'.original');logs.mkdir(parents=True)
+        contents={'reconstruction':'Processing '+str(macro)+'("'+stem+'", "kaon", 0.493677)...',
+                  'generator':'filename= input/'+stem+'.inp\n', 'converter':'opening file: ../../worksim/'+stem+'.bin\n',
+                  'root-probe':'KSIGMA0_VALIDATOR='+json.dumps(identity)+'\n','root-config':str(root/'ROOT')+'\n',
+                  'converter-loader':'libCore.so => '+identity['core']+' (0x1234)\n',
+                  'generator-build':'gfortran -O -fdefault-real-8 -c NtupleInit.f\n',
+                  'converter-build':'gfortran -O3 -fno-automatic -c make_root_tree.f\n'}
+        for n,t in contents.items():(logs/(n+'.log')).write_text(t)
+        manifest=dict(common_sources={'recon_hcana.C':dict(archive_sha256=p.digest(original)),
+                                     'recon_hcana.h':dict(archive_sha256=v.file_hash(header))},
+                      settings=[dict(canonical_stem=stem,input_sha256=v.file_hash(inp))])
+        helper=dict(load_manifest=lambda:manifest,FILE_OWNED_DESTRUCTOR=p.FILE_OWNED_DESTRUCTOR,
+                    ARCHIVED_DESTRUCTOR=p.ARCHIVED_DESTRUCTOR,reconstruction_macro=p.reconstruction_macro,REFERENCE_COMMIT=p.REFERENCE_COMMIT)
+        roles=dict(LTANAPATH=str(root/'analysis'),VOLATILEPATH=str(root/'volatile'),ANATYPE='Kaon',
+                   SIMCPATH=str(root/'production'),BACKGROUND_SIMC_PATH=str(root/'ordinary'),KSIGMA0_BASE=str(base))
+        return job,out,context,logs,helper,roles
+
+    def test_historical_generator_build_filename_matches_retained_runner(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as tmp:
+            job,out,context,logs,helper,roles=self.fixture(tmp)
+            retained=logs/'generator-build.log';wrong=logs/'build.log'
+            # Use the actual historical filename independently of the fixture.
+            if wrong.exists(): wrong.rename(retained)
+            self.assertTrue(retained.is_file());self.assertFalse(wrong.exists())
+            before={str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()}
+            with patch.object(runpy,'run_path',return_value=helper),patch.object(v,'launcher_roles',return_value=roles):
+                hashes,_=v.historical_sources(job,out,context,[])
+                self.assertIn(str(retained.resolve()),hashes)
+                self.assertNotIn(str(wrong.resolve()),hashes)
+                self.assertEqual(before,{str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()})
+                # A same-content build.log must not replace the required log.
+                retained.rename(wrong)
+                with self.assertRaisesRegex(ValueError,'invalid historical source file'):
+                    v.historical_sources(job,out,context,[])
+                self.assertFalse((job/'validation.json').exists())
+                self.assertFalse(list(out.glob('*consumer*')))
+
+    def test_historical_scope_custody_and_strict_evidence_isolation(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as tmp:
+            job,out,context,logs,helper,roles=self.fixture(tmp)
+            with patch.object(runpy,'run_path',return_value=helper),patch.object(v,'launcher_roles',return_value=roles):
+                before={str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()}
+                hashes,evidence=v.historical_sources(job,out,context,[])
+                self.assertEqual(evidence['normalized_admission'],'BLOCKED')
+                sidecar=out/(context['stem']+'.hist')
+                partial=[Path(n) for n in hashes if n!=str(sidecar)]
+                _,evidence=v.historical_sources(job,out,context,partial)
+                self.assertEqual(evidence['missing_custody_paths'],[str(sidecar)])
+                _,evidence=v.historical_sources(job,out,context,[Path(n) for n in hashes])
+                self.assertFalse(evidence['missing_custody_paths'])
+                alias=Path(tmp)/'alias';alias.symlink_to(job)
+                self.assertEqual(v.historical_sources(alias,out,context,[])[0],hashes);alias.unlink()
+                for bad in (dict(context,stem=v.HISTORICAL_JOBS['sigma0-job.NF1Jr3']),dict(context,producer_products={})):
+                    with self.assertRaises(ValueError):v.historical_sources(job,out,bad,[])
+                for name,text in [('product-identity.log','malformed'),('product-identity.status','7'),
+                                  ('validation.log','broken receipt'),('validation.log',''),('validation.status','1')]:
+                    path=logs/name;path.write_text(text)
+                    with self.assertRaisesRegex(ValueError,'strict evidence present'):v.historical_sources(job,out,context,[])
+                    path.unlink()
+                for name in ('product-identity.log','product-identity.status','validation.log','validation.status'):
+                    path=logs/name;path.symlink_to(logs/'absent-evidence')
+                    with self.assertRaisesRegex(ValueError,'strict evidence present'):v.historical_sources(job,out,context,[])
+                    path.unlink()
+                with self.assertRaisesRegex(ValueError,'admitted flat'):v.historical_sources(job,Path(tmp),context,[])
+                with self.assertRaisesRegex(ValueError,'outside this original'):v.historical_sources(job,out,context,[Path(__file__)])
+                unauthorized=job.with_name('sigma0-job.other');job.rename(unauthorized)
+                with self.assertRaisesRegex(ValueError,'unauthorized historical JOB/stem'):v.historical_sources(unauthorized,out,context,[])
+                unauthorized.rename(job)
+                with patch.object(v,'launcher_roles',return_value=dict(roles,KSIGMA0_BASE=str(Path(tmp)/'elsewhere'))), \
+                        self.assertRaises((ValueError,FileNotFoundError)):v.historical_sources(job,out,context,[])
+                build=logs/'converter-build.log';saved=build.read_bytes();build.write_text('gfortran -frecord-marker=8 -c make_root_tree.f')
+                with self.assertRaisesRegex(ValueError,'Fortran build ABI'):v.historical_sources(job,out,context,[])
+                build.write_bytes(saved)
+                with self.assertRaisesRegex(ValueError,'no contemporaneous'):v.attempt_sources(job,out,context)
+                self.assertEqual(before,{str(q):q.read_bytes() for q in Path(tmp).rglob('*') if q.is_file()})
+
+    def test_historical_cli_detached_custody_change_detection_and_publication(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as tmp:
+            job,out,context,logs,helper,roles=self.fixture(tmp);stem=context['stem']
+            entry=[str(REPO/'src/setup/validate_ksigma0_output.py'),'validate',str(job),'--output',str(out)]
+            with patch.object(runpy,'run_path',return_value=helper),patch.object(v,'launcher_roles',return_value=roles), \
+                    patch.object(v,'historical_content',return_value={'fixture_event_equality':True}) as content:
+                # Default must call strict admission, without attempting history.
+                with patch.object(sys,'argv',entry),self.assertRaisesRegex(ValueError,'no contemporaneous'):v.main()
+                content.assert_not_called()
+                with patch.object(sys,'argv',entry+['--historical-retained']),patch('sys.stdout',new_callable=io.StringIO) as stdout, \
+                        patch.object(v,'validate_attempt') as validate,self.assertRaisesRegex(ValueError,'custody unresolved'):
+                    v.main()
+                validate.assert_not_called();self.assertIn('detached_event_integrity',stdout.getvalue())
+                self.assertFalse((job/'validation.json').exists());self.assertFalse(list(out.glob('*consumer*')))
+                hashes,_=v.historical_sources(job,out,context,[])
+                command=entry+['--historical-retained']
+                for name in hashes:command+=['--confirm-original',name]
+                def attempt(root,context,output,analysis,before_publish,publish):
+                    before_publish()
+                    staged=Path(tmp)/'checked.tmp';staged.write_bytes(b'checked fixture clone')
+                    result={'fixture':True,'scientific_acceptance':False};publish(staged,out/(stem+'_consumer.root'),result)
+                    return result
+                original=job/'worksim'/(stem+'.bin');old=original.read_bytes()
+                def changed(*a):original.write_bytes(b'changed during parity');return {}
+                with patch.object(sys,'argv',command),patch.object(v,'historical_content',side_effect=changed), \
+                        self.assertRaisesRegex(ValueError,'retained source changed'):v.main()
+                self.assertFalse((job/'validation.json').exists());original.write_bytes(old)
+                with patch.object(sys,'argv',command),patch.object(v,'validate_attempt',side_effect=attempt),patch('sys.stdout',new_callable=io.StringIO):v.main()
+                receipt=json.loads((job/'validation.json').read_text())
+                self.assertEqual(receipt['admission_evidence']['basis'],'bounded_historical_three_high')
+                self.assertEqual(receipt['admission_evidence']['historical_product_checksums'],'not captured; unknown')
+                self.assertEqual(original.read_bytes(),old)
+                with patch.object(sys,'argv',command),self.assertRaisesRegex(ValueError,'existing validation record preserved'):v.main()
 
 
 class PublicationInterruptionTests(unittest.TestCase):

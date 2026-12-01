@@ -1,6 +1,126 @@
 # KaonLT KΣ⁰ reconstruction completion and lossless validation
 
-Start at live `test` `a36e86bb0ddb45f7f32e1b9e55e2be8a731d272a` or its independently verified memory-only successor. Follow tracked AGENTS and startup order. Recommended GPT-6.2 Sol Medium, Standard, fallback GPT-6.1 Sol Medium. Implement only the two corrections below. The three retained high-ε attempts are the next validation inputs.
+Start at live `test` `8a952aab22c6f53162c079c504c5c05eb38de3f9` or an
+independently verified memory-and-contract-only successor. Follow AGENTS and
+the mandatory startup order. Recommended GPT-6.2 Sol Medium, Standard,
+fallback GPT-6.1 Sol Medium.
+
+The amendment owns this implementation. The original contract below records
+the published reconstruction and integrity baseline and governs preservation.
+Its earlier edit permissions and implementation instructions were consumed
+by publication.
+
+## Amendment at 8a952aab22c6f53162c079c504c5c05eb38de3f9
+
+Implement the independently approved bounded historical evidence basis within
+the existing `validate <JOB> --output <flat-Sigma-directory>` interface. The
+three historical jobs entered the flat route before product-checksum capture
+and stopped before validation. The user reports original JOB-local binaries
+of approximately 174 MB each, original reconstruction macro/header pairs,
+and runtime.json records binding each stem and ROOT 6.24.08. The original flat
+ROOT, reconstructed ROOT and normalization sidecars were previously
+inventoried. Actual artifact bytes, event parity and user custody confirmation
+remain pending.
+
+| Authorized historical JOB basename | Required stem |
+| --- | --- |
+| sigma0-job.dHFdP0 | Prod_Coin_Q4p4W2p74right_highe |
+| sigma0-job.NF1Jr3 | Prod_Coin_Q4p4W2p74left_highe |
+| sigma0-job.Bmtp3R | Prod_Coin_Q4p4W2p74center_highe |
+
+Check the resolved historical JOB, exact stem, existing runtime identity and
+original log/input/macro association. Use its original `JOB/worksim/<stem>.bin`
+directly. Never follow the installation's mutable shared worksim link. Keep
+the existing physically admitted flat destination, no-clobber checks and
+hash-based change detection through publication. Keep strict producer-checksum
+admission unchanged and default. Use an explicit, limited historical choice
+within the existing validate command, with ordinary validation unchanged.
+Failed, mismatched or malformed strict evidence is never eligible to fall
+back to historical admission. A user custody confirmation or documented
+equivalent must identify the original per-job set, including the specific
+normalization sidecars, rather than being a blanket bypass. Do not invent a
+new custody document format, receipt, producer stamp or recovery tool.
+
+### Complete binary-to-raw check
+
+Use the existing pinned SIMC Git source
+`641b8c07182fd045fd8a5c007cdc1b71a418f3ce`: `NtupleInit.f`,
+`results_write.f`, `util/root_tree/make_root_tree.f` and `froot.c`.
+Confirm the effective Fortran ABI from the pinned build and retained framing.
+The converter reads one integer*4 field count, one CHARACTER*16 tag per
+variable, then one real*8 sequential-unformatted record for each field of
+each event. The converter casts to real*4 and the C bridge defines the h10
+branch names and types. Use the actual bridge's name handling. Require
+unambiguous supported record-marker width and byte order, equal leading and
+trailing lengths, exact payload widths, valid unique tag inventory and clean
+EOF on an event boundary. Reject truncated, ambiguous, unsupported or
+trailing data, partial events, invalid tags, schema and count mismatches, and
+nonfinite values. Respect the converter's field and event limits and refuse
+uncompared tails. Never infer ABI merely from the approximate 174 MB size.
+
+Stream binary and raw h10 with bounded memory. Compare exact ordered branch
+inventory, scalar types, every event's converted float32 value and entry
+order, including native Weight. Apply the existing conversion and exact
+comparison semantics, including signed zero where observable. Account for
+all records and entries, corroborate the count against the unchanged
+Ncontribute and report first mismatch coordinates. Check the original input
+and native/reconstruction artifacts remain unchanged through validation.
+Record present-day input hashes and conclusions as current evidence only.
+Full event equality proves current event content and leaves original ROOT
+container bytes and uncaptured historical checksums unknown.
+
+### Reconstructed content, normalization and disposition
+
+Reuse the pinned macro provenance, pre-generation runtime admission and
+original generator, converter, reconstruction and ROOT probe logs. Check
+that the original macro/configuration and runtime are coherent with the
+derived branches. Preserve raw-to-recon membership/order, immutable values,
+detector coordinates, signed t/MM/phi, weights, signed support/Sumw2,
+downstream diagnostics and full clone identity. Where there is no independent
+original reconstruction binding, verify the derived content against the
+frozen reconstruction inputs and formulas under the admitted conventions.
+Prefer existing retained evidence or a read-only comparison. Do not rerun
+the generator, converter or reconstruction by default, overwrite a product
+or claim derived parity from immutable-field equality alone. If additional
+evidence is essential, report the specific missing branch or association
+before any additional runtime work.
+
+Require credible original custody or equivalent contemporaneous evidence
+for the same-run normalization sidecar association. Cross-check reaction,
+recoil, setting/input, generated/contributing counts and overlapping
+`.hist/.gen/.geni` observables. Preserve original normfac and Ncontribute
+exactly. Accepted binary rows do not recover historical trial luminosity or
+generation-volume information. If event-content checks pass but sidecar
+lineage is unresolved, report detached event-integrity diagnostics and
+keep normalized admission BLOCKED. No accepted clone/receipt or consumer
+binding follows from an incomplete or failed admission. Use the existing
+owner rollback and receipt path for an admitted result. Its evidence fields
+must distinguish present equality, supported associations and unknown
+historical file lineage.
+
+### Implementation scope, verification and handoff
+
+Modify only `src/setup/validate_ksigma0_output.py`, focused regressions in
+`testing/test_ksigma0_generation.py`, and warranted CURRENT, existing phase
+and manifest updates. The published runner, ROOT entry macro, producer stage,
+source pin, scientific inputs, cuts, normalization, signed diagnostic logic,
+rollback and other workflow contracts are frozen. Extend the existing tests
+with converter-format fixtures covering success, record and endian mismatch,
+tag/type/value/order/count failure, clean versus partial EOF, changed original
+bytes, wrong job/stem, missing sidecar custody and strict-path isolation.
+Retain the existing native, downstream, ROOT surrogate and SIGTERM rollback
+regressions. Report local tests, exact cumulative diff, memory health and
+limitations for independent review.
+
+After review, publication and pushed-state synchronization, validate existing
+Right/high, Left/high and Center/high without regeneration. Require actual
+weighted downstream results and review any flow or fit-input anomaly before
+scientific binding. Only after all three high settings pass, run the ordinary
+low-epsilon generation and validation route for Left and Center. Scientific
+review then covers five settings and 15 parents. Stop this implementation
+task before publication, farm execution, regeneration or scientific activation.
+
+## Original published requirements for preservation
 
 ## Scope
 
