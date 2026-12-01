@@ -8,7 +8,7 @@ production source remains 9172aba853fd5b5b744c19add992fa4f27466180.
 
 ## Measurements and their meaning
 
-Latest October 28 low / October 30 high Local-t evidence and unchanged,
+For this November 5 investigation, October 28 low / October 30 high Local-t evidence and unchanged,
 already-normalized iteration-zero KLambda SIMC only. Positive analysis -t is
 -MandelT plus the existing kaon-derived t_shift. Shared canonical boundaries
 are 0.4, 0.5666666666666667, 0.7333333333333334 and 0.9 GeV^2.
@@ -1002,7 +1002,7 @@ producer definition; this is diagnostic-only metadata consistency, not a cause
 for the November 7 comparison or authority to change the reference. The earlier
 failed test log is retained. No comparator assertion or acceptance gate changed.
 
-NEXT: independent actual-diff review, then conditional user publication and exact
+Next at that historical checkpoint — independent actual-diff review, then conditional user publication and exact
 pushed-state synchronization. Only a separately reviewed evidence-preserving
 narrow diagnostic execution may then be considered. No second full acquisition,
 Check 2, scientific interpretation or farm command is authorized. The original

@@ -20,7 +20,7 @@ existence, source tests, a collector archive, or phase sequence.
 6. Historic procedure language proposing an A+B correction is SUPERSEDED by
    the Method-B-diagnostic-only decision.
 
-## Current source/runtime boundary
+## Historical source/runtime boundary
 
 CLOSED / RUNTIME VALIDATED — F.1.Fix.5 analysis source at
 `dc4fc6283001739a487ec80068f951b0e388cae6`, runtime at
@@ -28,9 +28,11 @@ CLOSED / RUNTIME VALIDATED — F.1.Fix.5 analysis source at
 reconciliation at `31dd034d8404e317863bf0933c51253e1d3deeb8` are distinct.
 The owner accepted the post-hoc clean collector gate and continuity of the
 existing artifact hashes with the supplied v4 runtime bundle. See
-evidence/f1-fix5-v4-bundle-inspection-2026-09-14.md.
+[F.1 v4 evidence](../evidence/f1-fix5-v4-bundle-inspection-2026-09-14.md).
 
-NEXT — Begin detached F.2 from the closure-memory baseline only.
+At that checkpoint detached F.2 was the proposed continuation. F.2 later
+closed within the accepted [runtime scope](../evidence/f2-fix1-runtime-closure.md).
+[CURRENT](../CURRENT.md) owns the active task.
 
 ## Evidence hygiene
 

@@ -57,6 +57,6 @@ production correction. Any F.2-F.6 work requires its own narrow contract.
 
 ## Next phase boundary
 
-NEXT — F.2 may begin from the closure-memory baseline as a detached global
+Next at that historical checkpoint — F.2 may begin from the closure-memory baseline as a detached global
 representation audit only. This closure does not authorize a map, correction,
 event application, production mutation, or F.3 work.

@@ -42,7 +42,7 @@ The collector remains detached: it collects declared artifacts and
 source/checker evidence; it does not create physics or certify runtime
 acceptance.
 
-NEXT — The user first runs one fresh targeted F.1.Fix.5 v2 gate for
+Next at that historical checkpoint — The user first runs one fresh targeted F.1.Fix.5 v2 gate for
 Q4p4W2p74 Left lowe with the completed v4 collector/profile infrastructure.
 Collect fresh checker/validation JSON and bundle provenance; inspect the F.1 v2
 acceptance artifact, relevant rendered F.1 pages, and traceback/log if anything

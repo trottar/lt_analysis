@@ -92,7 +92,7 @@ hashes the declared plan file, but the checker does not bind the selected
 population identity to that file. A source-bound input plan is insufficient
 unless the actual resolver result is checked before scientific loading.
 
-NEXT: repair only the bounded owner/checker and its tests under the existing
+Next at that historical checkpoint — repair only the bounded owner/checker and its tests under the existing
 contract. Require actual resolved path/token/tree/selection agreement, and
 source-defined fit success plus complete finite neutron/Delta/SIDIS staged
 evidence and meaningful D1.a objective diagnostics. Preserve all source-defined

@@ -205,138 +205,29 @@ roadmap or algorithm. Retain separate uncertainty/background-validity tests.
 
 ### November 5 normalization ownership and repeated assistant failure
 
-`src/normalize/get_eff_charge.py` owns the authorized factors, separately for
-Left, Center and Right: normfac_data=1/Q_data,
-normfac_dummy=1/(4.8579*Q_dummy), normfac_simc=simc_normfactor/simc_nevents.
-`get_eff_charge(hist, inpDict, all_data=True)` computes/returns SIMC factors
-only when all_data is true; `find_events(hist, inpDict)` reads Ncontribute and
-normfac from the SIMC .hist and returns all three factors without that argument.
-Existing data/SIMC yield producers consume these factors. Use them as implemented;
-no extra scaling, alternate convention or repeated normalization investigation.
+The established owner is `src/normalize/get_eff_charge.py`. The setting-level
+factors are 1/Q_data, 1/(4.8579*Q_dummy), and normfac/Ncontribute.
+get_eff_charge(hist, inpDict, all_data=True) supplies all factors;
+find_events(hist, inpDict) reads the original SIMC sidecar and returns them.
+Existing producers apply normalization once. An unchanged setting-level
+constant does not establish equal spectra. Check cohort, iteration, cuts,
+coordinates, bins, native weights and actual bin contents. Inspect ordinary
+saved products before assuming a temporary diagnostic cleanup removed them.
+Unit-integral fit shapes cannot provide absolute yield or recover discarded
+amplitude. Use supported bounds for mismatched bin edges. Historical
+absolute-unit questions do not reopen normalization or require a new factor.
 
-The user's November 5 correction attributes repeated source-interpretation,
-scientific-planning and instruction-following failures to ChatGPT: normalization
-was treated as unresolved, unnecessary archaeology was pursued, and JSON/NPZ
-provenance questions displaced the existing histogram/yield chain and requested
-physics. Responsibility is not the user's, Codex's, Work's or JLab's. Inspect
-actual histogram dictionaries, normalized producer objects and saved outputs;
-selected-Local-t identification is routine evidence work, not a missing
-normalization procedure. A genuinely missing numerical object stops only its
-affected calculation and names that object/owner/one next gate. Historical unit
-provenance cautions retain their recorded scope and are not a prerequisite for
-the user-authorized Lambda-window comparison. See the existing accountability
-record; no new phase, production change or acceptance follows.
-
-The user further clarified that the SIMC normalization constant, specifically
-simc_normfactor/simc_nevents, is unchanged across farm runs for the same setting.
-This does not assert equal histogram contents/shapes. Do not impose a same-run
-requirement on the constant or multiply already-normalized spectra again.
-Compatible stored SIMC spectra still require matching iteration, cuts, bins,
-weights and population; record the actual cohort without requiring the latest
-run when compatible retained standard spectra answer the scoped question.
-
-October 30 cleanup concerns that temporary diagnostic output/cache only; it
-does not establish absence from ordinary persistent analysis results. The user
-directs compatible retained standard spectra, including other runs where
-scientifically appropriate, before any output-retention blocker/acquisition.
-The November 5 October 9 comparison and its 73-page report are REJECTED for
-the October 28-30 Local-t task. ChatGPT substituted an obsolete experimental
-cohort and interpreted its plots despite the requested dataset. Preserve that
-artifact only as rejected history; do not reuse its numerical findings here.
-Original experimental yields stay unchanged. Unit-integral SIMC templates are
-fit/reference shapes, not event-weighted yield distributions: normfac_simc alone
-cannot restore the discarded amplitude, and fitted signal scales are not MC
-predictions. Matching integrated yields alone cannot recover missing MM-bin
-contents or justify splitting nonaligned histogram bins. Use retained matching
-SIMC yield contents, applying the established factor once only where needed.
-The current atlas has setting_fallback KLambda references in all 135 cells;
-retained fine-bin SIMC and scalar yields are distinct available objects, not
-proof of an exact matching atlas-bin spectrum. No global absence claim follows.
-ChatGPT also wrongly generalized temporary diagnostic cleanup to scientific
-data availability and displaced the task with inventories/provenance work.
-See the accountability correction. Preserve the six steps and independent
-Outcome B; MM-dependent Method A remains the last candidate before final-yield
-acceptance, followed by combined phi ratios, iterations and L/T. No production
-change, automatic Method-A adoption, farm run or publication is authorized.
-
-The subsequent explicit corrective handoff authorizes unchanged October 9
-KLambda SIMC yield histograms with October 28-30 Local-t experimental data.
-Requiring both to share a date because pion subtraction changed was ChatGPT's
-scientific-planning error. Only old experimental data remain excluded. The
-corrected detached comparison reuses SIMC already normalized once and current
-allcuts K-minus-applied-Local-t spectra unchanged: 135 slots, 15 parents, 22-page
-atlas, exact full-window totals and bounded MM ratios/residuals on nonaligned
-native grids. Allcuts preserves both boundary contributions; none is inferred
-from interior-only bins. Center/low t3 D/M=2.570+/-0.139, Center/high t1
-1.323+/-0.048 and t2 1.182+/-0.046 (conditional counting only). The corresponding
-data high-tail fractions are 0.365, 0.200 and 0.224, versus unchanged-MC content
-bounds [0.240,0.248], [0.095,0.102], [0.158,0.163], for 1.132<=MM<1.16 GeV.
-These identify remaining comparisons, not causes, purity or final acceptance.
-1,195 input/arithmetic and 1,338 independent numerical checks passed; all PDF
-pages rendered/visually inspected. No new farm/runtime acceptance follows.
+The [November 5 evidence and accountability](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#november-5-continuation-unchanged-simc-does-not-require-new-experimental-date)
+owns that detached comparison's October experimental/SIMC allowances and
+rejected substitution. Those choices apply only to that comparison.
 
 ### November 5 meeting: interpretation and immediate scientific sequence
 
-Source: KaonLTMeeting11_5-11_6_2026.pdf (11 pages), supplemented by the user's
-explicit meeting conclusions/clarifications. Slides 2-10 show Q4p4W2p74,
-proton+pion-subtracted data without Method A, old-parameterization iteration-zero
-SIMC, yield and unit-normalized views, and individual cells. The colleagues'
-assessment is user-reported: generally consistent Lambda peak/relevant-tail
-shapes at parent-t and populated (t,phi) level. This supports selected Local-t,
-not final production-yield acceptance, quantitative covariance validation or
-elimination of pion contamination. Do not reopen model-scope selection.
-
-Keep unit-normalized shape diagnostics distinct from existing physically
-yield-normalized comparisons. Data normalization is already applied; compatible
-unchanged SIMC may come from earlier runs, including authorized October 9 SIMC,
-never October 9 experimental data for this task. Use existing get_eff_charge /
-data and SIMC yield machinery unchanged, including iter_weight/normfac/Ncontribute.
-No arbitrary scale, peak matching, double normalization or normalization study.
-Initial D/M need not equal unity with the old cross-section parameterization.
-Preserve 1.10 <= MM < 1.16 GeV, actual bin edges and supported boundary contents;
-no invented fractional fill. Coarse/fine widths are not detector resolution.
-
-Principal reported exceptions are Center/low and Center/high t3. Center does not
-reach as far into high -t as complementary Left/Right settings; lower -t means
-more forward kaons. Its t3 probes the edge of its populated t distribution.
-Acceptance, sparse support and nonuniform within-bin kinematics may increase
-MM/background sensitivity. This is a plausible interpretation to test, not an
-established cause or demonstrated subtraction failure. Pion-background structure
-beyond Lambda matters if it biases the estimate beneath the peak after t-coverage
-effects are considered. Separate unresolved Center/high/t3 Outcome B is unchanged.
-
-The user-approved immediate order complements the existing six steps:
-
-1. Bounded offline full-t/acceptance-edge comparison across all five settings,
-   canonical boundaries marked; assess t3 occupancy/acceptance, especially Center
-   at both epsilons. Where feasible use matching populated t regions and separate
-   unit-normalized/yield-normalized MM diagnostics. Freeze cuts/models/source.
-2. November 12 supersedes the pending-mask state: user adopts all four Lambda
-   criteria, 30 total/20 signal entries and both neighboring-yield comparisons,
-   reviewed mask 67/135. Production integration/farm validation remain pending;
-   preserve signed data, setting normalization and identical data/SIMC support.
-3. Determine whether a genuine unexplained pion-background difference remains
-   beneath Lambda, separating acceptance-edge effects from transfer failure.
-   No repeated normalization/source-aware study without new evidence.
-4. Assess MM-dependent HGCer/acceptance Method A only for a justified physical
-   target. Compare SAME Local-t versus Local-t+A; preserve accepted F.1-F.4,
-   source/fit/cut ownership, signed parent normalization and no child renormalization.
-   Slow-proton probability construction is an analogy, not a validated pion model.
-   Preserve detached/non-production status; Method B stays diagnostic/excluded.
-5. Apply existing E.8/F.6 final-yield gates; retain Outcome B and canonical-five
-   Method-A equivalence blocker. Do not force A if baseline requirements are met.
-
-Final combined ratios still require selected-Local-t producer-owned Y0/MM_0,
-errors, validity, lineage and available covariance; observer agreement does not
-complete that gate. It is not a prerequisite to the bounded offline diagnostic.
-After applicable acceptance, sum data and SIMC separately for Left+Center low
-and Left+Center+Right high; inspect six ratio-versus-phi distributions/uncertainties,
-then existing SIMC iterations with iteration-zero pion subtraction fixed, then L/T.
-No changed roadmap status, production promotion or farm authority follows.
-MM-dependent refinement/model-dependent uncertainty reduction remains conditional
-on predictive, bias, variance, coverage, systematic and sensitivity checks.
-Historical absolute-unit caveats stay scoped, not new prerequisites. CURRENT alone
-owns the exact next action; this memory update executes none of these checks.
+The [meeting record](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#november-5-meeting-continuation-acceptance-edge-interpretation-first)
+owns the slides, user-reported shape agreement, Center/high and Center/low
+t3 acceptance-edge hypotheses, and then-authorized task. Qualitative shape
+agreement did not confer yield, covariance, purity or production acceptance.
+The November 12 decision superseded the then-pending mask state.
 
 ### November 12 user decision
 
@@ -380,288 +271,92 @@ not become production merely because they are accepted.
 
 ## Diagnostics and runtime validation
 
-Scientific evaluation starts with full-MM component reconstruction under verified
-common selection, coordinates, binning and charge/efficiency/acceptance
-normalization, then signal-region peak/width/tail/residual closure, then the
-unbiased background-subtracted K+Lambda data/SIMC yield ratio for matching
-`(t,phi,epsilon)` bins and established L/T extraction. Show spectra and
-signal-region zooms; background-fit chi2 or a large control-domain mismatch alone
-does not establish physical contamination or signal bias. Document any floated
-background amplitude or physically justified MM offset as diagnostic shape
-nuisances, distinct from authoritative absolute normalization. Never force unity
-by area-matching final signal SIMC. Unproven absolute SIMC units still block
-absolute interpretation; diagnostic shifts/scales authorize no production change.
+Full-MM component reconstruction precedes signal-window peak/width/tail
+closure and matching (t,φ,ε) yield ratios. A fit χ², a control-domain mismatch,
+an amplitude near zero or algebraic closure alone cannot establish bias,
+contamination or model adequacy. Show actual applied signed background and
+full-model components with separately identified diagnostics/fallbacks.
+Diagnostic shifts/amplitudes do not authorize a scale or a physics change.
+For setting/global and t/child refinement, preserve staged neutron/Delta/SIDIS,
+respect genuine t dependence and shared event covariance; no fixed clamp,
+prior width or child fallback is approved.
 
-Historical October initiating observation, not November model preference:
-the user's visual comparison places deterioration during canonical-t model construction/
-refinement, before final pion subtraction; the setting-wide model appears more
-sensible. This observation and the report of earlier working behavior establish
-neither accepted model quality, an exact first-bad operation, identical canonical-t
-inputs nor a working SHA. The setting-wide full procedure remains in the October
-`pion-fit-debug` PDF; fewer main-PDF pages reflect presentation routing, not
-removal of global fitting. Audit all three SIMC components through model,
-transfer and signed application; one amplitude (`B_n=0`), algebraic closure,
-large SIMC totals or statistical support cannot establish scientific model
-adequacy or the initiating regression/root cause. The
-[investigation](investigations/baseline-pion-control-center-lowe-regression-2026-10-14.md)
-retains attributed evidence and uncertainties; [CURRENT](CURRENT.md) owns active
-scope and priority. No code change or physics acceptance follows from this lesson.
+E.8 renders authoritative inputs, treatments and outputs from the existing
+producer or checkpoint. No rebuilding, fitting, correction or yield integration
+for presentation. E.8.2 consumes after_pion_final and Y0. F.6.3/E.8.4
+consumes MM_0/MM_A and stored Y0/YA. Shareable SIMC MM comes from
+hist["_xsect_support_simc"]["mm"] after the existing producer. Clone for
+display only. PI stage integrals and explanatory aggregates are diagnostics.
+The [presentation decision](decisions/e8-full-analysis-procedure-roadmap.md#user-clarified-final-presentation-requirement)
+owns the four-role distinction. Relative response r is independent of a
+physical mis-ID probability. F.4 uses b=s*w0 and C=r/(sum(b*r)/sum(b))
+to preserve the signed parent sum. F.6.3 fills B_pi_A with s*w0*C and uses
+the existing uncertainty helper for YA/MM_A. There is no standalone
+A-only yield or seventh curve: Local-t vs Local-t+A is primary; Global
+and Local-(t,φ) before/after A are historical. Y_rw/MM_rw are request
+notation, not new keys. Method B stays numerically excluded.
 
-User-requested future scientific intent, not an accepted correction: preserve
-the complete setting-wide staged `pi_n`/`pi_delta`/`pi_sidis` procedure at t and
-later `(t,phi)`. Anchor t fits to global without suppressing genuine potentially
-large t dependence; consider full child refinement anchored to its own t parent
-only with meaningful local support and covariance. Parent and child share events,
-so the parent fit cannot be treated as an independent measurement. Current
-parent alignment, local-stage regularization and inherited parent event weights
-are distinct from such amplitude/covariance conditioning. No fixed percentage
-clamp, numerical prior width, covariance model or automatic fallback algorithm
-is approved; hierarchy efficacy and production acceptance remain NOT VERIFIED.
+Assess joint event-level support, signed/absolute contributions and
+effective statistics before inferring tail dominance from a factor marginal.
+Require histogram-scalar closure on the exact producer observable, object,
+units, and lineage. Report signed/positive/negative/absolute support if
+cancellation is suspected; arithmetic closure does not validate physics.
+For the Fix.5.4 scope, integrals use normal bins without width weighting;
+fingerprints include flow bins. Do not equate cut-window template integrals
+and broad F.4 application sums. The scoped absolute SIMC limitation affects
+the absolute page families, not the available data/identity/yield closure.
 
-When applicable, trace persisted diagnostics through producer ->
-serializer/checkpoint -> checkpoint-first payload -> consumer -> renderer.
-Local deterministic tests do not establish farm integration. Farm, ROOT/PyROOT,
-and full `main.py` behavior require direct farm evidence.
+Canonical bounded runtime and numerical owners:
 
-E.8 presentation is the complete visual audit of the kaon missing-mass and
-signal-region yield chain: every substantive stage shows its authoritative
-input spectrum, applied component/treatment, and authoritative output spectrum,
-culminating in canonical `(t,phi)` missing-mass spectra and extracted yields.
-It only consumes authoritative runtime objects, persisted snapshots, accepted
-detached Method-A artifacts, or later branch outputs. It never recomputes a
-fit, factor, correction, normalization, or yield for plotting. Method-A
-reweighting remains parent-preserving (`w0 -> w0*C`) with no independent child
-normalization; Method B remains numerically excluded.
+- [Historical E.8.3](evidence/e8-3-left-lowe-runtime-closure-2026-10-07.md)
+  preserves F.6.1 closure and exact legacy lineage, distinct from F.6.3.
+- [F.6.3 Left/low](evidence/f6-3-e8-4-left-lowe-runtime-closure-2026-10-01.md)
+  preserves parent closure and measured child redistribution, not a canonical-five promotion.
+- [Current-lineage diagnostic](evidence/e8-4-left-lowe-method-a-current-lineage-diagnostic-runtime-closure-2026-10-04.md)
+  owns signed OOD/support, t1 comparisons and their interpretation limit.
+- [Fix.5.4 identity](phases/e8-4-fix5-4-current-lineage-identity-audit.md),
+  [Fix.5.5 presentation](phases/e8-4-fix5-5-current-lineage-visualization-clarity.md)
+  and [Fix.5.6 owner](phases/e8-4-fix5-6-owner-farm-readiness-and-failure-provenance.md)
+  own source identities and failure boundaries. [Fix.5.8 closure](evidence/e8-4-fix5-8-left-lowe-runtime-closure-2026-10-03.md)
+  is narrow actual runtime/PDF evidence. See the [post-farm audit](investigations/e8-4-fix5-left-lowe-post-farm-identity-lineage-visualization-2026-10-02.md)
+  for the unresolved absolute-SIMC ownership question.
 
-The [four-category presentation intent](decisions/e8-full-analysis-procedure-roadmap.md#user-clarified-final-presentation-requirement)
-requests baseline, Method A, reweighted baseline and K+Lambda SIMC. Their
-scientific roles differ: F.3 independently derives relative detector response
-`r` from positive-response training on accepted `hgcer3`, not an absolute
-pion-mis-ID probability or extracted kaon yield. F.4 uses signed baseline
-`b_j=s_j*w0_j`, `B=sum b_j`, `U=sum b_j*r_j`, and valid-parent
-`C_j=r_j/(U/B)` to preserve `sum b_j*C_j=B`. Parent-normalized `C` depends
-explicitly on `w0` and signed source coefficients; no child normalization.
-F.6.3 fills `B_pi_A` with `s_j*w0_j*C_j`, forms `MM_A=pion_input-B_pi_A`,
-and extracts `YA` with the existing uncertainty helper. Existing `YA/MM_A`
-already is the Method-A-reweighted baseline final branch; do not invent a
-missing independent reweighted-baseline producer or treat it as Method-A-only.
-Retain six model/refinement presentations: Local-t versus Local-t + Method A
-is primary; Global and Local-(t,phi), each before/after A, are the other four
-historical combinations. Independent Method-A response diagnostics are separate;
-no standalone A-only final yield or seventh yield series. `Y_rw/MM_rw`
-remain request notation, not new keys. `B_pi_A` is background, not final kaon
-signal. Current E.8.4 MM overlays remain three-way with `Y0/YA` summaries;
-Method-A response/weight evidence may be shown as diagnostics, without false
-yield units or a promise of four independent final series. CURRENT retains
-the sole NEXT; this semantic correction creates no phase or runtime acceptance.
-
-Correction-factor percentile tails alone do not measure tail dominance of
-`s*w0*C`. Compare signed and absolute baseline/adjusted contributions; assess
-effective statistics with an explicit nonnegative support measure and moment
-definitions, retaining signed cancellation context. Marginal factor percentiles
-cannot reconstruct joint event-level `(phi,MM)` support or an uncertainty.
-
-The current-baseline F.6.3 Method-A full-analysis path has accepted direct
-runtime evidence for Q4p4W2p74 / Left / lowe only: real canonical child yields
-change while signed parent-t normalization is preserved. Parent equality is a
-constraint, not the magnitude of the redistribution effect. See the
-[Left/lowe evidence](evidence/f6-3-e8-4-left-lowe-runtime-closure-2026-10-01.md).
-No canonical-five closure or Method-A promotion follows.
-
-SOURCE VERIFIED at the yield-first checkpoint: E.8.2 final canonical MM
-consumes after-baseline-pion `after_pion_final` and stored baseline `Y0`;
-Lambda-window stage integrals (including `PI`) are diagnostics, not extracted
-yields or an additional subtraction stage. Historical E.8.3 F.6.1 is separate
-from private current F.6.3/E.8.4 `MM_0/MM_A` and stored `Y0/YA`. INFERENCE:
-cross-branch or diagnostic-integral comparisons may create apparent discrepancies;
-that possibility resolves none without exact producer-owned closure.
-
-E.8 shareable pages consume the existing normalized per-child SIMC MM support
-from `hist["_xsect_support_simc"]["mm"]` after the existing SIMC-yield producer.
-Clone only for display; never reload, refill, renormalize, or substitute a
-setting-wide SIMC shape. Yield summaries consume stored branch values, and
-parent closure consumes hash/fingerprint-pinned candidate F.4 records.
-
-An explanatory aggregate page and an applied downstream branch cannot be
-interpreted as the same correction lineage without exact source, artifact and
-fingerprint identity. Historical accepted E.8.3 F.6.1 aggregates and the
-current-baseline F.6.3/E.8.4 candidate are distinct; individual page correctness
-does not establish cross-page linkage. Renderer success does not establish
-scientific linkage consistency.
-
-E.8.3 has accepted direct farm evidence only for Q4p4W2p74 / Left / lowe at
-`63eb2bf6`: provenance/preservation passed,
-authority-page full-value legibility is repaired, and pages 66–72 are unchanged
-(pixel-identical). The [accepted closure](evidence/e8-3-left-lowe-runtime-closure-2026-10-07.md)
-attributes acceptance to supplied artifacts/prior ChatGPT review. This narrow
-runtime/presentation closure does not link historical F.6.1 to current F.6.3,
-promote Method A, validate absolute SIMC or close canonical-five/final E.8/F.6.4.
-
-Current-branch yield-impact presentations require explicit histogram-scalar
-closure against exact producer-owned integration semantics. When fractional
-signed-yield changes appear disproportionate to spectrum overlays, report
-signed integral, positive-bin support, negative-bin support and absolute
-support separately; cancellation is a hypothesis until those numbers exist.
-For the present Left/lowe work item, fail-closed identity checks, prior arithmetic
-checks and accepted narrow evidence support treating bookkeeping as internally
-consistent. Stale scalar/wrong histogram is no longer the primary unresolved
-question. Arithmetic consistency does not validate the scientific origin or
-production correctness of Method-A redistribution. The accepted current-lineage
-[Left/lowe diagnostic](evidence/e8-4-left-lowe-method-a-current-lineage-diagnostic-runtime-closure-2026-10-04.md)
-now measures t1 signed/absolute support, source decomposition, finite response/
-correction tails, child/MM redistribution, coordinate dependence and support/OOD.
-Its ~-1.02% signed-versus-positive-support normalization difference, ~0.106% OOD
-fraction, exact matched control populations and zero recorded parent residual
-do not support strong normalization pathology, broad OOD or population mismatch
-as explanations of t1. INFERENCE: with accepted F.6.2 acceptance/MM validation
-and comparator t1 continuity, no correction redesign is warranted by this
-diagnostic. Direct absolute calibration and hardware cause remain NOT VERIFIED;
-the general histogram/scalar rule remains.
-SIMC/data amplitude interpretation requires proven same-cell, same-object,
-same-normalization and same-unit provenance, including the relevant
-integration-window integral. Cloning existing SIMC without renderer scaling
-alone does not prove those identities. See the [post-farm investigation](investigations/e8-4-fix5-left-lowe-post-farm-identity-lineage-visualization-2026-10-02.md).
-
-Fix.5.4 source audits use normal-bin, unweighted-by-width integration with
-flows excluded; exact content/error ownership fingerprints include flow bins.
-Current pion-template aggregates use current F.6.3 children only. F.4 parent
-application sums cover broader MM support and cannot be equated to cut-window
-template integrals. SIMC `iter_weight * normfac / Ncontribute` has no proven
-luminosity/effective-charge unit authority in the traced source. Preserve that
-absolute-comparison blocker without inventing a scale; data/SIMC agreement or
-disagreement cannot be inferred from the current overlay amplitude.
-Unresolved absolute SIMC units block the two absolute-SIMC page families and
-their interpretation only. They do not make a valid current-F.6.3 E.8.4
-data-only/identity/yield/parent-closure payload unavailable.
-
-Fix.5.4 numerical source `761fbb6` (full identity in CURRENT and the phase record) passed
-independent ChatGPT actual-diff and pushed-state review per the supplied
-Fix.5.5 contract; this is source acceptance, not new farm closure.
-Fix.5.5 presentation consumes stored child signed/absolute support and stored
-current-F.6.3 aggregates without histogram reintegration or child reaggregation.
-Baseline-last solid/open-marker blue and wider dashed magenta encode identity
-beyond color. Historical E.8.3 must visibly identify its accepted F.6.1 lineage
-as separate from current F.6.3/E.8.4. Fake ROOT checks establish draw commands and
-immutability. The later Fix.5.8 farm gate validates the narrow Left/lowe
-owner/presentation result and actual PDF legibility; canonical-five closure
-and absolute-SIMC interpretation remain unresolved. See the
-[accepted closure](evidence/e8-4-fix5-8-left-lowe-runtime-closure-2026-10-03.md).
-
-Fix.5.5 presentation source `df957a6` passed independent actual-diff and
-pushed-state review per the Fix.5.6 contract; full identity is in CURRENT and its
-phase record. The later Fix.5.8 Left/lowe structural/visual farm gate is accepted;
-it does not supply broader numerical interpretation, other-setting acceptance
-or production promotion.
-An analysis subprocess log contains only its child stream, not later owner
-artifact/collection/ZIP failures. Absence of a gate-failure message there is
-not evidence of owner success. Fix.5.6 persists atomic per-attempt owner status
-outside the unchanged bundle and runs the unchanged detached collector's source
-checks before analysis, retaining final collection/rechecks and ZIP verification.
-
-A completed bundle is insufficient by itself: inspect provenance, checker
-gates, structured payloads or logs, and rendered pages as applicable. When a
-checker disagrees with raw evidence or implementation behavior, inspect the raw
-evidence and implementation rather than forcing data to fit the checker. Use
-one narrow gate -> one targeted farm run -> fresh evidence -> inspect -> one
-coherent repair. See [LEARNINGS.md](LEARNINGS.md) for generalized failure and
-review lessons.
-
-Coherent implementation steps may proceed through deterministic local checks
-and source review without a farm run after every edit. Farm validation remains
-mandatory for ROOT/PyROOT or full-runtime claims and is scheduled at explicit
-milestones; inspect fresh artifacts before broadening a narrow runtime gate.
-
-Before a farm handoff, audit input authority, producer (if any), checker (if
-any), collector, invocation owner, and returned artifact. Every required
-executable step must be tracked, deterministic locally where possible,
-independently source reviewed, pushed, and pushed-state reviewed. Unowned
-multi-step orchestration blocks farm readiness; one reviewed CLI may own a
-complete direct operation. After substantial implementation, review, closure,
-or pushed-state handoff, Codex and ChatGPT report memory health. Unresolved
-warnings block progress only for material active-state/provenance ambiguity
-or a hard integrity violation. Record nonblocking warnings and batch their
-repair at the next checkpoint or milestone audit; hard failures remain blocking.
-
-For source-changing implementation, the default loop is memory checkpoint ->
-substantive science/implementation ->
-deterministic local test -> ChatGPT actual-diff review -> user commit/push ->
-ChatGPT pushed-state synchronization review -> narrow farm/runtime validation
-when required -> fresh evidence review -> memory checkpoint. Commit/push and
-pushed-state review are required synchronization stages, not independent
-scientific phases. A matching pushed candidate with materially accurate CURRENT
-proceeds directly to the substantive gate, without a new reconciliation contract
-merely to restate the push.
-
-A memory inconsistency blocks only when it creates concrete ambiguity about
-current source identity, accepted evidence, frozen scientific interfaces, active
-scientific ownership, or the exact next operation. Otherwise record it, continue
-the active milestone, and batch correction at a meaningful checkpoint. Every
-substantive scientific loop must produce a plot, yield table, validated numerical
-comparison, accepted runtime artifact, or one directly evidenced scientific/
-runtime blocker with one coherent repair. Documentation alone is not scientific
-completion. See the [workflow decision](decisions/memory-bracketed-scientific-throughput.md).
+Trace producer -> checkpoint/serializer -> checkpoint-first consumer ->
+renderer. Child logs cannot prove owner success; inspect provenance,
+gate payloads and actual rendered outputs. Use deterministic local tests and
+independent actual-diff review before user publication; verify pushed state.
+Farm or ROOT behavior requires direct evidence. The established
+[maintenance procedure](MAINTENANCE.md) and
+[workflow decision](decisions/memory-bracketed-scientific-throughput.md)
+govern narrow gates and the displacement alarm. Support work must advance
+the scientific artifact or expose a single evidenced blocker.
 
 ### Review discipline across projects
 
-Prefer mature working source and the shortest science-producing path. A reviewed
-diff and passing synthetic suites do not establish farm readiness. Trace CLI ->
-preflight -> child -> validation/collection through actual farm path aliases,
-symlink/cwd/import geometry, cheap-to-expensive check ordering and expected work
-before approving a farm handoff. Expose unverified hard invariants and stop at
-them; do not substitute repeated speculative infrastructure fixes for evidence.
-The [seventh-failure record](investigations/kaonlt-matched-cohort-farm-readiness-failure-2026-10-22.md#seventh-failure-and-repeated-review-failures--october-23)
-records repeated assistant review failures and the withdrawn direct-patch advice.
-For source-changing implementation, preserve audit -> one standalone Markdown
-contract -> short Codex launch ->
-Codex implementation/local checks -> independent actual-diff review -> user
-commit/push -> pushed-state synchronization -> farm only if proven ready.
-Publication and farm execution remain user-only. Unreviewed source-changing
-patch/application instructions bypass that workflow and are forbidden; this
-does not prohibit authorized direct Work memory updates or contract-authorized
-Codex source implementation.
-
-The [ninth-attempt accountability checkpoint](investigations/kaonlt-matched-cohort-farm-readiness-failure-2026-10-22.md#ninth-failure-io-cost-and-assistant-accountability--october-24)
-adds a durable review constraint: match verification cost to actual read/write
-semantics, distinguish existence-only inputs from scientific byte consumers, and
-expose whole-directory hash/copy scope and expected scale before readiness.
-Diagnose a failed preservation/performance gate without blindly weakening it or
-ordering another run to discover the next invariant; first justify the minimum
-missing scientific evidence. Repeated premature readiness approvals and replacing
-the tracked memory workflow with a writing block are assistant process failures.
-Use the established three-check receipt; this lesson creates no support phase.
+Trace actual CLI, preflight, child, checking and collection with real path
+aliases, symlinks, imports and expected I/O. Match verification cost to
+scientific read/write scope. Existing checks and synthetic fixtures do not
+establish farm readiness. Preserve the [seventh and ninth review findings](investigations/kaonlt-matched-cohort-farm-readiness-failure-2026-10-22.md).
+Use the existing source audit, bounded contract, implementation, actual-diff
+review, user publication and synchronization sequence. User alone runs farm
+work. Directly authorized memory updates remain Work-owned.
 
 ### Science priority and evidence admissibility
 
-A real safety/provenance hard gate stops the specific unsafe operation; it
-neither authorizes unrelated repair cycles nor automatically blocks independent
-safe evidence collection. Anchor every support gate to the exact requested
-fresh artifact. After two consecutive non-evidence supporting gates, stop new
-support work and professionally re-anchor: name that artifact, the first
-non-bypassable blocker and one minimal safe operation. Preserve failed gates;
-no bypass or speculative farm command follows. Model algebra, historical plots,
-synthetic tests, installed-package attestations and fresh farm signed-event
-science are distinct evidence classes. The [October 15–17 incident](investigations/kaonlt-science-gate-displacement-2026-10-17.md)
-records the assistant's failure to apply these existing priorities; it changes
-no scientific ownership, acceptance or Method-A/Method-B role.
+Apply the [displacement alarm](MAINTENANCE.md#science-gate-displacement-alarm):
+after two support gates without new applicable evidence, re-anchor to the
+requested artifact, exact blocker and one minimum authorized operation.
+Stop the affected operation at a hard gate, and pursue independent admissible
+work. Model algebra, source review, local fixtures and farm science prove
+different claims. Preserve failed gates and scoped acceptance.
 
 ### Prevent redundant Work before authorization
 
-The [November 3 accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md)
-records ChatGPT's failure to apply already-read safeguards: settled choices and
-Outcome B were reopened/repeated, mature SIMC machinery was underweighted, and
-assistant-created studies displaced approved priorities. Before commissioning
-Work, check implemented source, applicable accepted runtime gates, completed
-investigation conclusions, the exact new evidence-producing outcome and its
-dependency on the user-approved roadmap. Stop duplicates before spending resources.
-An independently investigable topic is not automatically an approved next task;
-priority alterations require concrete new evidence and user authorization.
-Missing offline evidence is not missing production functionality. Preserve
-scoped acceptance and the exact absolute-unit limitation; neither a conditional
-formula nor archive omission demonstrates a needed normalization correction.
-Reports, receipts and this accountability correction are not scientific milestones.
-Enforce the existing displacement alarm prospectively; do not add another support
-cycle to document its repeated violation. Responsibility is ChatGPT's planning
-and review judgment, not the user's actions or Work's lack of farm access.
+Verify implemented source, accepted runtime scope and completed findings
+before commissioning Work. Require a concrete new scientific result tied
+to the approved priority. Missing local evidence is not missing functionality.
+The [accountability record](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md)
+owns earlier failures and the bounded December scope correction.
 
 ### Method-A detector-response scientific lessons
 

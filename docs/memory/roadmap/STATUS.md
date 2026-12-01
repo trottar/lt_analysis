@@ -36,18 +36,11 @@ Full-setting scope covers all five settings and canonical t/phi cells; a
 prioritized single-cell check is not the scientific deliverable or a substitute
 for complete-setting producer evidence.
 
-November 5 final correction fixes this comparison's experimental cohort to
-October 28-30 Local-t. The October 9 substitute is rejected. Preserve data yields;
-recover matched event-weighted SIMC MM information, with its normalization once.
-Unit-integral fit shapes cannot supply absolute MC yield. Keep Method A as the
-last candidate before final-yield acceptance and Outcome B independent. The
-following six statuses/dependencies and existing acceptance gates are unchanged.
-
-The corrective handoff permits existing unchanged October 9 SIMC yields with
-October 28-30 Local-t data. The resulting detached yield-unit comparison is now
-available; it does not promote any of the six scientific acceptance statuses.
-The meeting sequences acceptance-edge review before any justified final-candidate
-MM-dependent Method A; final producer-evidence gates remain unresolved.
+The [November 5 detached yield comparison](../investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#november-5-continuation-unchanged-simc-does-not-require-new-experimental-date)
+has its own experimental cohort and compatible retained SIMC allowances.
+Its completion does not promote any milestone or govern the November
+D2.a / Stage 3 / genuine-Sigma continuation. CURRENT owns active priorities.
+The six dependencies and scientific acceptance gates below are unchanged.
 
 | Step | Scientific milestone and existing infrastructure |
 | --- | --- |

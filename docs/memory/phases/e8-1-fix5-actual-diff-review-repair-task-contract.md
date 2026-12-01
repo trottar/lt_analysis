@@ -258,9 +258,9 @@ Lifecycle-hook dispatch is non-required and BLOCKED / DEFERRED.
 
 Under Relevant References restore:
 
-- `[Wrapper reconciliation](phases/farm-validation-bundle-wrapper-fix1-state-reconciliation.md)`
-- `[E.8.1.Debug.1 local debug record](phases/e8-1-debug-1-left-low-debug-mode.md)`
-- `[E.8.1.Debug.1.Fix.1 local repair record](phases/e8-1-debug-1-fix1-preserve-diamond-cut.md)`
+- `[Wrapper reconciliation](farm-validation-bundle-wrapper-fix1-state-reconciliation.md)`
+- `[E.8.1.Debug.1 local debug record](e8-1-debug-1-left-low-debug-mode.md)`
+- `[E.8.1.Debug.1.Fix.1 local repair record](e8-1-debug-1-fix1-preserve-diamond-cut.md)`
 
 Do not restore the superseded Fix.2 blocker as the primary current blocker; the
 fresh Fix.4 overlay evidence remains the active E.8.1 blocker reference.

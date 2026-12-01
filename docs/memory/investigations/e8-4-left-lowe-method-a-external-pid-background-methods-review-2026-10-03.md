@@ -266,7 +266,7 @@ access limitation, not new experimental evidence or a change to KaonLT ownership
 
 ## Diagnostics-first conclusion and NEXT
 
-NEXT — after independent actual-diff review, user commit/push and pushed-state
+Next at that historical checkpoint — after independent actual-diff review, user commit/push and pushed-state
 synchronization: define a detached current-lineage diagnostic-measurement
 contract with separate tests of (1) F.3 weak-positive response as a relative
 pion-to-kaon mis-ID topology proxy across hgcer3 and (2) Left/lowe t1 F.4

@@ -613,3 +613,38 @@ Work directly updates the governing requirements/CURRENT/USER/durable memory.
 The next chat handoff follows user publication and independent pushed-state
 verification, as explicitly requested. No new fits or source implementation occurs
 in this memory task; all earlier failure records and scientific boundaries remain.
+
+## December 1 historical cohort authority and review correction
+
+The November 5 detached yield comparison alone used October 28 low and
+October 30 high experimental Local-t with earlier unchanged October 9
+iteration-zero KLambda SIMC in its authorized scope. The October 9
+experimental substitution and its 73-page report remain rejected for that
+task. The corrected 22-page atlas compared 135 slots and 15 parents, preserving
+both allcuts boundary contributions and bounded nonaligned-bin ratios/residuals.
+Center/low t3, Center/high t1 and Center/high t2 data/MC were respectively
+2.570 ± 0.139, 1.323 ± 0.048 and 1.182 ± 0.046 (conditional counting).
+Data high-tail fractions were 0.365, 0.200 and 0.224 versus MC bounds
+[0.240,0.248], [0.095,0.102], [0.158,0.163] on 1.132 ≤ MM < 1.16 GeV.
+The supplied verification recorded 1,195 input/arithmetic and 1,338
+independent numerical checks. These remain historical yield-comparison
+findings with no farm or final physics promotion.
+
+ChatGPT read the existing requirements but misapplied that historical cohort
+to the November D2.a / Stage 3 / provisional Sigma continuation. It confused
+the roles of the two experimental authorities, commissioned redundant support,
+and approved structurally valid memory with a scientifically wrong proposed
+October export. It underused the science-gate displacement alarm, treated
+integrity and numerical bookkeeping as evidence of scientific completion, and
+failed to embed required original project figures directly in scientific
+interpretation. Responsibility belongs to ChatGPT planning, execution and
+review. The user's evidence, Work, Codex and facility do not own these errors.
+
+The December 1 memory repair withdraws the October prerequisite while
+retaining the independently checked reference Sigma numbers and histogram
+matches. Use the original November inputs and apply the existing admission
+and same-selection gates. The original report is retained as historical
+evidence. Apply the existing [science-gate alarm](../MAINTENANCE.md#science-gate-displacement-alarm)
+and [presentation ownership](../USER.md#scientific-output-and-correction-requirements)
+before declaring the science complete. This record adds no governance
+structure, prerequisite or separate support phase.

@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 16364,
+      "bytes": 7189,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "981c7fe6d742123e2ffb47f7b376a7a1c87f14431175b66fbd876f89b088c7f4"
+      "sha256": "070a40f98466eaaa89169f188082335ad5abdc26c73d02339457ffdf2971e136"
     },
     {
       "bytes": 11186,
@@ -31,9 +31,9 @@
       "sha256": "8488ff2f9feba8329f40b7fa71e50682bff4816bb9ebdb53e3d04bbde6eee978"
     },
     {
-      "bytes": 51170,
+      "bytes": 29454,
       "path": "docs/memory/MEMORY.md",
-      "sha256": "fb98bb074df8432a1a2db79763ae19b856ee4c468bcc2374ae834e9859283e6c"
+      "sha256": "3b6d286ce5effafac8fa15fff9dee6741cddda86ef8598aeadba927cfe059895"
     },
     {
       "bytes": 3606,
@@ -46,9 +46,9 @@
       "sha256": "ec7486c68d90d10200c40b597a9801cd6a3172ba50e6b66fbec1278ff0e3c72a"
     },
     {
-      "bytes": 28254,
+      "bytes": 20189,
       "path": "docs/memory/USER.md",
-      "sha256": "8b350a1bfc07db07a64cd295c7cbb1e337bf4e61876d05a0a4a23d7e2bf81ff9"
+      "sha256": "3b0ce5f6a71690a5c23191bb8efc2ccfb877c85f9dbf21f5b51773106d5cfdc6"
     },
     {
       "bytes": 1157,
@@ -316,9 +316,9 @@
       "sha256": "3e0a97f363fb8cef8e5c8e3e668a6c3fcb4eaa138f0c47a41f304624d15cc29b"
     },
     {
-      "bytes": 13175,
+      "bytes": 13205,
       "path": "docs/memory/evidence/memory-m0-baseline-audit.md",
-      "sha256": "d25cf08a56c6b83e014eee040df2701542126f9777e8f4f5b9767dab8bceeaf4"
+      "sha256": "d709c907d2316c2b07f44f68f4dffd93e49fb3b254fc507e45762635122efb04"
     },
     {
       "bytes": 7287,
@@ -416,14 +416,14 @@
       "sha256": "da95b85b871d81cb446fead7f205cfaed45c8956200ee5115ce683177bbac98e"
     },
     {
-      "bytes": 2619,
+      "bytes": 2649,
       "path": "docs/memory/investigations/2026-09-11-phase-f1-source-identity-reconciliation.md",
-      "sha256": "c3e076cb1283661c8aae87616e7a033ac7454fefb8c6cd6e2102672eb59adb12"
+      "sha256": "f91534c701c1ff00042693d427bc536f42e5da11a46f5f1084b1163111d0ca9e"
     },
     {
-      "bytes": 1898,
+      "bytes": 2060,
       "path": "docs/memory/investigations/KNOWN_GAPS.md",
-      "sha256": "707efacca2396fb0731def11a838ef7da4e6d9603f146830a61e09d6a960c443"
+      "sha256": "36b9efb1d3fafaf5a912320f452a01cabe6ff5b249e6877ab04a128d473d6533"
     },
     {
       "bytes": 385,
@@ -446,9 +446,9 @@
       "sha256": "074770440bf8cc4e24a9bdb6ccca8cb10cf2cb040b61fe62c97dc4dc996f9fac"
     },
     {
-      "bytes": 24721,
+      "bytes": 24751,
       "path": "docs/memory/investigations/e8-4-left-lowe-method-a-external-pid-background-methods-review-2026-10-03.md",
-      "sha256": "bdf2069b69c3a3bbed729a1bbdcd74c99b36692411ba9bdac6c098dc0c4f125a"
+      "sha256": "9c60fb12e85c625670da33ccaa680ca5d8903d280c0600530240b91cdbeac254"
     },
     {
       "bytes": 2081,
@@ -456,14 +456,14 @@
       "sha256": "c0a89e1f9f12ec70b42ac77dce29f02e206713c948ba4a6879625b686234ea99"
     },
     {
-      "bytes": 130418,
+      "bytes": 130479,
       "path": "docs/memory/investigations/full-t-acceptance-edge-check1-2026-11-05.md",
-      "sha256": "f3c18d501cd6890098584b549d8da8fa986aa6ead46aaa8dbdf6f6cc3e4332f0"
+      "sha256": "37446c70416d3e18804ca419a016ebd6414a8e9495552476134e5da81aa12a5f"
     },
     {
-      "bytes": 41172,
+      "bytes": 43450,
       "path": "docs/memory/investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md",
-      "sha256": "380c85cf9e74937b900207b7c0284a262eea48bcace619f4c12db4b3529fc4e7"
+      "sha256": "b66ae67c57ec3dd64c21b6a303d17ee3ed653d88526bb85e9c8d2bacee51fae6"
     },
     {
       "bytes": 42001,
@@ -591,9 +591,9 @@
       "sha256": "3ce66687718f54639a02f4a4139ea8fbc6eb232592a0d2bad7f6e7d5a90b4c60"
     },
     {
-      "bytes": 8922,
+      "bytes": 8955,
       "path": "docs/memory/phases/d2a-root-integration-2026-11-16.md",
-      "sha256": "9a7a4ab337758bf315fad0e6f9544c51aced522494cc6876eb049809cabe109f"
+      "sha256": "691cc96e99cc0abf91c2e4558a8d65f623621e8d90a3e1c7e45c89538114f4eb"
     },
     {
       "bytes": 8577,
@@ -681,9 +681,9 @@
       "sha256": "32360c4c06fd167cf4aff3880da36027d1e96c0bfc94ab5ab468fbe8709dbc28"
     },
     {
-      "bytes": 9529,
+      "bytes": 9508,
       "path": "docs/memory/phases/e8-1-fix5-actual-diff-review-repair-task-contract.md",
-      "sha256": "efcf97e960b7b2a1f4b414c6a5d12419aa75686255a3313bb65da4c30140f2d4"
+      "sha256": "09db31fa210c2df220ff40411604312f4d70d6ff95ef17c98b18be95d904e35a"
     },
     {
       "bytes": 16389,
@@ -1226,9 +1226,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 129282,
+      "bytes": 138277,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "2f2a5dd01ae40b2421fc517868c9e1edf6fa89a3dc279fac22b66abf16541a5b"
+      "sha256": "973a716be72a69cb64d4afefb927438e199390ff4c62b96531144241a20a7539"
     },
     {
       "bytes": 23544,
@@ -1691,9 +1691,9 @@
       "sha256": "8d6848c3873498740aa872cb0ee57b22964be7dfb1e143091f29e7b11398c9c5"
     },
     {
-      "bytes": 3052,
+      "bytes": 3082,
       "path": "docs/memory/phases/phase-f1-method-a-acceptance-farm-gate.md",
-      "sha256": "4f35863ef5bd85edc1fb9f139d289cb40e079375d8e624914f8ebb6744527adb"
+      "sha256": "7a03ee019e5ff2b80e6793c43d11c358d24ce7d2a5b2609520b91496b487e2c3"
     },
     {
       "bytes": 5486,
@@ -1766,9 +1766,9 @@
       "sha256": "eeb67deacdc505edb0fab078fad800114dc445e5dc8d5845035b0d966d487d8f"
     },
     {
-      "bytes": 44543,
+      "bytes": 44163,
       "path": "docs/memory/roadmap/STATUS.md",
-      "sha256": "3900b2c54f6b39ce2678c4282321707125d477066088e0eca35bfd6cd91bb54b"
+      "sha256": "515121be8b755df82fbf37dd674cb03d9bbbce3727b5bc980ccecdb6620b3a42"
     },
     {
       "bytes": 1698,

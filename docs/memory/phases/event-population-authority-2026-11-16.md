@@ -1838,7 +1838,7 @@ and present file hashes alone cannot prove that association. If event content
 passes but the normalization link remains absent, preserve detached integrity
 findings and keep normalized admission BLOCKED for that sample.
 
-The amended [existing contract](../../kaonlt_ksigma0_reconstruction_completion_task_contract.md)
+The amended [existing contract](../../../kaonlt_ksigma0_reconstruction_completion_task_contract.md)
 owns the implementation. Strict producer checks remain default. Keep the
 published ROOT completion, native signed diagnostics, downstream acceptance,
 normalization, Weight and clone/rollback behavior unchanged. After local
@@ -1918,3 +1918,144 @@ were acquired, mutated, regenerated or executed locally. NEXT: independent actua
 diff review, user publication and pushed-state synchronization, then the three
 retained high JOBs with their original files/custody; ordinary two-low generation
 waits. This is implementation completion, not sample admission or activation.
+
+### December 1 five-setting genuine Sigma campaign and reference replay
+
+Live and local test matched `7f9ec3cb94d8574a8c5544d20ce0a4af711b4a3c`.
+The five-setting Q4p4W2p74 farm evidence archive
+`KaonLT_KSigma0_Q4p4W2p74_FiveSettings_20261201T073238Z.zip` SHA-256
+`7826ce6df34e06604380f2e030f70a316d1401b4b3688744ce7414ad1d18b2b9`
+passed 143 member size/hash checks. Original settings, parsed sidecars and
+all five 200,000 requested/contributing counts agree. The five reconstructed
+trees are included. The ten raw ROOT/binary entries remain external farm
+identities. Do not regenerate existing samples.
+
+The original Left/low and Center/low Cling reconstruction failures remain
+recorded, both exit 22. Both retained retries using TROOT::LoadMacro exited
+zero and produced reconstructed ROOT. Retry wrapper bytes match across the
+two attempts and differ from the published interpreted .L entry.
+The archive has no producer identity/validation receipt for either retry.
+Right/high has the runtime receipt for 200,000 raw entries, 57-field bitwise
+binary parity, 172,189 reconstructed rows with derived parity, exact
+Weight/iter_weight identity and all 25 custody paths confirmed. Its recorded
+downstream result is BLOCKED on missing/ambiguous same-setting analysis JSON.
+Other four settings have no complete validator receipt in this archive.
+
+Detached offline replay read all 876,643 reconstructed rows and exercised
+the saved October 9 KaonLT configurations, existing SIMC predicates and
+the pinned five HGCer CSVs. Canonical axes match the retained Check1/D2.a
+records. The replay contains all five settings, 15 t parents and 135 native
+cells, including 27 with zero broad support. In Right/high, Left/high,
+Center/high, Left/low and Center/low order, broad counts are 19,859, 17,201,
+26,831, 54,787 and 79,829. Lambda-window counts are 188, 180, 253, 599 and
+705. Those represent 0.967%, 1.056%, 0.993%, 1.099% and 0.917% of visible
+Sigma weights. Center/high t3 and Center/low t3 fractions are 0.640% and
+0.415%. Two Left/high nonpositive MM rows passed broad selection and remain
+in underflow, with none in the Lambda window. Original weights, sidecar
+scale, Sumw2, flows and separate unit-area plots were retained. The quoted
+fractions refer to Sigma and cannot determine Sigma contamination of Lambda.
+
+No obsolete experimental population was substituted. The exact current
+matched five-setting Local-t selection and same-cohort signal/control inputs
+are not bound to this replay, and four native admissions remain unverified.
+The reference-replay checkpoint proposed a source-bound matched Local-t input
+bundle (authoritative configurations, admission/normalization evidence and
+hash bindings to retained data, pion-control and KLambda populations), then
+the controlled genuine Sigma decomposition on that same selection. Preserve
+W03/F120, L26, separate F280, D1.a OFF and the reviewed 67/135 mask. No refit,
+roadmap promotion, Outcome B closure or production activation was performed.
+
+### December 1 independent Sigma reference review and Local-t binding check
+
+The previous three-file memory diff passed independent review in its supplied
+scope and was verified byte-for-byte before this append. The reference
+campaign generated one million events across five settings and reconstructed
+876,643. The saved reference replay contains 198,507 broad-cut rows, 1,925
+in the Lambda window, all 15 parents and 135 native cells. The weighted
+leakage range is 0.92–1.10% of visible Sigma weight. All five t1 fractions
+exceed their t3 counterparts. Center/high and Center/low t3 are
+0.640 ± 0.074% and 0.415 ± 0.038% (conditional counting uncertainty).
+No nonnegative-t or extreme row survived broad reference selection.
+Two Left/high nonpositive-MM rows remain exclusively in underflow.
+No additional anomaly cut is justified.
+
+The exact October 28 low and October 30 high Local-t parent and cell
+artifacts agree with all five Sigma reference t/phi grids. All 462,245
+retained Nov11 pion rows pass the archived KaonLT diamond. Counts and
+signed full-MM histograms including flow reproduce the selected October
+records exactly for all 15 pion channel populations. This is one-way cut
+compatibility and histogram-level closure, not proof of equal diamonds or
+complete membership. The experimental data artifact SHA-256 and coordinate
+fingerprint in the November D2.a retained binding differ from the selected
+October records in 5/5 settings. File repacking or configuration differences
+were not resolved. This diagnostic did not establish equivalence between the
+two record sets. The November study keeps its own experimental authority.
+
+Right/high remains the sole native Sigma admission receipt in the supplied
+bundle, with exact event/derived/weight parity and original custody; four
+other sample admissions remain unverified. The earlier proposal requested an October-specific export. Independent scope
+review withdrew that prerequisite. The preserved counts, histogram parity
+and artifact differences remain diagnostic. Use the exact November D2.a /
+Stage 3 / provisional Sigma populations and selection for the active fit.
+The November 5 detached yield task alone owns its October cohort choice.
+
+No genuine Sigma refit, new anomaly selection, production activation,
+new infrastructure, or roadmap promotion was performed. CURRENT remains
+the sole NEXT.
+
+### December 1 November Sigma continuity and input authority
+
+This is a scientific-continuity correction, not a new investigation. The
+November 18 reviewed provisional Sigma calculation is the direct predecessor.
+Its template was a physically translated KLambda shape with width variations;
+the genuine simulation now supplies the candidate to test. D1/D1.a and
+D2/D2.a retain SOURCE REVIEWED scopes. The November controlled numerical
+comparison holds the scientific populations and fit fixed except for the
+OLD/CORRECTED population constructor. The CORRECTED branch is the authority
+for this continuation. Stage 1–3 remain reviewed within their offline scopes,
+Stage 4 remains DEFERRED and no superior physical baseline was adopted.
+
+Exact available numerical inputs reverified at this checkpoint:
+
+- `KaonLT_D2a_NumPy_Controlled_20261117.zip`, SHA-256
+  `71e1cdd329aeabf5755d9ec872eb202218f75127fdacc05b3f28062b284641d3`,
+  76 members. It carries the source-bound controlled same-population
+  November fits and comparison arrays.
+- `KaonLT_D2a_Stage3_MM_Window_20261118.zip`, SHA-256
+  `73f397b4d82706d5df1a6223c78da9fd2f5415b503c4de6caf1cafdd98228a61`,
+  459 members. The retained baseline receipt has 150 exact comparisons
+  (15 parents, two policies, five fields), all zero difference.
+- `KaonLT_KSigma0_FullMM_Presentation_Audit_20261118.zip` is named in the
+  reviewed provisional-study handoff. No local copy was found in the
+  examined project, Downloads or Globus evidence roots. Its hash and byte
+  contents remain unknown. Preserve the attributed proxy results already
+  recorded above. This is an artifact-access limitation.
+- `KaonLT_Genuine_Sigma_Reference_Spectra_ChatGPT_Review_20261201.zip`,
+  SHA-256 `b0fbd97a6074bd0d3f1ded5b868dd0a34d0f7118ff4285c05e7cfc81d0f78ea3`,
+  and `KaonLT_Sigma_Matched_LocalT_Gate_ChatGPT_Review_20261201.zip`,
+  SHA-256 `3c9695081a771af4619efef925359b2b072725a3d990278bcf9080a8445c5280`,
+  preserve the verified detached reference, small farm evidence and the
+  October-versus-November diagnostic. The latter archive is an immutable
+  historical artifact. Its proposed October export is superseded.
+
+The retained full-MM comparison uses the exact November experimental,
+pion-control, pion SIMC and KLambda SIMC inputs and their original selection
+and binning. Finish the four remaining original native Sigma admissions and
+verify the applicable November configuration and event-template support.
+Use the existing fitter for the baseline, provisional proxy and genuine
+Sigma candidate with CORRECTED population construction, W03/F120, L26,
+separate F280 diagnostics, D1.a OFF, unchanged protection/fallback,
+signed weights, original normalization and 67/135 mask scope. Evaluate the
+actual fitted and signed applied background, including Lambda peak and tail,
+over all 15 parents. No genuine refit was performed in the memory audit.
+
+The independently verified five-setting archive and Right/high receipt retain
+their prior scopes. The two low failures (status 22) and two successful
+JOB-local LoadMacro retries remain distinct. The retry-source delta is
+documented as unpublished evidence. The WSL checkout at this checkpoint
+contains no pending tracked source correction, so the ordinary published path
+has not gained that fix or runtime closure by this memory update. Use the
+existing products without generation. The saved reference leakage, historical
+pion closure and Stage 3 replay checks do not substitute for scientific
+template applicability. Formal Outcome B, Method A, diamond and historical
+normalization are separate, and the six roadmap statuses stay unchanged.

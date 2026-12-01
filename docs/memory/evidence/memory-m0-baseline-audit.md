@@ -185,4 +185,4 @@ through the installed interpreter.  This status is not farm/runtime validation.
 
 ## NEXT
 
-NEXT — Memory M1: schema-v3 contract and compatibility health checker.
+Next at that historical checkpoint — Memory M1: schema-v3 contract and compatibility health checker.
