@@ -2059,3 +2059,49 @@ existing products without generation. The saved reference leakage, historical
 pion closure and Stage 3 replay checks do not substitute for scientific
 template applicability. Formal Outcome B, Method A, diamond and historical
 normalization are separate, and the six roadmap statuses stay unchanged.
+
+### December 1 November Sigma applicability and admission checkpoint
+
+The detached study verified the 143-member Sigma campaign manifest
+(archive SHA-256 7826ce6df34e06604380f2e030f70a316d1401b4b3688744ce7414ad1d18b2b9).
+The November full-cohort and Stage 3 archives matched the identities in the
+preceding checkpoint. The original Nov11 projection receipt independently
+records the saved sorted Q2–W diamond, active setting and t acceptance,
+HGCer-hole polygon, missmass/-t/phipq convention and exact t/phi edges for
+all 15 pion source roles. Those selections and the November producer MM grid
+and 1.10–1.16 GeV window match the saved Sigma replay in all five settings.
+The cuts and HGCer code hashes also match November producer bindings. The
+67/135 downstream Lambda mask does not enter the Sigma template selection.
+
+All 876,643 reconstructed rows have finite Float_t branches and exact
+detector plane identities and tray support. The retained input and sidecar
+pairs match the pinned settings, including recoil and original five
+normfac/Ncontribute factors. Signed kinematics and MM flows are retained.
+The applicable replay has 198,507 broad-cut rows and 1,925 Lambda-window
+rows. Center/high t3 and Center/low t3 Sigma leakage is 0.640 ± 0.074% and
+0.415 ± 0.038% of visible Sigma weight, conditional counting only. These
+are Sigma shape diagnostics. They do not measure a change in pion subtraction.
+
+Right/high dHFdP0 has the existing complete event and native weight parity
+and custody evidence. Its historical downstream owner was blocked by the
+unresolved analysis JSON. Detached selection applicability is now verified
+from November evidence; no new farm receipt or consumer was produced.
+Left/high NF1Jr3 and Center/high Bmtp3R remain on the existing bounded
+historical validator path pending native binary to raw to reconstructed
+parity and file-specific custody. Left/low QTtqQW and Center/low gBLb9o
+retain reconstruction status 22 and successful JOB-local retry status 0.
+The current owner accepts successful original producer evidence or one of
+the three approved historical high JOBs. It does not admit the retained low
+retries. The ten raw ROOT/native binaries are inventoried in the campaign
+manifest and absent from the local ZIP. Owner review of the existing four
+products is the next gate. Preserve both low status records and strict
+admission for future generation.
+
+Verified the existing Stage 3 L26 W03 replay receipt (150 exact matches).
+W03 primary F120 accepts six parents and falls back for nine. Separate
+F280 applies eight proposals, including two protected applications with
+the fit-quality-rejected status, and falls back for seven. Both retain
+the same 67 Lambda cells. The unavailable proxy ZIP did not control this
+gate. No new proxy or genuine fit, transfer comparison, resampling, held-out
+assessment or production decision followed the incomplete admission. Local-t
+and all six roadmap milestones retain their published scopes and statuses.

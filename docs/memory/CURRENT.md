@@ -70,12 +70,15 @@ local copy is an evidence-access condition.
 
 ## Blockers
 
-Right/high has native/derived bitwise integrity, exact weight identity and
-original custody. Its earlier downstream path could not resolve a unique
-analysis JSON. Four native admissions and exact November selection
-applicability remain unverified. Preserve guarded original-input admission
-and explicit MM flow. The saved reference replay is detached. The October
-versus November artifact comparison remains scoped in the phase record.
+The saved Sigma replay matches all 15 November pion selection records,
+including both polygons, defined coordinates and t/phi/MM edges. All five
+detached reconstructed trees passed available native branch, geometry and
+sidecar checks. Right/high alone has recorded native/derived parity and
+custody. Its original downstream owner did not resolve an analysis JSON.
+Left/high and Center/high still need full native and custody checks. The
+two low recoveries lack an admitted owner record. Their original failure
+and successful retry remain separate. The November comparison is BLOCKED
+on admission. See the [closing evidence](phases/event-population-authority-2026-11-16.md#december-1-november-sigma-applicability-and-admission-checkpoint).
 
 Formal Outcome B remains BLOCKED on independent Center/high t3 joint anchor
 means and covariance. [Outcome B evidence](investigations/full-t-acceptance-edge-check1-2026-11-05.md#november-11-outcome-b-sourceevidence-audit-and-publication-synchronization)
@@ -87,9 +90,10 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Complete the remaining retained Sigma integrity and exact November
-selection-applicability checks, then run the controlled genuine-Sigma
-extension of the November 18 provisional investigation on the same inputs.
+NEXT — Complete owner-backed admission of the four retained Sigma products,
+using the existing historical path for Left/high and Center/high and the
+original failed and successful recovery records for both low settings.
+Then run the frozen November controlled genuine-Sigma comparison.
 
 ## Success Criteria
 
