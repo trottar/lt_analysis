@@ -282,3 +282,21 @@ explicit. Held-out checks are supplementary. Preserve the Lambda-only
 67/135 mask, staged Local-t, formal admission and roadmap gates. Future
 accepted-support yield ratios may inform eventual cross-section ratios;
 no cross-section extraction or cancellation assumption is authorized.
+
+### December 2 presentation authority for hyperon anchors
+
+Lambda and genuine Sigma remain physical anchors. Delta and SIDIS need
+not be separately identifiable. Keep the Lambda reference unscaled.
+A labeled, parent-specific Sigma display multiplier may be shared by
+staged and joint panels for legibility while retaining original Sigma
+arrays, normalization and separate unit-area shapes. The display factor
+cannot enter fits, subtraction, yields, uncertainties or ratios.
+
+Shade the nominal Lambda MM window in grey and distinguish the native
+integration bins. Individual isolation subtracts statistical yields
+binwise. It assigns no channel identity to an individual event. Label
+conditional empirical 95% bands. Order summaries Center/low, Left/low,
+Center/high, Left/high, Right/high, increasing absolute t within arm.
+Show all low-epsilon Sigma yields and exploratory ratios with accepted,
+fallback or weak-support labels. Preserve the Lambda-only production
+mask and scoped formal gates.

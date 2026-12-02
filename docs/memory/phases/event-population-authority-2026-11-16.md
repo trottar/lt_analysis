@@ -2215,3 +2215,51 @@ Internal SCIENCE_MANIFEST.json SHA-256 46c8d8c5e386880039aa6916960dc5fed63fb9b0a
 Work execution and arithmetic checks are complete. Independent
 scientific review is pending. Formal Sigma admission, formal Outcome B
 and roadmap statuses remain unchanged.
+
+### December 2 reviewed dual-hyperon presentation and focused transfer authorization
+
+The user reports independent numerical review complete in the detached
+scope for KaonLT_Dual_Hyperon_Anchor_Review_79254ae7.zip. Both arms recover
+a combined Lambda maximum in 15 parents and Sigma-window maxima in 13.
+Joint D improves the isolated Lambda peak shape in 10 of 15 and Sigma in
+seven of 15; no simultaneous recovery advantage changes staged Local-t.
+The independent review reports a revised 20-page presentation and
+all-parent conditional ratios derived from retained arrays.
+
+The user authorizes a focused detached investigation of Center/low t2
+low-MM transfer. Reviewed bin 1.024–1.030 GeV has denominator
+4.754245194424079e-7 and multiplier 3435.632873275518, yielding signed
+applied subtraction 22.837996839506868 versus kaon 0.0006630656985421825.
+Establish source and runtime scope, report analogous parents and signal
+overlap, preserve frozen models, and introduce no transfer rule.
+
+### December 2 transfer attribution and presentation checkpoint
+
+The detached diagnosis reproduces Center/low t2 at 1.024–1.030 GeV.
+The control denominator 4.75425e-7 is entirely neutron, from control
+B_n=8.90112e-5 times aligned support 0.00534118. Delta and SIDIS have
+zero support. Kaon neutron A_n=0.30581. The common shape cancels,
+giving W=3435.63287 across 22 consecutive neutron-only bins. The
+measured control is 0.00664739, about 13,982 times the fitted control
+prediction. Applied subtraction is 22.83799684. The historical Nov 9
+farm diagnostic stores the same event transfer and 22.83799683 on 31
+rows, all outside allcuts. October 28 stores the equivalent diagnostic
+candidate. Production application remains unverified.
+
+The actual normal-bin formula and signed raw/cache application are
+source verified. The focus bin is within the control joint fit domain;
+local adequacy fails even though the ratio is arithmetically supported.
+Populated warning bins occur only in Center/low t2 on all five arms;
+none overlap the retained Lambda/Sigma signal windows. The narrow next
+review is a control-model adequacy check at the transfer application
+boundary, with disjoint full-MM and accepted-window evidence and
+preserved original data. No cap, floor, new cutoff or source change
+was adopted.
+
+The Work 20-page revised atlas keeps the full range visible and gives
+a separate hyperon enlargement. It uses labeled shared Sigma display
+multipliers, unchanged original references, nominal Lambda shading,
+parent ordering and explicit conditional bands. All low-epsilon ratios
+and weak/fallback states are retained. The accepted independent
+dual-hyperon scope, formal gates and selected staged Local-t remain
+unchanged. Independent review of this new attribution is pending.

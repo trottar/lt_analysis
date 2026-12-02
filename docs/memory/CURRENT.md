@@ -12,15 +12,13 @@ Compare individually isolated channels with original SIMC on the same bins.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the completed detached dual-hyperon study.**
-The [joint-component predecessor](phases/event-population-authority-2026-11-16.md#december-1-detached-joint-fit-work-execution)
-passed independent scientific review in its detached scope. Preserve
-staged Local-t as the selected baseline, W03/F120 primary, separate F280,
-L26, D1.a OFF, November CORRECTED populations and the Lambda-only
-[67/135 mask](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md).
-Use the actual event-applied signed subtraction from existing staged-genuine
-and joint-genuine arms. Anchor the combined and isolated spectra with
-original SIMC normalization and separate unit-area shape comparisons.
+**ACTIVE — independent review of the completed low-MM transfer diagnosis.**
+The [dual-hyperon study](evidence/dual-hyperon-anchor-numerics-2026-12-01.md)
+passed independent review in its detached scope. Both hyperons remain
+physical anchors. Preserve staged Local-t, separable F120/F280 policies,
+the Lambda-only 67/135 mask, original SIMC and adopted dependencies.
+The immediate scientific issue is the isolated Center/low t2 amplification
+in full-MM transfer, including its historical and signal-window scope.
 
 ## Verified State
 
@@ -82,15 +80,16 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the completed dual-hyperon evidence before
-any decision on the pion estimator or on channel-yield work.
+NEXT — Independently review the completed transfer attribution and the
+proposed bounded control-model support check. Preserve the selected
+staged Local-t estimator and its current production behavior.
 
 ## Success Criteria
 
-Compare combined hyperons and each isolated channel on native MM edges,
-with supported yields, covariance, overlap, signed continuum and gate
-states. Preserve original SIMC references and plot separate unit-area
-shapes. Direct subtraction profiling is DEFERRED behind this priority.
+Distinguish original and display-scaled Sigma, unit-area shape, nominal
+Lambda window and native-bin yield. Show the unchanged full range and a
+separate hyperon enlargement. Trace the denominator and its observed
+support, quantify direct Lambda/Sigma overlap and preserve runtime scope.
 
 ## Do Not Reopen Without New Evidence
 

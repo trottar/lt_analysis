@@ -25,3 +25,30 @@ and [−0.40881,+0.07393] on 103 complete shared draws. Positive-peak
 F120 common accepted support permits only partial setting-local
 window ratios for Center/high, Left/high and Right/high. This evidence
 does not establish cross-section ratios or replace staged Local-t.
+
+## December 2 independent review
+
+Independent ChatGPT numerical review is complete in the retained detached
+scope. Its presentation revision and all-parent conditional ratios are
+attributed to that review. Work is authorized to diagnose archived
+Center/low t2 low-MM amplification and reproduce readable plots directly
+from the original arrays, without refitting or claiming runtime adoption.
+
+## December 2 focused transfer execution
+
+Review bundle: KaonLT_Center_Low_t2_Transfer_Review_70f65675.zip.
+Internal SCIENCE_MANIFEST.json SHA-256 91225c6ec3edc344911412c6d0de04bf5e72bce24a59bef9f4ab06b8e7d3d69f.
+Source test: 70f65675edbc5f7c14cef861de503764a9453261.
+
+At 1.024–1.030 GeV the measured signed control is 0.00664739 and its
+fitted neutron-only denominator is 4.75425e-7. Dividing the common
+neutron template yields A_n/B_n=3435.63287; observed minus modeled
+control is 4.19 conditional counting standard errors. The exact signed
+amplification is reproduced in all five detached arms and in original
+November 9 farm diagnostic rows. Historical diagnostic source is
+6fb1a94ed8f6b7af61e130c9b42b9762164444b9. That artifact has
+production_applied=false. No production outcome is inferred.
+
+Full-MM, applied signal windows, display-only Sigma multipliers,
+original-unit yields and conditional exploratory ratios are separate.
+The new detached diagnosis and memory changes await independent review.
