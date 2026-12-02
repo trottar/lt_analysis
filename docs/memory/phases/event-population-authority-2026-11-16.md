@@ -2105,3 +2105,58 @@ the same 67 Lambda cells. The unavailable proxy ZIP did not control this
 gate. No new proxy or genuine fit, transfer comparison, resampling, held-out
 assessment or production decision followed the incomplete admission. Local-t
 and all six roadmap milestones retain their published scopes and statuses.
+
+### December 1 reviewed staged genuine Sigma and authorized joint fit
+
+The user reports independent review acceptance of the detached staged study
+in its provisional numerical scope. Archive:
+KaonLT_November_Genuine_Sigma_Provisional_Review_20261202T023051Z.zip,
+SHA-256 a4b9a56ec0372cddca9135902a81a57b63bee8a57843c39f9da632be730c14fd.
+All 15 parents and 135 native cells used the same November CORRECTED
+populations; baseline replay and signed event-level subtraction closed.
+Center/high t3 Delta changed 0.41724 to 0.39651 and signed subtraction
+decreased 2.32%. Center/low t3 proposed Delta fell about 9.95%; F120
+fallback left applied subtraction unchanged. F120 aggregate subtraction
+decreased 3.42% and the masked cleaned yield rose about 0.38%; paired
+subtraction intervals include zero. Five parents changed central primary
+subtraction; all five had slightly worse unit-normalized Lambda-window L1.
+Held-out improvements were more consistent in the intermediate tail than
+in the Lambda window. The translated-Lambda proxy was reconstructed;
+the original historical proxy archive was unavailable.
+
+Neutron and SIDIS were frozen before Sigma entered. The accepted staged
+study does not test direct SIDIS–Sigma competition. The user authorizes the
+detached four-arm staged/joint by absent/genuine-Sigma study, retaining
+the original neutron, F120/L26, separate F280 and 67/135 mask. Formal
+retained-product admission, original recovery records, Outcome B, the
+selected Local-t baseline and all six roadmap statuses are preserved.
+
+### December 1 detached joint-fit Work execution
+
+Work completed all four staged/joint by absent/genuine Sigma arms on 15
+November parents and 135 native cells. Evidence:
+KaonLT_Controlled_Joint_Delta_SIDIS_Sigma_Review_9c5d0677.zip,
+internal SCIENCE_MANIFEST.json SHA-256 b55e1ce4ee388aaf6010cabb9b1923db8adfd82b2f9ce8a8db0db49d8f74f05d.
+Archived A/B controls reproduced; 128 paired draws and 32 held-out
+partitions per parent used the established streams. Signed event-to-cell
+closure passed. The conditional W03 design kept fixed neutron, the staged
+variance and Lambda gauge. The joint arms free SIDIS and enforce combined
+Delta plus SIDIS retention; a rejected candidate retains staged SIDIS and
+zero Delta in the detached application.
+
+With genuine Sigma and free SIDIS, Center/high t3 SIDIS is 0.43303 and
+Center/low t3 is 0.32312. Delta reaches the boundary in both. Conditional
+physical Delta–SIDIS correlations are −0.958 and −0.906. Relative to the
+staged genuine arm, F120 subtraction beneath Lambda changes +0.02237 and
++0.02007; the corresponding genuine-Sigma additions within the joint model
+alone are +0.00238 and −0.00237. Cohort D−B applied subtraction is +0.19429
+with paired 95% interval [−0.00616,+0.33682]. The central interaction is
++0.06590 with interval [−0.01741,+0.22908]. The joint Sigma addition improves
+held-out intermediate-tail scores in 396/471 comparisons but improves
+195 and worsens 214 in the Lambda window, with 62 numerical ties. Results
+do not support replacing the staged Local-t baseline.
+
+Work execution is complete, pending independent scientific review.
+Formal retained-product admission and Outcome B remain BLOCKED. No model,
+cut, normalization, source, roadmap milestone, deferred scope or production
+status was changed.

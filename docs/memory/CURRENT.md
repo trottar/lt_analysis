@@ -13,22 +13,18 @@ not proof of purity. Unity and φ-flatness are not iteration-zero requirements.
 
 ## Current Work Item
 
-**ACTIVE — continue the November D2.a / Stage 1–3 / provisional Sigma study.**
-The immediate predecessor is the [November 18 provisional Sigma investigation](phases/event-population-authority-2026-11-16.md#november-18-stage3-review-and-provisional-ksigma0-handoff).
-It used a translated KΛ template with width variations to probe allocation.
-Use the same November experimental, pion-control, pion SIMC and iteration-zero
-KΛ SIMC populations, CORRECTED event population construction, same resolved
-cuts/HGCer hole, and the existing fitter. The [November 5 detached yield
-comparison](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#november-5-continuation-unchanged-simc-does-not-require-new-experimental-date)
-had a separate experimental cohort and does not govern this continuation.
+**ACTIVE — independent review of the completed detached joint fit.**
+The [reviewed staged genuine-Sigma predecessor](phases/event-population-authority-2026-11-16.md#december-1-reviewed-staged-genuine-sigma-and-authorized-joint-fit)
+used all 15 November parents and closed the signed event subtraction.
+Neutron and SIDIS were frozen before Sigma entered; direct SIDIS–Sigma
+competition motivated the completed four-arm calculation. See the
+[Work execution record](phases/event-population-authority-2026-11-16.md#december-1-detached-joint-fit-work-execution).
 
-Compare Lambda-only baseline, provisional proxy and genuine Sigma with all
-other relevant choices fixed. Use W03/F120 primary, L26, separate F280
-diagnostics, D1.a OFF, existing protection/fallbacks and the reviewed
-[67/135 Lambda mask](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md)
-within its adopted scope. The mask is separate from Sigma acceptance and
-awaits production integration. Use signed weights, original normalization and
-identical relevant t, φ and MM edges. No fit has yet used genuine Sigma.
+Preserve CORRECTED November populations, Local-t, W03/F120 primary, L26,
+separate F280, D1.a OFF and the reviewed
+[67/135 Lambda mask](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md).
+Preserve original cuts, binning, signed weights and normalization.
+Detached genuine-Sigma use is authorized within this investigation.
 
 ## Verified State
 
@@ -77,8 +73,8 @@ sidecar checks. Right/high alone has recorded native/derived parity and
 custody. Its original downstream owner did not resolve an analysis JSON.
 Left/high and Center/high still need full native and custody checks. The
 two low recoveries lack an admitted owner record. Their original failure
-and successful retry remain separate. The November comparison is BLOCKED
-on admission. See the [closing evidence](phases/event-population-authority-2026-11-16.md#december-1-november-sigma-applicability-and-admission-checkpoint).
+and successful retry remain separate. Formal retained-product admission remains BLOCKED.
+The authorized detached calculations have a separate evidence scope. See the [closing evidence](phases/event-population-authority-2026-11-16.md#december-1-november-sigma-applicability-and-admission-checkpoint).
 
 Formal Outcome B remains BLOCKED on independent Center/high t3 joint anchor
 means and covariance. [Outcome B evidence](investigations/full-t-acceptance-edge-check1-2026-11-05.md#november-11-outcome-b-sourceevidence-audit-and-publication-synchronization)
@@ -90,20 +86,16 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Complete owner-backed admission of the four retained Sigma products,
-using the existing historical path for Left/high and Center/high and the
-original failed and successful recovery records for both low settings.
-Then run the frozen November controlled genuine-Sigma comparison.
+NEXT — Independently review the completed detached four-arm comparison
+and decide whether its matched subtraction and held-out Lambda evidence
+warrants further scientific work.
 
 ## Success Criteria
 
-Across all 15 parents show baseline, proxy and genuine candidates with full
-fitted components, applied signed pion background, denominator, numerator,
-transfer weights, cleaned Lambda peak and tail, and supported uncertainties.
-Keep original-yield and separate unit-normalized views on common bin edges.
-Embed original scientific figures directly in the review. In the approved
-roadmap physical normalization remains BLOCKED; final Local-t, Lambda yields,
-conditional Method A, data/SIMC ratios, and iteration/L/T are DEFERRED.
+Report matched main effects and interaction, proposed and applied pion
+changes, signed native-cell closure, Lambda peak and tail, supported
+uncertainties and held-out predictions. Show original yield and separate
+unit-normalized shapes. Roadmap statuses remain governed by STATUS.md.
 
 ## Do Not Reopen Without New Evidence
 
