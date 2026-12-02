@@ -2160,3 +2160,58 @@ Work execution is complete, pending independent scientific review.
 Formal retained-product admission and Outcome B remain BLOCKED. No model,
 cut, normalization, source, roadmap milestone, deferred scope or production
 status was changed.
+
+### December 1 accepted joint investigation and dual-hyperon authorization
+
+User reports independent scientific review PASS within the detached
+numerical scope for KaonLT_Controlled_Joint_Delta_SIDIS_Sigma_Review_9c5d0677.zip.
+SCIENCE_MANIFEST.json SHA-256 b55e1ce4ee388aaf6010cabb9b1923db8adfd82b2f9ce8a8db0db49d8f74f05d.
+The four matched arms cover 15 parents and 135 cells, with exact staged
+control replay and signed event-level application closure. Joint genuine
+SIDIS is 0.43303 at Center/high t3 and 0.32312 at Center/low t3. Delta
+reaches its nonnegative boundary at both, with conditional physical
+Delta–SIDIS coefficient correlations of −0.958 and −0.906. Freeing SIDIS
+accounts for most of the subtraction response. F120 joint genuine versus
+staged genuine raises cohort subtraction 21.55% and reduces fixed-mask
+cleaned Lambda 2.24%; paired intervals span zero. Central Lambda-window
+shape improves in seven parents, worsens in one and ties in seven.
+Center/low t2 has a Sigma-dependent application transition. Sigma improves
+held-out intermediate-tail prediction more consistently than the Lambda
+window. Staged Local-t remains selected.
+
+The user prioritizes dual physical Lambda/Sigma anchors on existing
+applied spectra, including both combined and isolated views, over the
+deferred direct subtraction-profile study. Fitted hyperon contributions
+can estimate overlap for isolation. Each original SIMC reference keeps
+its independent yield convention; separate unit-area shapes retain
+conditional template dependence. Reuse the retained 128 draws without
+refitting. No formal admission, Outcome B or production change follows.
+
+### December 1 dual-hyperon Work execution
+
+The authorized detached study reused Arms B and D with both policies, all
+15 parents, 135 native cells and 128 paired draws per parent. No refit was
+performed. Signed event-background, combined hyperon and both isolated
+residual closures passed to 4.45e-15. The original simulations retain their
+sidecar yields and separate independently normalized shapes. Native
+isolations are conditional splits of parent amplitudes. The Lambda mask
+was never imposed on Sigma.
+
+Both B and D have a combined Lambda-window maximum in 15 parents and a
+Sigma-window maximum in 13. D improves the isolated Lambda peak shape in
+ten parents and the Sigma peak shape in seven; Sigma worsens in eight.
+At Center/high t3 fitted Lambda supplies about 77% (B) and 57% (D) of
+the combined Sigma-window central yield. Center/low t3 and t2 are B
+fallback versus D accepted under F120. Their isolated Sigma yields
+shift by −0.09100 and −0.07956, with paired intervals spanning zero.
+The original-normalization Sigma reference substantially exceeds the
+isolated Sigma yields. This bears on both reference production strengths
+and subtraction. D reduces the central upper-tail residual, while
+exterior negative residuals grow. No stable simultaneous-channel
+advantage justifies replacing staged Local-t.
+
+Evidence: [dual-hyperon numerical record](../evidence/dual-hyperon-anchor-numerics-2026-12-01.md).
+Internal SCIENCE_MANIFEST.json SHA-256 46c8d8c5e386880039aa6916960dc5fed63fb9b0acad99129335f5892e3eede5.
+Work execution and arithmetic checks are complete. Independent
+scientific review is pending. Formal Sigma admission, formal Outcome B
+and roadmap statuses remain unchanged.

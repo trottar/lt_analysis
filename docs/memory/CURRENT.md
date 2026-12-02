@@ -5,26 +5,22 @@ memory_schema: 3
 
 ## Active Objective
 
-Establish physically credible clean K⁺Λ. The immediate detached investigation
-tests whether genuine K⁺Σ⁰ changes the existing pion decomposition and signed
-subtraction beneath Lambda. Assess peak and relevant tail on matched support
-with existing normalization. Close shape agreement is a necessary target,
-not proof of purity. Unity and φ-flatness are not iteration-zero requirements.
+Establish physically credible combined Lambda and Sigma missing-mass spectra
+with their expected peaks, setting-dependent overlap and tails. Treat both
+hyperons as physical signal anchors for the applied pion subtraction.
+Compare individually isolated channels with original SIMC on the same bins.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the completed detached joint fit.**
-The [reviewed staged genuine-Sigma predecessor](phases/event-population-authority-2026-11-16.md#december-1-reviewed-staged-genuine-sigma-and-authorized-joint-fit)
-used all 15 November parents and closed the signed event subtraction.
-Neutron and SIDIS were frozen before Sigma entered; direct SIDIS–Sigma
-competition motivated the completed four-arm calculation. See the
-[Work execution record](phases/event-population-authority-2026-11-16.md#december-1-detached-joint-fit-work-execution).
-
-Preserve CORRECTED November populations, Local-t, W03/F120 primary, L26,
-separate F280, D1.a OFF and the reviewed
-[67/135 Lambda mask](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md).
-Preserve original cuts, binning, signed weights and normalization.
-Detached genuine-Sigma use is authorized within this investigation.
+**ACTIVE — independent review of the completed detached dual-hyperon study.**
+The [joint-component predecessor](phases/event-population-authority-2026-11-16.md#december-1-detached-joint-fit-work-execution)
+passed independent scientific review in its detached scope. Preserve
+staged Local-t as the selected baseline, W03/F120 primary, separate F280,
+L26, D1.a OFF, November CORRECTED populations and the Lambda-only
+[67/135 mask](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md).
+Use the actual event-applied signed subtraction from existing staged-genuine
+and joint-genuine arms. Anchor the combined and isolated spectra with
+original SIMC normalization and separate unit-area shape comparisons.
 
 ## Verified State
 
@@ -86,16 +82,15 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the completed detached four-arm comparison
-and decide whether its matched subtraction and held-out Lambda evidence
-warrants further scientific work.
+NEXT — Independently review the completed dual-hyperon evidence before
+any decision on the pion estimator or on channel-yield work.
 
 ## Success Criteria
 
-Report matched main effects and interaction, proposed and applied pion
-changes, signed native-cell closure, Lambda peak and tail, supported
-uncertainties and held-out predictions. Show original yield and separate
-unit-normalized shapes. Roadmap statuses remain governed by STATUS.md.
+Compare combined hyperons and each isolated channel on native MM edges,
+with supported yields, covariance, overlap, signed continuum and gate
+states. Preserve original SIMC references and plot separate unit-area
+shapes. Direct subtraction profiling is DEFERRED behind this priority.
 
 ## Do Not Reopen Without New Evidence
 

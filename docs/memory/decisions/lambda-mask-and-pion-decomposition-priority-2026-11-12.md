@@ -264,3 +264,21 @@ collected/run by the user,but not yet delivered or scientifically validated.
 CURRENT owns NEXT:review it upon user delivery,not an automatic run/acquisition.
 Preserve Local-t,W03/F120 reference,fixed67 mask,OutcomeB,six milestones and
 MethodA/B boundaries. No new calculation,source implementation or farm authority.
+
+### December 1 dual-hyperon anchors and pion-component interpretation
+
+The user treats Delta and SIDIS as phenomenological components. Their
+degeneracy is acceptable; prioritize credible combined pion contamination
+and signed event-applied subtraction, with supported uncertainty and
+correlations. Unique individual amplitudes are unnecessary for progress.
+
+Lambda and genuine Sigma are both physical signals. Examine the combined
+pion-subtracted spectrum, both isolated channels, their peaks, radiative
+tails, overlap and residual continuum. Fitted amplitudes serve only
+conditional decomposition and isolation. Compare to independently
+unit-normalized original SIMC shapes and separately to unchanged original
+SIMC yields. Shared shape conditioning and missing uncertainty remain
+explicit. Held-out checks are supplementary. Preserve the Lambda-only
+67/135 mask, staged Local-t, formal admission and roadmap gates. Future
+accepted-support yield ratios may inform eventual cross-section ratios;
+no cross-section extraction or cancellation assumption is authorized.
