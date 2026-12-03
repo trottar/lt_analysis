@@ -5,20 +5,20 @@ memory_schema: 3
 
 ## Active Objective
 
-Establish physically credible combined Lambda and Sigma missing-mass spectra
-with their expected peaks, setting-dependent overlap and tails. Treat both
-hyperons as physical signal anchors for the applied pion subtraction.
-Compare individually isolated channels with original SIMC on the same bins.
+Prepare a compatible paper comparison after independent review, user
+publication and pushed-state synchronization of the December 3 checkpoint.
+Establish the published observable and source, kinematics, binning,
+selection, acceptance, normalization and uncertainties.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the completed low-MM transfer diagnosis.**
-The [dual-hyperon study](evidence/dual-hyperon-anchor-numerics-2026-12-01.md)
-passed independent review in its detached scope. Both hyperons remain
-physical anchors. Preserve staged Local-t, separable F120/F280 policies,
-the Lambda-only 67/135 mask, original SIMC and adopted dependencies.
-The immediate scientific issue is the isolated Center/low t2 amplification
-in full-MM transfer, including its historical and signal-window scope.
+**ACTIVE — independent review of the December 3 memory consolidation.**
+The genuine Sigma anchor, joint decomposition, dual isolation, low-MM
+transfer and native/combined yields are SOURCE REVIEWED in their detached
+scopes. Staged Local-t remains selected. Joint D/W03/F120 is the scientific
+comparator and presentation example; F280 remains separate.
+See the [reviewed results](evidence/dual-hyperon-anchor-numerics-2026-12-01.md#december-3-reviewed-native-yields-and-artifact-identities)
+and [nine-step framework](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-approved-nine-step-mathematical-and-plotting-framework).
 
 ## Verified State
 
@@ -72,24 +72,26 @@ The authorized detached calculations have a separate evidence scope. See the [cl
 
 Formal Outcome B remains BLOCKED on independent Center/high t3 joint anchor
 means and covariance. [Outcome B evidence](investigations/full-t-acceptance-edge-check1-2026-11-05.md#november-11-outcome-b-sourceevidence-audit-and-publication-synchronization)
-owns the exact conditions. The parallel Sigma comparison can proceed after
-its own input checks. Canonical-five Method A remains blocked on its recorded
+owns the exact conditions. The detached Sigma studies are complete within their reviewed scopes.
+Canonical-five Method A remains blocked on its recorded
 equivalence gate. Diamond remains blocked on pre-diamond data, dummy and KΛ,
 with its contract parked. Final producer-owned combined-yield/ratio evidence
 is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the completed transfer attribution and the
-proposed bounded control-model support check. Preserve the selected
-staged Local-t estimator and its current production behavior.
+NEXT — Independently review this memory update, then user-only publication
+and pushed-state synchronization. The next scientific action is preparation
+for an observable- and normalization-compatible paper comparison.
 
 ## Success Criteria
 
-Distinguish original and display-scaled Sigma, unit-area shape, nominal
-Lambda window and native-bin yield. Show the unchanged full range and a
-separate hyperon enlargement. Trace the denominator and its observed
-support, quantify direct Lambda/Sigma overlap and preserve runtime scope.
+Identify the published observable and source. Establish matching kinematics,
+binning, selection, support, acceptance, normalization and uncertainty
+treatment. Cross sections require the established extraction, acceptance
+and radiative treatment and relevant gates. Preserve the nine-step
+framework, original SIMC, the fixed Lambda-only mask and separate
+complete/retained setting sums.
 
 ## Do Not Reopen Without New Evidence
 

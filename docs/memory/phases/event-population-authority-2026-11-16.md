@@ -2263,3 +2263,65 @@ parent ordering and explicit conditional bands. All low-epsilon ratios
 and weak/fallback states are retained. The accepted independent
 dual-hyperon scope, formal gates and selected staged Local-t remain
 unchanged. Independent review of this new attribution is pending.
+
+
+### December 2 independent transfer review and native-cell authorization
+
+The user accepts the low-MM transfer diagnosis within its detached numerical
+and historical diagnostic scope. Center/low t2 catastrophic amplification is
+outside both hyperon signal windows. A future adaptive window investigation
+may be considered only for exceptional, sustained catastrophic failures.
+No automatic window change, clamp or new threshold is adopted. The user
+adopts “pion transfer weight” and approves the corrected six-step parent
+atlas. Native (t,phi) spectra and yields are the immediate scientific
+priority, followed by paper comparison after independent review.
+
+
+### December 2 native-cell missing-mass and yield calculation
+
+The detached W03/F120 study covers 135 native cells in each of B and D.
+The 4,946 closure comparisons passed with maximum absolute residual
+5.684341886080802e-14. The inherited parent pion transfer weight is
+unchanged and differs from the diagnostic child model ratio in 7,608
+supported arm/cell/MM bins. Actual signed event application is retained.
+B has six accepted applications and nine fallbacks. D has eight accepted
+applications and seven fallbacks, with conditional hyperon isolation
+explicit. Center/low t2 amplification lies outside both peak windows.
+
+The fixed Lambda mask retains 67/135 cells. All 54 combined epsilon/|t|/phi
+slots per arm are represented. The retained low-epsilon t3 phi=0 slot has
+no eligible contributor. Matched experimental and original iteration-zero
+Lambda SIMC sums are formed before division. Shared cross-setting and
+fitted nuisance covariance is unavailable. Conditional counting support
+and normalized-shape covariance are documented. Sigma ratios remain
+exploratory. No baseline or scientific gate changed. Pending independent
+review, the next scientific work is preparation of an observable- and
+normalization-compatible paper comparison.
+
+
+### December 3 detached scientific review and memory consolidation
+
+Independent review is complete in the detached scopes for genuine Sigma
+physical anchors, the joint four-arm study, dual isolation, Center/low t2
+transfer and the native component, signed application and yield study.
+The [consolidated evidence](../evidence/dual-hyperon-anchor-numerics-2026-12-01.md#december-3-reviewed-native-yields-and-artifact-identities)
+records the native and combined yields, background-model sensitivity,
+conditional uncertainty and artifact identities. The
+[approved framework](../decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-approved-nine-step-mathematical-and-plotting-framework)
+records Steps 1–9.
+
+The reviewed joint comparison shows substantial Delta/SIDIS reassignment
+with strong degeneracy. Held-out intermediate-tail improvement is more
+consistent than the Lambda-window response. Paired uncertainty and the
+absence of a stable simultaneous-channel advantage support retaining
+staged Local-t. Joint D remains a comparator and presentation example.
+Formal Outcome B, formal Sigma admission and existing roadmap and runtime
+scopes retain their recorded boundaries. Method A remains detached and
+nonproduction; Method B remains diagnostic-only and numerically excluded.
+
+Independent review of the memory diff, user-only publication and
+pushed-state synchronization precede preparing the paper comparison.
+Establish the published observable and compatibility of kinematics,
+binning, acceptance, normalization and uncertainty. Apply established
+extraction and corrections before a cross-section comparison. CURRENT
+owns NEXT.

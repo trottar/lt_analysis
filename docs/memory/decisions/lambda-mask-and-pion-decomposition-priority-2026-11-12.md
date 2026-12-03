@@ -300,3 +300,83 @@ Center/high, Left/high, Right/high, increasing absolute t within arm.
 Show all low-epsilon Sigma yields and exploratory ratios with accepted,
 fallback or weak-support labels. Preserve the Lambda-only production
 mask and scoped formal gates.
+
+
+### December 2 native-cell presentation and diagnostic authority
+
+The user approved the six-step parent presentation and native use of fixed
+parent amplitudes and pion transfer weights. The framework below extends it.
+
+### December 3 approved nine-step mathematical and plotting framework
+
+The final typeset Steps 1–9 PDF and corrected parent/native atlases are
+authoritative for detached presentation. Their identities are in the
+[evidence record](../evidence/dual-hyperon-anchor-numerics-2026-12-01.md#december-3-reviewed-native-yields-and-artifact-identities).
+Use **pion transfer weight** and typeset equations and variable definitions,
+with Greek symbols, indices and units throughout.
+
+Let $i$ index missing-mass bins and $j\in\{n,\Delta,\mathrm{SIDIS}\}$ index
+the pion-model components. $T_{j,i}$ are fixed aligned SIMC templates;
+$c_j$ and $d_j$ are fitted kaon-side and pion-control amplitudes. $Y_{\pi,i}$
+and $Y_{K,i}$ are measured signed normalized yields per bin. The applied
+pion background $B_{K\pi,i}$ carries those same units; ratios and transfer
+weights are dimensionless.
+
+1. Show the measured pion-control and kaon spectra, model components,
+   hyperon anchors and complete candidate. The pion-only models are
+   $C_{K,i}=\sum_j c_j T_{j,i}$ and $D_{\pi,i}=\sum_j d_j T_{j,i}$.
+   The transfer weight $w_{\pi,i}=C_{K,i}/D_{\pi,i}$ uses supported bins
+   and actual transfer handling. Hyperon anchors are excluded from
+   the pion numerator.
+2. Show measured signed pion control and actual event-applied background
+   $B_{K\pi,i}=Y_{\pi,i}w_{\pi,i}$ together.
+3. Show $R_{\pi,i}=Y_{\pi,i}/D_{\pi,i}$ over the full and focused ranges,
+   with unity and hatched undefined denominator bins. Isolated spikes
+   stay diagnostic.
+4. Compare fitted $C_{K,i}$ with applied $B_{K\pi,i}$. At parent level
+   $B_{K\pi,i}=C_{K,i}R_{\pi,i}$ on supported bins where the unmodified
+   ratio applies. Preserve actual transfer handling.
+5. Plot $Y_{H,i}=Y_{K,i}-B_{K\pi,i}$ against
+   $c_\Lambda T_{\Lambda,i}+c_{\Sigma^0}T_{\Sigma^0,i}$, the sum of the
+   fitted hyperon components. Approximate agreement is a physical test.
+   The residual alone cannot identify pion oversubtraction.
+6. Plot $Y^{\mathrm{iso}}_{\Lambda,i}=Y_{K,i}-B_{K\pi,i}-\Delta Y_{\Sigma^0\to\Lambda,i}$
+   and $Y^{\mathrm{iso}}_{\Sigma^0,i}=Y_{K,i}-B_{K\pi,i}-\Delta Y_{\Lambda\to\Sigma^0,i}$.
+   $\Delta Y$ is the fitted opposite-channel contribution in one bin.
+   Summing it over the target window gives cross-channel yield, distinct
+   from its fraction. Keep fitted terms and original SIMC separate. Show the
+   original scale, independent peak normalization and tails. Isolation is
+   conditional on the fixed parent shapes and amplitudes.
+7. Repeat the Step 6 equations with setting $s$, canonical bin $t$ and
+   physical azimuth bin $\phi$ indices, retaining explicit $B_{K\pi}$.
+   $B_{K\pi,s,t,\phi,i}=Y_{\pi,s,t,\phi,i}w_{\pi,s,t,i}$ inherits the
+   parent transfer. The child $C_K/D_\pi$ is diagnostic and the child
+   $C_KR_\pi$ does not generally give the applied subtraction. Show
+   separate Lambda and Sigma MM pages by $\phi$ and $\epsilon$ with
+   settings and $|t|$ resolved. Mark Lambda exclusions red while retaining
+   diagnostic spectra.
+8. Combine matching setting spectra and yields by $\epsilon$, $|t|$ and
+   $\phi$. Show MM comparisons by $\phi$ and angular data/SIMC ratios.
+   For channel $X=\Lambda,\Sigma^0$, use
+   $\sum_s Y^{\mathrm{iso}}_{X,s}/\sum_s Y^{\mathrm{SIMC}}_{X,s}$, with
+   each $Y$ integrated over the channel's window and the same contributors
+   in both sums. Low $\epsilon$ uses Left+Center and high $\epsilon$
+   Left+Center+Right. Show complete and retained Lambda support.
+9. Show exploratory $Y^{\mathrm{iso}}_\Lambda/Y^{\mathrm{iso}}_{\Sigma^0}$
+   and $Y^{\mathrm{SIMC}}_\Lambda/Y^{\mathrm{SIMC}}_{\Sigma^0}$ versus
+   $\phi$, with matched support, own-window integrals, original scale
+   and weak/unavailable/conditional labels. These are yield ratios.
+
+Use statistical error bars and low-opacity shaded original SIMC on common
+MM edges. Shade nominal Lambda 1.10–1.16 GeV grey; sum actual whole bins
+1.102–1.156 GeV. Nominal Sigma is 1.17–1.23 GeV; sum 1.168–1.228 GeV.
+Keep signed bins and original Lambda normalization. Labeled Sigma display
+scales are shared between B and D per parent and excluded from every
+numerical operation. Unit shapes require positive integrals and carry
+normalization covariance. Preserve the fixed 67/135 Lambda-only mask,
+complete diagnostic support and unavailable bins; no Sigma mask applies.
+Order Center/low, Left/low, Center/high, Left/high, Right/high, increasing
+$|t|$ then $\phi$. Keep readable full and focused views, titles, legends
+and visible-bin axis limits. Label conditional errors and any bars using
+diagonal counting terms alone. Staged Local-t remains selected; joint
+D/W03/F120 illustrates the framework and F280 stays separate.

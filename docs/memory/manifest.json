@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 6381,
+      "bytes": 6606,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "76137ec60ac8849f12f4c402a2126645b9ed0bdb823bf3c8b82c92502a831792"
+      "sha256": "b0190e282f70642ea0c98c3d4bacfb59e076c09b639ace6f3404582be5179408"
     },
     {
       "bytes": 11186,
@@ -96,9 +96,9 @@
       "sha256": "6194f83e803d5222ae887c4211f75d842e9fe388c4c3d0f8a344fab7a6ed4d07"
     },
     {
-      "bytes": 19302,
+      "bytes": 24228,
       "path": "docs/memory/decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md",
-      "sha256": "2113f0d91e7c623ef257d1db9b1c98aa02043fa5767baca0b1d9abbeb2beab32"
+      "sha256": "66d28fd7705b16fadce6ec00fdd3d8bfa7df907997f29060c40e365adb99ee10"
     },
     {
       "bytes": 4035,
@@ -131,9 +131,9 @@
       "sha256": "44fe00e66b505563d8489ef8f680d0282e8975edca1d4aa6b035cba12ea3c896"
     },
     {
-      "bytes": 3110,
+      "bytes": 8697,
       "path": "docs/memory/evidence/dual-hyperon-anchor-numerics-2026-12-01.md",
-      "sha256": "d1d179955b1958a2dbacb553b7c2c77311df3d217ff101a4eedc1a06e471f0ea"
+      "sha256": "f30776ec3343d9fbdf81b09afa4ec48fab63f87e89fff3cb4dc5499ef095c8d3"
     },
     {
       "bytes": 1300,
@@ -1231,9 +1231,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 150716,
+      "bytes": 154288,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "99b890a2880a5127588977394d0d7dc37ff55a0424f036e783c1d91e5aa69d57"
+      "sha256": "34ff5acc886eed45a39f2b7dd451945ed6605b25866baa939658b1f4b6689aee"
     },
     {
       "bytes": 23544,
