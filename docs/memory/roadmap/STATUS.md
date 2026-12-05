@@ -113,17 +113,20 @@ CURRENT alone owns the exact active NEXT. The
 records the narrow Step 1 evidence audit; all historical statuses below retain
 their original scope.
 
-## December 4 detached scientific continuation
+## December 5 candidate integration sequence within the approved milestones
 
-Within the existing six-milestone structure: complete conditional
-statistical calibration, establish physical stability of the Lambda MM
-and beneath-signal background, construct the six combined angular
-ratios, compare compatible paper ratios, assess angular stability and
-cross-section uncertainty propagation, then follow the established
-implementation and physical-validation gates. CURRENT owns the sole
-substantive NEXT. Numerical-artifact diagnosis and model selection are
-complete in their reviewed scopes. See the [reviewed statistics and
-combination record](../phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation).
+The conditional calibration, physical yield-stability and combined
+angular checkpoint retain their detached scope. The user authorized
+preparation for a controlled Q4p4W2p74 candidate through ordinary
+analysis and L/T extraction. The
+[December 5 audit](../phases/event-population-authority-2026-11-16.md#december-5-candidate-integration-audit-and-priority)
+scopes native-grid fit equivalence, frozen iteration-zero yields and
+covariance, matched combination, cross-section propagation and
+eventually the source-bound colleague configuration. These gates
+sit within the six milestones above. The standalone paper-ratio
+comparison is DEFERRED pending the original paper KΛ SIMC denominator
+binding. CURRENT owns the active action. Formal scientific and
+production dependencies retain the statuses shown above.
 
 ## November 15 diagnostic navigation
 

@@ -5,27 +5,28 @@ memory_schema: 3
 
 ## Active Objective
 
-Use Joint D/W03/F120 as the selected scientific working standard for
-Q4p4W2p74. Model sensitivity uses only W01, W11 and L27 within the
-simultaneous fit. Staged B is a historical sequential comparison. Keep
-the scientific selection and formal admission separate.
+Move the selected Joint D/W03/F120 estimator and its source-aware
+statistical SD toward a controlled Q4p4W2p74 candidate analysis with
+the paper-reference cuts and kinematics. Use the ordinary analysis,
+iteration, yield and L/T extraction path. Formal production admission
+remains separate.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the detached combined Lambda angular ratios.**
-The user adopted Joint D on December 3 after review of the detached
-four-arm, genuine-Sigma, dual-isolation, native/combined and Steps 1–9
-evidence. The [dated decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) supersedes staged B as the
-scientific working standard. Preserve the existing production procedure.
-Task 6 paper comparison is accepted in its detached descriptive scope.
-Corrected Task 7 is SOURCE REVIEWED in its tested detached scope.
-The [reviewed checkpoint](phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation)
-records the prior signed-event statistics. The [conditional calibration](phases/event-population-authority-2026-11-16.md#december-4-conditional-statistical-calibration)
-reports a +2.34% Center/high t3 known-law bias, compatible sampling and
-estimated variances, and undercoverage of both nominal 68% intervals.
-The published physical-stability checkpoint is synchronized. The
-[combined angular record](phases/event-population-authority-2026-11-16.md#december-4-detached-combined-lambda-angular-ratios)
-awaits independent review.
+**ACTIVE — independent review of the candidate integration audit.**
+The detached combined Lambda angular checkpoint is published and
+synchronized at `1d0733a535d2d521fd0ce2c0a9b966dc6ca384a1`.
+Task 6 retains its accepted descriptive scope. The standalone paper
+ratio comparison is DEFERRED pending the original setting-resolved
+paper KΛ SIMC denominator, source and normalization binding. It is
+independent of the candidate analysis.
+
+See the [December 5 audit](phases/event-population-authority-2026-11-16.md#december-5-candidate-integration-audit-and-priority)
+for the selected estimator, minimum implementation scope, remaining
+configuration evidence and downstream covariance boundaries. The
+[December 3 decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
+remains the selection authority. The [conditional calibration](phases/event-population-authority-2026-11-16.md#december-4-conditional-statistical-calibration)
+retains its measured bias and interval-coverage limits.
 
 ## Verified State
 
@@ -94,11 +95,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — After independent review of the detached combined angular
-ratios and this memory diff, user publication and pushed-state
-synchronization, compare with the paper on verified common support,
-starting with the paper's setting-resolved Lambda SIMC denominators
-and original normalization and source binding.
+NEXT — After independent actual-diff and contract review, user
+publication and pushed-state synchronization, implement the bounded
+native-grid Joint D fit-equivalence contract. Keep the ordinary
+production path on its existing default and verify against the
+authenticated 15-parent detached release.
 
 ## Success Criteria
 
@@ -107,8 +108,9 @@ Sigma anchor, original Lambda reference, Joint D/W03/F120 without
 goodness-of-fit switching. Apply only mathematically defined, physically
 admissible proposals. Preserve separate F280, the Lambda-only 67/135 mask and
 complete/retained setting sums. Keep staged B only as a historical comparison.
-Separate experimental and finite-SIMC statistics, model response and
-external systematics. Preserve normalized-yield versus cross-section
+Freeze experimental subtraction at iteration zero. Carry source-aware
+statistical covariance and each of W01, W11 and L27 through extraction.
+Keep external systematics and the model envelope separate. Preserve normalized-yield versus cross-section
 distinctions and existing production gates.
 
 ## Do Not Reopen Without New Evidence

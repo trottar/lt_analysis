@@ -2787,3 +2787,57 @@ replace them with our denominators or assign fractional bin content.
 Formal Outcome B, formal Sigma admission, D1.a OFF, Task 5 deferral,
 Method A and B roles, all accepted runtime closures and the six
 production milestones preserve their existing scope.
+
+### December 5 candidate integration audit and priority
+
+The user authorized preparation for a controlled colleague-matched
+Q4p4W2p74 candidate through the ordinary launcher, SIMC iteration and
+L/T extraction. The independently synchronized published base was
+`1d0733a535d2d521fd0ce2c0a9b966dc6ca384a1`. The standalone paper
+ratio comparison is **DEFERRED** pending genuine setting-resolved
+paper KΛ SIMC denominators and their source/normalization binding.
+Step 13 remains deferred with its historical profile-on producer blocker.
+
+**SOURCE REVIEWED** within the audit scope. The review bundle
+`KaonLT_Candidate_Integration_Audit_Review_20261205.zip` records the
+actual live call chain, hashes for 31 detached helper scripts and the
+23 inventoried input archives, 57 matched fitter ASTs, 60 parent/model
+benchmark records and the five authenticated paper configurations.
+The adopted Joint D fit freezes neutron from its reviewed preliminary
+fit and estimates Delta, SIDIS, Lambda and genuine Sigma jointly on
+reviewed support. Preserve positive Sumw2 for signed zero-content
+observations, the certified pion-control active set, signed parent-t
+transfer with explicit support, L26, D1.a OFF and the separate F280
+diagnostic. The statistical SD prescription remains conditional.
+The W01, W11 and L27 responses travel separately through extraction
+before the envelope is constructed. No empirical bias correction or
+variance inflation is adopted.
+
+The native 3×9 grid and fixed 67/135 Lambda mask remain the regression
+authority. The paper 3×8 grid and released 77/120 mask are distinct.
+Ten acceptance settings match numerically across all five settings;
+the 360-vertex HGCer polygons differ. Historical run-set matching has
+one extra native Right/high data run, 4972. Present resolved run lists,
+timing/PID and non-diamond selection parity require source-bound
+execution evidence. The saved diamond comparison remains scoped to
+geometry; pre-diamond common event populations remain unavailable.
+Signed and clipped yield definitions and normalization owners remain
+separate.
+
+The first proposed contract establishes only detached numerical fit
+equivalence on the native grid through a candidate kernel. The later
+ordinary path must freeze iteration-zero experimental subtraction,
+retain source and coherent draw identities, sum matched contributing
+settings before forming ratios, and pass angular covariance to the
+existing unseparated and separated cross-section machinery. Legacy
+scalar serialization, independent quadrature, thresholds and graph
+errors do not carry that information. Cross-setting and cross-epsilon
+covariance remain unverified outside the stated conditional
+construction. The audited launcher cleanup, model mutation and
+external ltsep resolution require owned isolated output and explicit
+write-scope evidence before any later authorized user validation.
+
+Formal Outcome B, Sigma admission, canonical-five Method A and
+diamond gates retain their recorded statuses. Method B remains
+diagnostic-only and numerically excluded. The six milestone statuses
+and previously accepted runtime scopes are preserved.

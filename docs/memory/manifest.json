@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 7993,
+      "bytes": 7896,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "416c4bf6f22f07502b821d3aaed8142621e5c8aae14ff535ab0e1017e111ebb2"
+      "sha256": "ed351ebdcdfe9aa47fc0804824566d4c4d7a8cddf947883288995b15c464a20c"
     },
     {
       "bytes": 11186,
@@ -1231,9 +1231,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 181233,
+      "bytes": 184364,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "791ec5d4061982305b871c29a03983bcf3b8e0f67a68f1be81cd878fb6457b41"
+      "sha256": "95e2a3716eb51105d1aee6000d6cf18dd9e0dbee76fd8a43748dbf934bec2061"
     },
     {
       "bytes": 23544,
@@ -1771,9 +1771,9 @@
       "sha256": "eeb67deacdc505edb0fab078fad800114dc445e5dc8d5845035b0d966d487d8f"
     },
     {
-      "bytes": 45444,
+      "bytes": 45597,
       "path": "docs/memory/roadmap/STATUS.md",
-      "sha256": "8a6aac2bd3f0a36bcd687ce337ac091e801024ced06576c1b7a9e2f38b5f6482"
+      "sha256": "aa96d524d6d3f1b9568af4c29733d8acfddb77f64f77acd7475df022d5421bca"
     },
     {
       "bytes": 1698,
