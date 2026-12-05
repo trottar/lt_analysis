@@ -8,9 +8,14 @@ none of the six production milestones below; CURRENT owns the conditional NEXT.
 
 ## Final background-subtraction progression — November 3 user decision
 
-Local-t is the selected scientific baseline for continued development and final
-analysis, not production-adopted physics. Global and Local-(t,phi) remain
-historical comparisons; do not reopen selection. Sparse child fits can
+The November 3 decision selected staged Local-t for development at that
+checkpoint. On December 3 the user selected
+[Joint D/W03/F120](../decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) as the scientific working
+standard at canonical parent-t scope. Only the upper-window, lower-window
+and Lambda-constraint variants inform model sensitivity. Sequential fitting
+is historical. Production admission and every dependency
+below retain their existing scope and status. Global and Local-(t,phi) remain
+historical comparisons. Sparse child fits can
 destabilize the pion-control denominator. Its statistical reliability matters
 regardless of the size of the subtraction beneath Lambda. A positive yield,
 model agreement or data/SIMC near unity is not validation.
@@ -45,14 +50,14 @@ The six dependencies and scientific acceptance gates below are unchanged.
 | Step | Scientific milestone and existing infrastructure |
 | --- | --- |
 | 1 | **BLOCKED**: Center/high/t3 pion-component normalization, established Outcome B. Preserve sparse-anchor, component cross-talk and source-aware conditional results. Only genuinely new independently derived/calibrated joint-component evidence can reopen the exact gate in CURRENT; after independent review, use the existing fitting/subtraction machinery for one bounded blind predictive closure. No repeated fit studies, synthetic experiments, zero-photoelectron work, archival search or replacement correction. |
-| 2 | **DEFERRED** pending the relevant Step 1 gate: final scientific validation of selected Local-t using the existing fitted pion-control denominator, kaon-side pion numerator, transfer weights and signed-event application. Model selection is settled; Global/Local-(t,phi) remain historical comparisons. No component-fit redesign. |
+| 2 | **DEFERRED** pending the relevant Step 1 gate: final scientific validation at canonical parent-t scope using the existing fitted pion-control denominator, kaon-side pion numerator, transfer weights and signed-event application. The December 3 scientific standard is Joint D/W03/F120, with its three within-fit variations for sensitivity. Staged B is historical. Formal Sigma admission is separately blocked; Global/Local-(t,phi) remain historical comparisons. No component-fit redesign. |
 | 3 | **DEFERRED** for final scientific acceptance: use existing baseline `MM_0(t,phi)` and producer-owned `Y0(t,phi)`. The accepted [October 9 E.8.2 canonical-five numerical/runtime closure](../evidence/e8-2-canonical-five-baseline-yield-runtime-closure-2026-10-09.md), 135/135 data and 135/135 SIMC yield/MM checks, remains complete within its scope; do not repeat it or rebuild producers. Remaining work is acceptance of final physical subtraction and relevant uncertainties. |
 | 4 | **DEFERRED** forward work; preserve separately recorded blockers: E.8.3 -> F.6.3 -> E.8.4 -> final E.8 -> F.6.4, in the [approved dependency order](../decisions/e8-full-analysis-procedure-roadmap.md#approved-dependency-order). Preserve accepted F.1-F.4/F.6.1/F.6.2, [Left/lowe F.6.3/E.8.4 closure](../evidence/f6-3-e8-4-left-lowe-runtime-closure-2026-10-01.md), and exact canonical-five F.4 failure `f6_3_scientific_equivalence_mismatch:f4:$.parents[0].absolute_baseline_parent_sum`. Primary comparison is Local-t versus Local-t + Method A; no retraining/redesign, equivalence bypass or failed-owner rerun without independently reviewed admissible resolution. |
 | 5 | **DEFERRED**: final data/SIMC yield ratios using existing normalization, event weights, yield producers and [ratio implementation](../../../src/binning/calculate_ratio.py). These are implemented functionality. Validate final ratios with accepted background-subtracted yields, matching canonical cells/windows, valid support and properly propagated uncertainties. Preserve the scoped absolute-unit caveat below; no standalone normalization investigation, rescaling or invented prerequisite. |
 | 6 | **DEFERRED**: continue the established SIMC cross-section iterations and L/T separation using existing machinery. Pion subtraction is applied once at iteration zero; later SIMC iterations reuse that result. No iteration or extraction redesign. |
 
 The clean-yield/data-SIMC angular-ratio objective spans these same steps:
-Step 2 establishes physically defensible selected Local-t subtraction; Step 3
+Step 2 establishes physically defensible canonical parent-t subtraction; Step 3
 accepts its final MM and producer yields; Step 4 assesses matched Local-t versus
 Local-t + Method A within existing E.8/F.6 gates; Step 5 uses sums of matching
 data and SIMC yields to assess ratio flatness versus phi for each t and epsilon;
@@ -107,6 +112,18 @@ CURRENT alone owns the exact active NEXT. The
 [November 3 investigation](../investigations/baseline-pion-control-center-lowe-regression-2026-10-14.md#final-roadmap-and-retained-zero-photoelectron-evidence-audit--november-3)
 records the narrow Step 1 evidence audit; all historical statuses below retain
 their original scope.
+
+## December 4 detached scientific continuation
+
+Within the existing six-milestone structure: complete conditional
+statistical calibration, establish physical stability of the Lambda MM
+and beneath-signal background, construct the six combined angular
+ratios, compare compatible paper ratios, assess angular stability and
+cross-section uncertainty propagation, then follow the established
+implementation and physical-validation gates. CURRENT owns the sole
+substantive NEXT. Numerical-artifact diagnosis and model selection are
+complete in their reviewed scopes. See the [reviewed statistics and
+combination record](../phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation).
 
 ## November 15 diagnostic navigation
 

@@ -2325,3 +2325,324 @@ Establish the published observable and compatibility of kinematics,
 binning, acceptance, normalization and uncertainty. Apply established
 extraction and corrections before a cross-section comparison. CURRENT
 owns NEXT.
+
+
+### December 3 user selection of Joint D and roadmap continuation
+
+The user adopts Joint D/W03/F120 as the scientific working standard and
+keeps staged B/W03/F120 as the background-model sensitivity comparator.
+The [dated scientific decision](../decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) owns the basis, reviewed
+quantitative evidence, limitations and preserved analysis framework.
+Earlier staged Local-t conclusions remain the decisions of their dated
+checkpoints. The joint standard continues at canonical parent-t scope.
+
+The user reports the preceding paper comparison complete. Its publication
+identity, numerical results and independent validation are unavailable in
+this checkpoint. This report does not close a production or extraction gate.
+The published numerical records and runtime acceptance scopes remain as
+recorded. No new calculations, reconstructions or fits were commissioned.
+
+CURRENT owns NEXT. After independent memory review, user-only publication
+and pushed-state verification, the first substantive roadmap gate continues
+to be formal Outcome B, BLOCKED on the existing independent Center/high t3
+joint anchor inputs and covariance. Review genuinely new qualifying input
+before the existing bounded blind predictive closure. Formal Sigma admission
+is separately BLOCKED, and the established Method A equivalence and later
+producer-owned workflow dependencies still apply.
+
+
+### December 4 accepted uncertainty audit and Step 10/11 propagation
+
+Tasks 1–3 are SOURCE REVIEWED for the independently reviewed export scopes.
+The Task 1 signed-counting and empirical-producer audit identified 30
+uncertainty categories (4 supported, 16 conditional, 4 reconstructible,
+6 unavailable), including invalid historical error-sentinel risk. The
+historical comparison needs the matched empirical profile-on producer
+yield_data/yield_simc tables and source, scope and Fit 1/Fit 2 error receipt.
+
+Task 2 Step 10 retained 15 canonical parents and 128 actual-application
+draws including fallbacks; accepted-only is a separate subset. The review
+checked 97,920 marginal rows and 222/240 supported covariance blocks.
+Task 3 Step 11 retained all 135 native slots, original nominal yields and
+the Lambda-only 67/135 mask. Its 4,320 native rows, 2,160 paired rows,
+1,296 combined rows and 192/210 supported blocks were independently
+checked from the exports. The signed low-MM extreme remains in the bank.
+For Joint D/F120, all 67 retained Lambda cells have a positive lower
+conditional 95% quantile; 60 exceed fixed counting uncertainty, with
+median factor 1.145. The typical D/B conditional uncertainty ratio is
+near one. This does not compare full empirical-producer uncertainties.
+
+The retained combined Lambda population has 39 single-setting and
+14 multi-setting slots with support; one has no contributor. Cross-setting
+and external-nuisance covariance remain incomplete, and the fixed nominal
+native Sigma composition limits both Sigma and the Sigma overlap beneath
+Lambda. The independently reviewed releases were bound as follows:
+
+- Task 1 review: b07cbefeca79089e165194437f4d78673d111dd6fce773946084a337c042ee59.
+- Task 2 review: 04e158c3f6f0c73cce4d802d919f282dbebefdbf0df1682606fba6bfafb05b9a.
+- Task 3 review: b99c7a1077a5b90274a7bc176493bc57f5774240c6000026033912c1978776d1.
+
+The user authorizes detached Step 12 from these Task 3 integrated
+realizations. Joint D/W03/F120 remains the selected scientific standard,
+staged B the paired comparator and F280 the separate diagnostic.
+CURRENT owns NEXT. This checkpoint preserves production source, runtime
+evidence, formal Outcome B and Sigma admission blockers, and all six
+production roadmap milestones. Step 12 findings await independent review.
+
+
+### December 4 accepted Step 12 and historical Step 13 evidence gate
+
+Task 4 is SOURCE REVIEWED for detached conditional ratio propagation using
+the accepted Step 11 bank. The exact Task 4 review SHA-256 is
+9d9296e1a8728e5feea6f978b3ec5f50e52e8f7c04a7c5b92a56ed1d90e60802;
+its Task 3 source review is
+b99c7a1077a5b90274a7bc176493bc57f5774240c6000026033912c1978776d1.
+D/W03/F120 remains the scientific standard, staged B the paired comparator,
+F280 separate. The 67 retained Lambda ratios have median direct/first-order
+SD 1.0010, direct/fixed-counting SD 1.138, and common-support D/B SD 0.99992.
+The 53 populated retained combined Lambda ratios include 39 single-setting
+conditional intervals and 14 multi-setting ratios without total uncertainty.
+The remaining slot has no contributor. Experimental Lambda/Sigma ratios can
+have long tails with small positive denominators; the Lambda mask was not
+changed. Native Sigma composition stays fixed conditional on the parent
+draw, affecting both hyperon channels. External and cross-setting
+covariance remain incomplete. Retained-Lambda t-only, phi and MM views use
+normalized yields with explicitly diagnostic block-diagonal terms.
+
+The user authorized Task 5 / Step 13 only. Its historical comparison is
+BLOCKED at release availability. The matched original five-setting
+profile-on yield_data/yield_simc pair and owner receipt were not available
+for any setting in the inspected custody. The real five-setting E.8.2
+producer tables are independently identified as no_empirical_residual
+in their owner receipt and both epsilon ledgers. The October observer is
+Local-t with conditional counting. Neither supports an original Fit 1/Fit 2
+comparison or an empirical error-reduction claim. The six available Joint D
+reference groups preserve the fixed Lambda population and are detached
+reference material. Existing profile-on MM spectra and fit-error/fallback
+records can extend the comparison if supplied. No new fits were run.
+
+CURRENT owns the evidence-access NEXT. User publication and verification
+remain required. Task 6 is DEFERRED. The formal Outcome B, Sigma admission,
+canonical-five Method A and diamond gates, all six production milestones,
+and accepted runtime scopes retain their prior status.
+
+
+### December 4 user deferral of Step 13 and authorization of Step 14
+
+The user explicitly makes Task 5 / Step 13 DEFERRED. Its exact evidence
+blocker remains the absent original Q4p4W2p74 five-setting Fit 1/Fit 2
+profile-on producer yield_data and yield_simc tables with the same-run
+owner/source/profile/cohort, grid, window, mask, normalization and
+released error receipt. The prior evidence-access finding and accepted
+Task 5 reference-only release retain their scope. No historical search,
+farm inventory or empirical-fit replay is authorized. Task 5 no longer
+gates the next detached scientific operation.
+
+Task 6 / Step 14 is ACTIVE by user authorization. Compare the authenticated
+paper-reference release (archive SHA-256
+fd8348630c9087a9e4c46a560b7ed006d44eefcd460bba67b4fe03d255d2cbb6)
+with Joint D/W03/F120 using the accepted Task 3/4 banks and Task 5 reference
+tables. Preserve staged B as sensitivity, separate F280, both native grids
+and masks, signed versus clipped estimators, signal-window and original
+normalization, and supported conditional uncertainty. Exact common-grid
+comparisons require authenticated event binding and comparable support.
+Differences of definitions or cohorts support descriptive comparisons only.
+Step 14 results await independent review. No source, production activation
+or runtime changes are authorized. The six production milestones and formal
+Outcome B, Sigma admission, Method A and diamond gates retain their states.
+
+
+### December 4 Joint D application and uncertainty ownership decision
+
+The user retains Joint D/W03/F120 as the selected physical background
+model. Use the finite constrained joint proposal consistently in detached
+Task 7. Spectral chi-square and p-values are diagnostic and do not switch
+to staged SIDIS or zero Delta. Undefined fits and transfer support remain
+unavailable; retain physical amplitude constraints, normalization and
+original model assumptions. No production change is authorized.
+
+Separate experimental counting and fitted response, finite-SIMC statistics,
+model dependence and external systematics. Maintain event identity, shared
+parent covariance, data-derived gauge dependence, and the conditional
+native Sigma composition limitation. Model contrasts and ranges require
+their own interpretation, and missing calibration covariance is unavailable.
+Staged B remains a comparator; inherited F280 quality thresholds have no
+application role in the revised Joint D. Preserve existing fallback-enabled
+Tasks 1–4 and accepted Task 6 comparisons as historical SOURCE REVIEWED
+results for their original estimators, support and assumptions.
+
+Task 5 remains DEFERRED with its exact evidence blocker. Outcome B, formal
+Sigma admission and the six production milestones retain their recorded
+states. Detached Task 7 results await independent scientific and actual-diff
+review.
+
+### December 4 covariance continuation and statistical gate
+
+The detached Joint D/W03/F120 model is applied without goodness-of-fit
+switching. The Task 7 archive at SHA-256
+0da7e4e76a4a972368e5ec49c8b4348b97ceadda84af6ffea426cc293151af73
+retains actual paired operands and the conditional U3 and U5 ensembles.
+Review their statistical covariance on common support, preserving the
+original parent transfer, signed sources, fixed Lambda mask and separate
+model-response studies. For the eight supported whole-overlap paper cells,
+the descriptive common-window absolute SD ratios are 1.111 historically
+and 0.924 (U3) / 0.926 (U5), using paper bin-error quadrature. The latter
+two are 7.6% / 7.4% below that paper diagnostic; relative precision and
+the separate effects of fallback removal and ensemble changes remain
+unestablished.
+
+Statistical validation is BLOCKED. The inherited error replacement
+max(sqrt(abs(Y_i)), 1) is dimensionful. At 1000 times the original units
+the back-converted staged neutron amplitude changes from 0.1822022441
+to 0.0019718083. Preserve the finite near-zero-denominator transfer
+witnesses separately. After review, the next scientific task is a
+bounded correction of the statistical error treatment and complete
+no-fallback equivalent-unit validation. This checkpoint authorizes
+no repair, goodness-of-fit fallback, arbitrary denominator floor,
+production changes, or reopening of Task 5.
+
+### December 4 physical admissibility and model-uncertainty decision
+
+The user supersedes the earlier instruction to apply every finite proposal.
+Detached Joint D/W03/F120 applies defined, physically admissible solutions
+regardless of spectral goodness of fit. Physically inadmissible solutions
+stay outside physical yields and statistical ensembles. Preserve rejected
+and undefined proposals, exact identities and rejection scope separately.
+Do not restore staged fallback, substitute zero, clip the subtraction or
+impose an arbitrary denominator floor. Show that rejection scope respects
+shared parent transfers and the fixed 67/135 Lambda mask.
+
+The earlier roughly 7.5% lower absolute statistical SD is descriptive for
+eight supported common-window paper cells. The user now requests model
+response and conditional model-inclusive scenarios. Keep statistical,
+model and external uncertainties distinct. Staged B remains a structural
+comparison; W01, W11 and L27 are within-Joint-D choices, and F280 remains
+separate. A model response envelope is not a calibrated systematic SD.
+Require statistical validity and physical admissibility before reporting
+updated accepted uncertainties or precision claims.
+
+Retain the December 3 Steps 1–9 notation and presentation, including C_K,
+D_pi, c_j, d_j, w_pi, B_Kpi, Y_H and isolated hyperon yields. Preserve
+signed application, normalization, original fitting constraints, D1.a OFF,
+deferred Task 5, formal blockers, Methods A/B and the six-step roadmap.
+This authorization covers detached work and memory only.
+
+### December 4 simultaneous-fit uncertainty and numerical-artifact decision
+
+The selected detached simultaneous fit remains Joint D/W03/F120. The
+standard asymmetric envelope and maximum absolute response use only
+W01 (upper window), W11 (lower window) and L27 (Lambda constraint).
+The earlier sequential Staged B comparison is historical and stays
+outside every adopted envelope and uncertainty calculation. F280 remains
+separate. Model selection is complete.
+
+Numerical artifacts contribute nothing to physical central yields,
+backgrounds, statistics, covariance, model sensitivity or systematics.
+Keep them only in failure evidence. Test the same nonnegative pion-control
+objective with certified active coefficients. An occupied bin with
+certified zero D_pi has undefined transfer. Apply this at shared parent-MM
+scope and preserve independently valid signal-window support. No floor,
+cap, fallback or inferred zero contamination is authorized.
+
+The original 0.926362 statistical ratio and approximately 0.9493
+conditional model-inclusive ratio are historical diagnostics for eight
+paper-grid cells, not targets. Keep counting, fitted response, finite
+SIMC statistics, covariance and within-model responses explicit. An
+independent quadrature scenario using the full envelope requires its
+assumption to be labeled. Use physical procedure names and the approved
+Steps 1–9 notation. Preserve the fixed mask, Task 5 deferral, formal
+blockers and the six milestones. Scope is detached validation only.
+
+The detached certified active-set calculation passed the complete
+Center/high t3 matched unit test at 0.001, 1 and 1000. U5 draws 62 and 103
+have zero fitted control at the witnessed MM bins and undefined transfer
+on occupied native support. Their valid Lambda-window sums are preserved.
+In the original fixed-SIMC signed known law, conditional percentile
+coverage was 58/96 and 90/96 for nominal 68% and 95%. Positive finite-sample
+bias remains measured, and independent physical anchor validation and a
+calibrated probabilistic model nuisance remain unavailable. Submit the
+conditional signal-window comparison for independent review.
+
+### December 4 reviewed statistics and combined angular continuation
+
+Corrected detached evidence is SOURCE REVIEWED. The review ZIP
+KaonLT_Corrected_Statistical_Model_Uncertainty_20261204.zip has SHA-256
+3c09e4d16be73730f1af4af1413fae52b358fe765ebedb2c0454e32840d09623.
+Positive Sumw2 and the certified active-set solution correct the inherited
+scalar error and constrained zero-coefficient artifacts in the tested
+scope. The complete Center/high t3 equivalent-unit regression passes.
+Artifacts stay out of central yields, statistics, covariance and model
+uncertainty. Valid Lambda-window terms are preserved. Center/low t2 has a
+distinct genuinely positive small-denominator full-MM diagnostic.
+Neither universal full-MM physical validation nor production acceptance
+follows.
+
+15/15 nominal fits, 135/135 native and 67/67 retained Lambda yields are
+defined; retained sum about 7.719472. At fit level, experimental and
+experimental-plus-finite-SIMC draws are defined in 1900/1920 and 1897/1920.
+The same eight paper cells retain 128 draws per ensemble. The corrected
+nominal sum and eight-cell comparisons are essentially unchanged.
+The envelope of the three simultaneous-fit variations relative to
+extracted yields spans 0.23%–3.06%, median 0.79%. This demonstrates
+stability against those assumptions. The variations alone do not explain
+the central-yield differences or establish independent physical accuracy.
+No tuning to the colleague or SIMC is warranted.
+
+Median absolute common-window paper-cell SD reductions are 7.62%
+experimental, 7.36% including finite SIMC, and 5.07% in conditional
+independent quadrature using the maximum absolute simultaneous-fit
+response. Sequential fitting is excluded. The envelope lacks a calibrated
+one-sigma interpretation and external experimental systematics are
+incomplete. All eight extracted yields are smaller. With each signed
+common-window yield in the denominator the median relative SD ratio is
+1.21046 and only one cell improves. The original stored paper relative
+errors use the released estimator and retain their separate scope.
+
+Known-law calibration uses 96 outer and 6,144 nested realizations.
+Bias is about +2.2% conditional on the law. Percentile/basic coverage is
+60.4%/65.6% at nominal 68% and 93.8%/96.9% at nominal 95%.
+The outstanding task is conditional bias and coverage assessment.
+It does not reopen the numerical artifact work or model selection.
+Conditional bias is not a measured bias of experimental physical yields.
+
+For final angular ratios at fixed epsilon and t, divide the sum of
+isolated Lambda yields by the sum of their corresponding Lambda SIMC
+yields. Combine Left and Center at low epsilon, Left, Center and Right
+at high epsilon. Never average setting ratios. Preserve matched setting
+contributors, normalization, fixed Lambda mask, and separate complete
+and retained populations. There are six distributions (three t per
+epsilon).
+
+MEMORY ONLY — the preceding ChatGPT review reports preliminary 53/54
+retained bins, one missing central phi bin at low epsilon t3, 14 bins
+with two contributors and 39 with one. Reported median fractional SDs:
+
+| Population | Statistics | Statistics + model |
+| --- | ---: | ---: |
+| Low t1 | 7.62% | 8.85% |
+| Low t2 | 10.88% | 10.88% |
+| Low t3 | 9.66% | 9.72% |
+| High t1 | 13.04% | 16.25% |
+| High t2 | 8.19% | 8.74% |
+| High t3 | 11.02% | 11.03% |
+| Overall | 9.92% | 10.11% |
+
+These preliminary values assume independent settings, within-setting
+experimental/SIMC covariance, coherent sums of model-varied yields
+before forming the envelope, and conditional independent quadrature.
+They lack a verified producer-owned derivation. Directly compare the six
+central ratios, absolute and fractional errors, coverage, model stability
+and angular covariance on compatible t/phi, observable, setting
+contributors, MM windows, original normalization and SIMC populations.
+Preserve gaps where exact compatibility is unavailable. The eight-cell
+5.07% comparison is not a combined-ratio uncertainty result.
+
+At fixed SIMC denominators and conversion factors, a uniform 5% absolute
+yield-SD reduction gives 5% in the corresponding unseparated cross-section
+term. If that term is fraction f of independent total variance, the
+projected total SD ratio is sqrt(0.95^2 f + 1 - f). Propagate the full
+angular and epsilon covariance through existing L/T separation; uniform
+scaling of total input covariance by 0.95^2 scales separated statistical
+SDs by 0.95. Actual effects depend on support, epsilon leverage, covariance,
+SIMC and other systematics. No numerical cross-section gain is established.
+Final separated cross sections remain the physics test.

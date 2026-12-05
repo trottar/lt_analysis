@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 6606,
+      "bytes": 7485,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "b0190e282f70642ea0c98c3d4bacfb59e076c09b639ace6f3404582be5179408"
+      "sha256": "2a0d2702bd0d70fc17efc0336de9d53d4c6deab0fa7b018a4c399b0bd8a13714"
     },
     {
       "bytes": 11186,
@@ -31,9 +31,9 @@
       "sha256": "8488ff2f9feba8329f40b7fa71e50682bff4816bb9ebdb53e3d04bbde6eee978"
     },
     {
-      "bytes": 29454,
+      "bytes": 29775,
       "path": "docs/memory/MEMORY.md",
-      "sha256": "3b6d286ce5effafac8fa15fff9dee6741cddda86ef8598aeadba927cfe059895"
+      "sha256": "8ed56ede9fb32d01f1aea6815c1b8db763f1a1f117444a6e4b8f480e48cb405b"
     },
     {
       "bytes": 3606,
@@ -46,9 +46,9 @@
       "sha256": "ec7486c68d90d10200c40b597a9801cd6a3172ba50e6b66fbec1278ff0e3c72a"
     },
     {
-      "bytes": 20189,
+      "bytes": 20728,
       "path": "docs/memory/USER.md",
-      "sha256": "3b0ce5f6a71690a5c23191bb8efc2ccfb877c85f9dbf21f5b51773106d5cfdc6"
+      "sha256": "b4e2defe9ab05e8126113b7b1992bc36d37f075b94336cb7b0d5049d4e3c58d2"
     },
     {
       "bytes": 1157,
@@ -96,9 +96,9 @@
       "sha256": "6194f83e803d5222ae887c4211f75d842e9fe388c4c3d0f8a344fab7a6ed4d07"
     },
     {
-      "bytes": 24228,
+      "bytes": 28524,
       "path": "docs/memory/decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md",
-      "sha256": "66d28fd7705b16fadce6ec00fdd3d8bfa7df907997f29060c40e365adb99ee10"
+      "sha256": "86342803a3994efc376fc50fdfcf57e709f5b166aa156c00a5e75fcb61f49b52"
     },
     {
       "bytes": 4035,
@@ -1231,9 +1231,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 154288,
+      "bytes": 172980,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "34ff5acc886eed45a39f2b7dd451945ed6605b25866baa939658b1f4b6689aee"
+      "sha256": "d93c27e27a6bed19aa07838e694eb8c3839d22dff3d7e52b9cf09c65921bc54d"
     },
     {
       "bytes": 23544,
@@ -1771,9 +1771,9 @@
       "sha256": "eeb67deacdc505edb0fab078fad800114dc445e5dc8d5845035b0d966d487d8f"
     },
     {
-      "bytes": 44163,
+      "bytes": 45444,
       "path": "docs/memory/roadmap/STATUS.md",
-      "sha256": "515121be8b755df82fbf37dd674cb03d9bbbce3727b5bc980ccecdb6620b3a42"
+      "sha256": "8a6aac2bd3f0a36bcd687ce337ac091e801024ced06576c1b7a9e2f38b5f6482"
     },
     {
       "bytes": 1698,

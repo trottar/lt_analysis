@@ -304,3 +304,13 @@ scientific evidence, phase chronology, or source-identity ledger. See
 [CURRENT.md](CURRENT.md) for active state, [TOOLS.md](TOOLS.md) for canonical
 operations, [COMMUNICATION.md](COMMUNICATION.md) for farm delivery, and
 [CODEX.md](CODEX.md) for source-changing workflow.
+
+### Scientific explanation and presentation
+
+Use introductory graduate-level explanations and physical terminology:
+simultaneous fitting, sequential fitting, upper and lower fitting-window
+variations, Lambda-constraint variation, experimental and finite-SIMC
+statistical uncertainty, and background-model sensitivity. Keep IDs for
+reproduction and curve identification. Preserve Steps 1–9 notation,
+physical angular coordinates and original KaonLT plot conventions. Embed
+relevant scientific plots from actual Work or project evidence.

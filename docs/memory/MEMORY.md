@@ -78,9 +78,11 @@ contract explicitly owns a change.
 ### Pion statistical interpretation
 
 SIMC pi_n/pi_delta/pi_sidis shapes estimate pion contamination. Subtract once
-at iteration zero; later K+Lambda SIMC iterations reuse it. Local-t is the
-user-selected scientific baseline, not production-adopted. Global/Local-(t,phi)
-remain historical comparisons; initial K+Lambda SIMC is provisional.
+at iteration zero; later K+Lambda SIMC iterations reuse it. The December 3
+[scientific decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) selects simultaneous Joint D/W03/F120. Sequential Staged B is historical.
+Only upper-window, lower-window and Lambda-constraint variations enter
+the adopted model sensitivity. Production admission remains separate. Global/Local-(t,phi) remain
+historical comparisons; initial K+Lambda SIMC is provisional.
 The fitted pion-control denominator is essential: pion-only numerator/denominator
 weights act on signed experimental pion events. Small subtraction, positive
 yield, agreement or a near-unity data/SIMC ratio cannot validate that transfer.
@@ -93,8 +95,9 @@ improvement. Diagnostics are not corrections; see the November 3 investigation.
 ### Model scope and independent source-aware statistics
 
 Global / Local-t / Local-(t,phi) are the established background-model scopes.
-Local-t is selected for continued development/final analysis, not automatically
-production-adopted. The other two remain historical; selection is not reopened.
+Local-t remains the canonical parent-fit scope. Within that scope, the
+December 3 decision changes the scientific model from staged B to Joint D.
+The other two scopes remain historical.
 Source-aware statistical analysis is independent of that scope comparison:
 not Local-t's definition, an automatic extension, or a fourth background scope.
 Evaluating a diagnostic at Center/high/t3 in an existing configuration does not
@@ -181,7 +184,7 @@ and selected pion subtraction once at iteration zero; later SIMC cross-section
 iterations address ratio shape/magnitude with that subtraction fixed. No pion
 retuning, area matching or artificial normalization to force agreement.
 
-Method-A evaluation compares selected Local-t versus selected Local-t + A on
+The approved Method-A gate compares its recorded Local-t versus Local-t + A on
 the same source/cohort, fitted Local-t baseline, cuts, bins, Lambda window,
 normalization and common iteration-zero SIMC denominator. Its two required
 observables are Lambda-window cleaned-data/SIMC MM shape and data/SIMC ratio

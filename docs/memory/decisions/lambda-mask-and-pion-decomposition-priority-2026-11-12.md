@@ -380,3 +380,73 @@ $|t|$ then $\phi$. Keep readable full and focused views, titles, legends
 and visible-bin axis limits. Label conditional errors and any bars using
 diagonal counting terms alone. Staged Local-t remains selected; joint
 D/W03/F120 illustrates the framework and F280 stays separate.
+
+
+### December 3 Joint D scientific model selection
+
+On December 3, 2026, following independent review of the detached four-arm,
+genuine Sigma, dual-hyperon isolation, native-cell and combined-yield studies,
+and acceptance of the final Steps 1–9 presentation, the user adopts
+**Joint D/W03/F120 as the selected scientific working standard** for
+Q4p4W2p74. At that checkpoint the sequential fit was retained for a
+structural comparison. The December 4 decision below governs current
+model sensitivity. This supersedes the earlier staged Local-t choice for
+scientific work at canonical parent-t scope. The dated reasoning for the
+prior staged choice is preserved. Four-arm A/B/C/D are fit alternatives;
+Method A and Method B are separate established HGCer procedures.
+
+The decision weighs physically motivated joint constrained Delta/SIDIS
+allocation with fixed neutron, the genuine Lambda and Sigma anchors, more
+accepted parent applications, favorable Lambda peak recovery, flexibility
+in the intermediate and upper MM continuum, relatively stable aggregate
+retained Lambda yield, and the approved final D presentation. The observed
+responses do not establish universal or simultaneous-channel superiority.
+
+| Reviewed W03/F120 quantity | Staged B | Joint D |
+|---|---:|---:|
+| Accepted parent applications | 6/15 | 8/15 |
+| Complete isolated Lambda yield | 8.34702 | 8.15241 |
+| Retained isolated Lambda yield | 8.06783 | 7.88665 |
+| Complete isolated Sigma yield | 0.96269 | 0.85340 |
+| Median retained Lambda shape L1 | 0.25775 | 0.25513 |
+| Sigma cells at or above two conditional counting standard deviations | 33 | 23 |
+
+The retained Lambda shift is about −2.25%. The largest individual combined
+angular-ratio change is 16.93%, at low epsilon t3. Strong Delta/SIDIS
+anticorrelations and conditional paired intervals spanning zero limit
+interpretation. The December 3 application had seven fallback parents. Fitted-nuisance and
+cross-setting covariance are incomplete. Original Sigma SIMC normalization
+substantially exceeds the isolated experimental Sigma yield. The B–D
+differences document that historical comparison without a calibrated
+one-standard-deviation interpretation. The
+[reviewed numerical evidence](../evidence/dual-hyperon-anchor-numerics-2026-12-01.md#december-3-reviewed-native-yields-and-artifact-identities)
+owns the exact results, uncertainty scope and artifact identities.
+
+Carry forward genuine independently generated and reconstructed K+Sigma0,
+the original Lambda SIMC reference, fixed neutron, constrained Delta/SIDIS,
+the pion-only transfer numerator, signed event-level application, parent-t
+transfer and original normalization. That checkpoint used W03/F120
+acceptance and fallback, since superseded for the detached estimator. Keep separate
+F280, the fixed 67/135 Lambda-only mask, no Sigma mask, complete and retained
+setting sums, nominal and whole-bin integration windows, and the approved
+Steps 1–9 equations and presentation. Isolation remains conditional.
+Normalized yields and physical cross sections are distinct observables.
+No new cuts, masks, floors, clamps, empirical corrections or tuning are adopted.
+
+Formal Outcome B and retained Sigma admission remain BLOCKED. Canonical-five
+Method A retains its existing equivalence gate and remains detached and
+nonproduction. Method B remains diagnostic-only and numerically excluded.
+The selection supplies no production admission or new runtime validation.
+
+### December 4 governing simultaneous-fit sensitivity scope
+
+Joint D/W03/F120 is the adopted detached simultaneous component fit.
+Model selection is complete. The adopted sensitivity uses only the upper
+fitting-window (W01), lower fitting-window (W11) and Lambda-constraint
+(L27) responses. Sequential fitting (Staged B) is historical only and
+excluded from the adopted envelope and uncertainty. F280 stays separate.
+Apply defined, physically admissible proposals without goodness-of-fit
+switching. Exclude numerical artifacts from physical yields, covariance
+and all uncertainties; retain their diagnostic identities. Production
+and independent physical-anchor acceptance remain separate. See the
+[reviewed checkpoint](../phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation).

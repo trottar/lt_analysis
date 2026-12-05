@@ -5,26 +5,35 @@ memory_schema: 3
 
 ## Active Objective
 
-Prepare a compatible paper comparison after independent review, user
-publication and pushed-state synchronization of the December 3 checkpoint.
-Establish the published observable and source, kinematics, binning,
-selection, acceptance, normalization and uncertainties.
+Use Joint D/W03/F120 as the selected scientific working standard for
+Q4p4W2p74. Model sensitivity uses only W01, W11 and L27 within the
+simultaneous fit. Staged B is a historical sequential comparison. Keep
+the scientific selection and formal admission separate.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the December 3 memory consolidation.**
-The genuine Sigma anchor, joint decomposition, dual isolation, low-MM
-transfer and native/combined yields are SOURCE REVIEWED in their detached
-scopes. Staged Local-t remains selected. Joint D/W03/F120 is the scientific
-comparator and presentation example; F280 remains separate.
-See the [reviewed results](evidence/dual-hyperon-anchor-numerics-2026-12-01.md#december-3-reviewed-native-yields-and-artifact-identities)
-and [nine-step framework](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-approved-nine-step-mathematical-and-plotting-framework).
+**ACTIVE — detached statistical calibration of the corrected simultaneous fit.**
+The user adopted Joint D on December 3 after review of the detached
+four-arm, genuine-Sigma, dual-isolation, native/combined and Steps 1–9
+evidence. The [dated decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) supersedes staged B as the
+scientific working standard. Preserve the existing production procedure.
+Task 6 paper comparison is accepted in its detached descriptive scope.
+Corrected Task 7 is SOURCE REVIEWED in its tested detached scope.
+The [reviewed checkpoint](phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation)
+records the results and remaining conditional bias and coverage assessment.
 
 ## Verified State
 
+- Tasks 1–4 are SOURCE REVIEWED in their bounded detached uncertainty scopes.
+  See the [December 4 uncertainty record](phases/event-population-authority-2026-11-16.md#december-4-accepted-step-12-and-historical-step-13-evidence-gate).
+  The user explicitly deferred Step 13. Its original profile-on five-setting
+  producer release and same-run receipt remain unavailable in inspected
+  custody. That evidence gate is no longer a prerequisite for detached
+  Step 14. Accepted Joint D reference yields and MM remain admissible.
+
 - D1/D1.a and D2/D2.a are SOURCE REVIEWED in their bounded scopes.
-  Stage 1–3 are independently reviewed offline. No superior physical baseline
-  was adopted. Local-t remains selected. Stage 4 and D3–D5 are DEFERRED.
+  Stage 1–3 were independently reviewed offline without a baseline change
+  at those checkpoints. Stage 4 and D3–D5 are DEFERRED.
   The [D1 record](phases/kaon-sidis-empty-bin-support-2026-11-16.md) and
   [event-population phase](phases/event-population-authority-2026-11-16.md)
   distinguish review, numerical validation and runtime.
@@ -80,18 +89,21 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review this memory update, then user-only publication
-and pushed-state synchronization. The next scientific action is preparation
-for an observable- and normalization-compatible paper comparison.
+NEXT — After independent review of this memory diff, user publication
+and pushed-state synchronization, complete the detached conditional
+bias and interval-coverage assessment of the corrected simultaneous
+estimator using the reviewed known-law evidence.
 
 ## Success Criteria
 
-Identify the published observable and source. Establish matching kinematics,
-binning, selection, support, acceptance, normalization and uncertainty
-treatment. Cross sections require the established extraction, acceptance
-and radiative treatment and relevant gates. Preserve the nine-step
-framework, original SIMC, the fixed Lambda-only mask and separate
-complete/retained setting sums.
+Keep the adopted Steps 1–9 framework, parent pion transfer weight, genuine
+Sigma anchor, original Lambda reference, Joint D/W03/F120 without
+goodness-of-fit switching. Apply only mathematically defined, physically
+admissible proposals. Preserve separate F280, the Lambda-only 67/135 mask and
+complete/retained setting sums. Keep staged B only as a historical comparison.
+Separate experimental and finite-SIMC statistics, model response and
+external systematics. Preserve normalized-yield versus cross-section
+distinctions and existing production gates.
 
 ## Do Not Reopen Without New Evidence
 
