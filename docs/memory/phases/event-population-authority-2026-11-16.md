@@ -2646,3 +2646,50 @@ scaling of total input covariance by 0.95^2 scales separated statistical
 SDs by 0.95. Actual effects depend on support, epsilon leverage, covariance,
 SIMC and other systematics. No numerical cross-section gain is established.
 Final separated cross sections remain the physics test.
+
+### December 4 conditional statistical calibration
+
+Detached calculation complete locally; independent scientific and
+actual-diff review pending. The sealed Center/high t3 96 outer and 6,144
+nested yields were reproduced. Only the original outer schedule was
+replayed for paired component accounting. A disjoint 288-outer extension
+retains the corrected simultaneous Joint D/W03/F120 estimator, signed
+two-pool Poisson law, positive Sumw2, active-set constraints, fixed SIMC
+and 64 nested draws per outer realization. All 384 outer and 24,576
+nested Lambda-window estimates are defined. Generating yield
+0.239328475; mean extracted yield 0.244923378; bias
++0.00559490 ± 0.00109326 Monte Carlo SE
+(+2.34%, 0.261 sampling SD). Bias
+accounts for 6.4% of conditional MSE
+(0.0004890744). The outer sampling SD is 0.0214235, and mean
+nested variance / sampling variance is 1.0011.
+The applied pion subtraction has a mean shift of -0.005695, driven by the
+learned transfer. The fitted numerator contribution of -0.008074 is
+partly offset by +0.002270 from the denominator response. Fitted Sigma
+overlap shifts by -0.0000155. This is a conditional estimator result.
+
+Percentile/basic coverage is 236/384 and 237/384 at nominal 68%,
+351/384 and 357/384 at nominal 95%. Exact 95% binomial intervals exclude
+nominal coverage for both 68% constructions and the 95% percentile
+construction. The high-parent pull mean/width is +0.254/1.003. The
+Center/low t3 contrast has 64/64 outer and 4,096/4,096 nested estimates,
+bias +0.00050672 ± 0.00093727 Monte Carlo SE and
+variance ratio 1.0679. Its coverage precision is
+limited. The two laws anchor to separate fixed nominal templates. They
+do not calibrate finite-SIMC uncertainty, real-data physical bias,
+native shared-event or cross-setting covariance, or angular-ratio
+intervals. The measured 15 parents and 135 cells have materially
+different source support, signed cancellation and pion fractions.
+
+Keep the existing statistical SDs within their conditional scope and
+qualify interval coverage. No empirical bias subtraction, variance
+rescaling or interval replacement is authorized by this result. The
+7.62%, 7.36% and 5.07% eight-cell absolute uncertainty comparisons
+retain their previous conditional definitions. Preserve the simultaneous
+W01, W11 and L27 envelope separately. Numerical arrays, figures and
+law/input receipts are in the sealed detached calibration review bundle.
+After review, publication and synchronized readback, the immediate
+scientific gate is physical stability of the isolated Lambda MM
+distribution and signed pion background under its signal. Combined
+angular comparisons follow that gate. Formal admission and the
+production roadmap are unchanged.

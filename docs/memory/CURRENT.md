@@ -12,7 +12,7 @@ the scientific selection and formal admission separate.
 
 ## Current Work Item
 
-**ACTIVE — detached statistical calibration of the corrected simultaneous fit.**
+**ACTIVE — independent review of the detached statistical calibration checkpoint.**
 The user adopted Joint D on December 3 after review of the detached
 four-arm, genuine-Sigma, dual-isolation, native/combined and Steps 1–9
 evidence. The [dated decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) supersedes staged B as the
@@ -20,7 +20,11 @@ scientific working standard. Preserve the existing production procedure.
 Task 6 paper comparison is accepted in its detached descriptive scope.
 Corrected Task 7 is SOURCE REVIEWED in its tested detached scope.
 The [reviewed checkpoint](phases/event-population-authority-2026-11-16.md#december-4-reviewed-statistics-and-combined-angular-continuation)
-records the results and remaining conditional bias and coverage assessment.
+records the prior signed-event statistics. The [conditional calibration](phases/event-population-authority-2026-11-16.md#december-4-conditional-statistical-calibration)
+reports a +2.34% Center/high t3 known-law bias, compatible sampling and
+estimated variances, and undercoverage of both nominal 68% intervals.
+The analysis is complete locally and awaits independent review. The
+statistical prescription and eight-cell comparison are unchanged.
 
 ## Verified State
 
@@ -89,10 +93,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — After independent review of this memory diff, user publication
-and pushed-state synchronization, complete the detached conditional
-bias and interval-coverage assessment of the corrected simultaneous
-estimator using the reviewed known-law evidence.
+NEXT — After independent review of the conditional calibration and
+this memory diff, user publication and pushed-state synchronization,
+assess the physical stability of the isolated Lambda missing-mass
+distribution and the signed pion background under the signal in the
+existing Joint D study.
 
 ## Success Criteria
 
