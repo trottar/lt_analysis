@@ -2614,24 +2614,10 @@ contributors, normalization, fixed Lambda mask, and separate complete
 and retained populations. There are six distributions (three t per
 epsilon).
 
-MEMORY ONLY — the preceding ChatGPT review reports preliminary 53/54
-retained bins, one missing central phi bin at low epsilon t3, 14 bins
-with two contributors and 39 with one. Reported median fractional SDs:
-
-| Population | Statistics | Statistics + model |
-| --- | ---: | ---: |
-| Low t1 | 7.62% | 8.85% |
-| Low t2 | 10.88% | 10.88% |
-| Low t3 | 9.66% | 9.72% |
-| High t1 | 13.04% | 16.25% |
-| High t2 | 8.19% | 8.74% |
-| High t3 | 11.02% | 11.03% |
-| Overall | 9.92% | 10.11% |
-
-These preliminary values assume independent settings, within-setting
-experimental/SIMC covariance, coherent sums of model-varied yields
-before forming the envelope, and conditional independent quadrature.
-They lack a verified producer-owned derivation. Directly compare the six
+The independently reconstructed coverage and conditional uncertainties
+are recorded in the [detached combined angular
+checkpoint](#december-4-detached-combined-lambda-angular-ratios).
+Directly compare the six
 central ratios, absolute and fractional errors, coverage, model stability
 and angular covariance on compatible t/phi, observable, setting
 contributors, MM windows, original normalization and SIMC populations.
@@ -2742,7 +2728,62 @@ the next detached task is the six combined angular ratios. Preserve
 complete and retained populations, verified setting-wise data and SIMC
 numerators/denominators, within-parent covariance and coherent sums of
 model responses. Cross-setting statistical covariance is unverified.
-The reported preliminary 53/54 and approximately 10% results remain
-MEMORY ONLY. Formal Outcome B, formal Sigma admission, D1.a OFF, Task 5
-deferral, Method A and Method B roles, all existing runtime closures
-and six production milestones are unchanged.
+The coverage and uncertainty claims were preliminary at this stage;
+see the next checkpoint for their reconstruction. Formal Outcome B,
+formal Sigma admission, D1.a OFF, Task 5 deferral, Method A and Method B
+roles, accepted runtime scopes and six milestones are unchanged.
+
+### December 4 detached combined Lambda angular ratios
+
+Combined nominal and conditional covariance calculation complete
+locally; independent scientific and actual-diff review pending.
+Published physical-stability commit
+6c57da21873bb3e56cf4e257decb4f739973039e matches its review package.
+Use Joint D/W03/F120, the complete and fixed 67/135 retained populations,
+original iteration-zero Lambda denominator and original signed
+normalization on the nine native phi bins. Sum exactly matched
+experimental and SIMC settings before division.
+
+All 54 complete ratios are defined. Retained coverage is 53/54, with
+low epsilon t3 at phi 0 degrees absent. There are 39 one-setting and
+14 two-setting retained cells. The previous preliminary subgroup values
+reproduce on the corrected archived U3/U5 input and common support.
+Conditional retained U5 SD / U5-plus-model scenario fractional medians:
+- low t1: 7.62% / 8.85%.
+- low t2: 10.88% / 10.88%.
+- low t3: 9.66% / 9.72%.
+- high t1: 13.04% / 16.25%.
+- high t2: 8.19% / 8.74%.
+- high t3: 11.02% / 11.03%.
+- overall: 9.92% / 10.11%.
+
+U1 preserves the fixed-transfer counting weights; U3 and U5 retain
+same-parent paired fluctuations and exact mask support. U5 carries
+the numerator and original Lambda denominator covariance without
+double-counting finite SIMC. Matrices use common valid draw support
+per setting with no eigenvalue repairs. Cross-setting physical
+covariance remains unverified; the multi-setting matrices and exact
+independent-factor ratio product are conditional. No cross-t or
+cross-epsilon refit covariance is established. The existing
+conditional calibration and eight-cell comparisons retain their scope.
+
+Coherent upper/lower boundary and Lambda-constraint responses are
+summed before forming a ratio envelope; model response is kept
+separate from statistical covariance. Center/high t1 remains
+model-sensitive (largest retained combined shift -15.27% at +80
+degrees). Left/low t2 remains above one combined U5 SD only at
+plus/minus 160 degrees. Left/high t2 dominates the retained edges
+at plus/minus 160 degrees; its physical peak discrepancies remain
+relevant. All six retained vectors support descriptive covariance-aware
+cosine fits. They do not establish separated physical cross sections.
+
+After review, publication and pushed-state synchronization, the next
+detached task is direct paper-ratio comparison on verified common
+support. The paper reference has setting-resolved released yields,
+masks, errors and original experimental configurations. The inspected
+3x8 release lacks the corresponding setting-resolved original Lambda
+SIMC denominators and associated provenance/covariance. Do not
+replace them with our denominators or assign fractional bin content.
+Formal Outcome B, formal Sigma admission, D1.a OFF, Task 5 deferral,
+Method A and B roles, all accepted runtime closures and the six
+production milestones preserve their existing scope.

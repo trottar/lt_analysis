@@ -12,7 +12,7 @@ the scientific selection and formal admission separate.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the detached Lambda physical-stability checkpoint.**
+**ACTIVE — independent review of the detached combined Lambda angular ratios.**
 The user adopted Joint D on December 3 after review of the detached
 four-arm, genuine-Sigma, dual-isolation, native/combined and Steps 1–9
 evidence. The [dated decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection) supersedes staged B as the
@@ -23,8 +23,8 @@ The [reviewed checkpoint](phases/event-population-authority-2026-11-16.md#decemb
 records the prior signed-event statistics. The [conditional calibration](phases/event-population-authority-2026-11-16.md#december-4-conditional-statistical-calibration)
 reports a +2.34% Center/high t3 known-law bias, compatible sampling and
 estimated variances, and undercoverage of both nominal 68% intervals.
-The published calibration is synchronized. The [physical-stability
-checkpoint](phases/event-population-authority-2026-11-16.md#december-4-lambda-physical-stability)
+The published physical-stability checkpoint is synchronized. The
+[combined angular record](phases/event-population-authority-2026-11-16.md#december-4-detached-combined-lambda-angular-ratios)
 awaits independent review.
 
 ## Verified State
@@ -94,11 +94,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — After independent review of the Lambda physical-stability
-study and this memory diff, user publication and pushed-state
-synchronization, construct and review the six detached combined
-Joint D Lambda data/SIMC angular ratios using matched setting sums,
-the fixed Lambda mask and verified statistical and model inputs.
+NEXT — After independent review of the detached combined angular
+ratios and this memory diff, user publication and pushed-state
+synchronization, compare with the paper on verified common support,
+starting with the paper's setting-resolved Lambda SIMC denominators
+and original normalization and source binding.
 
 ## Success Criteria
 
