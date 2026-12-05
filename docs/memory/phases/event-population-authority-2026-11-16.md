@@ -2582,9 +2582,10 @@ defined; retained sum about 7.719472. At fit level, experimental and
 experimental-plus-finite-SIMC draws are defined in 1900/1920 and 1897/1920.
 The same eight paper cells retain 128 draws per ensemble. The corrected
 nominal sum and eight-cell comparisons are essentially unchanged.
-The envelope of the three simultaneous-fit variations relative to
-extracted yields spans 0.23%–3.06%, median 0.79%. This demonstrates
-stability against those assumptions. The variations alone do not explain
+On the eight paper-grid common-window cells, the envelope of the three
+simultaneous-fit variations relative to extracted yields spans
+0.23%–3.06%, median 0.79%. This demonstrates stability against those
+assumptions within that comparison. The variations alone do not explain
 the central-yield differences or establish independent physical accuracy.
 No tuning to the colleague or SIMC is warranted.
 
@@ -2693,3 +2694,55 @@ scientific gate is physical stability of the isolated Lambda MM
 distribution and signed pion background under its signal. Combined
 angular comparisons follow that gate. Formal admission and the
 production roadmap are unchanged.
+
+### December 4 Lambda physical stability
+
+Detached numerical study complete locally; independent scientific and
+actual-diff review pending. The published calibration at
+51737df8c5fe52248c392b5d0812595ec07d3628 matches the sealed review bytes.
+Reuse archived Joint D/W03/F120 nominal, U3/U5 and three simultaneous
+model variations without refitting. Preserve original signed source
+events, active-set support, positive Sumw2, original Lambda SIMC,
+conditional Sigma isolation, parent transfer, 67/135 Lambda mask and
+original normalization. Whole-bin Lambda window is 1.102–1.156 GeV.
+
+All 15 parents and 135 native cells have defined nominal signal-window
+yields. The applied pion background relative to isolated Lambda spans
+0.033–27.41% at parent and 0.025–41.88% on retained native support.
+Center/high t3 fitted pion numerator is 0.071986 (0.026426 neutron,
+0.045560 SIDIS, negligible Delta), with actual signed application
+0.067207. Center/low t3 is 0.028475 fitted, almost entirely SIDIS, and
+0.023371 applied. Left/high t1 has small central applied background
+with comparatively broad conditional statistical support.
+
+Original-normalization and independent unit-integral comparisons use
+the same MM edges. The experimental modal bin agrees with original
+Lambda SIMC in 12/15 parents and 45/67 retained cells. The parent
+centroid and RMS differences span -0.79 to +2.70 MeV and -0.37 to
++1.90 MeV. Left/high t2 is +1.34 MeV in centroid and +1.61 MeV in width
+with small model responses in those observables. Neighboring upper
+sideband data-minus-SIMC fractions at Left/high t3 and Right/high t1
+are -6.35 and +5.76 percentage points. Center/low t2 has deficits on
+both sides with asymmetric conditional distributions. Signed shapes
+and low-count moment support limit physical interpretation. The
+native U5 width support spans 77–128 draws.
+
+The upper-window variation drives the largest parent Lambda response:
+Center/high t1 -13.72% (conditional yield SD 0.10108) and Left/low t2
+-6.06% (SD 0.01547). Only those two parents and four retained native
+cells, all in Left/low t2, exceed their conditional yield SD in the
+three-variation envelope. The largest retained relative excursion is
+16.04% at Center/high t1 phi -80 degrees. These broader diagnostics
+preserve the separate eight-cell uncertainty benchmarks and the
+conditional calibration conclusions. Variant spreads remain separate
+from statistical SDs. None establishes independent physical purity.
+
+After independent review, user publication and synchronized readback,
+the next detached task is the six combined angular ratios. Preserve
+complete and retained populations, verified setting-wise data and SIMC
+numerators/denominators, within-parent covariance and coherent sums of
+model responses. Cross-setting statistical covariance is unverified.
+The reported preliminary 53/54 and approximately 10% results remain
+MEMORY ONLY. Formal Outcome B, formal Sigma admission, D1.a OFF, Task 5
+deferral, Method A and Method B roles, all existing runtime closures
+and six production milestones are unchanged.
