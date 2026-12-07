@@ -36,6 +36,145 @@ COMPONENT_NAMES = ("pi_n", "pi_delta", "pi_sidis")
 KAON_SIGNAL_TEMPLATE_NAME = "k_lambda_signal"
 KAON_SIGMA0_TEMPLATE_NAME = "k_sigma0_signal"
 
+
+def joint_d_candidate_freeze(value):
+    """Detach candidate records; arrays and mappings cannot be mutated by reuse."""
+    from collections.abc import Mapping
+    from types import MappingProxyType
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: joint_d_candidate_freeze(item) for key, item in value.items()})
+    if isinstance(value, np.ndarray):
+        # An immutable bytes buffer prevents callers from re-enabling WRITEABLE.
+        return np.frombuffer(value.tobytes(), dtype=value.dtype).reshape(value.shape)
+    if isinstance(value, (list, tuple)):
+        return tuple(joint_d_candidate_freeze(item) for item in value)
+    return value
+
+
+def joint_d_candidate_digest(value):
+    """Bind provenance, geometry, moments and model configuration without rounding."""
+    from collections.abc import Mapping
+    def ready(item):
+        if isinstance(item, Mapping):
+            return {str(key): ready(val) for key, val in item.items()}
+        if isinstance(item, np.ndarray):
+            return {"dtype": item.dtype.str, "shape": item.shape,
+                    "sha256": hashlib.sha256(item.tobytes()).hexdigest()}
+        if isinstance(item, (tuple, list)):
+            return [ready(val) for val in item]
+        if isinstance(item, np.generic):
+            return item.item()
+        return item
+    return _canonical_json_hash(ready(value))
+
+
+def joint_d_candidate_population(population, *, require_tree=True):
+    """Exact native event aggregation, retaining original source/tree/entry keys.
+
+    Multiplicity is a shared Poisson draw, so Sumw2 uses m*w*w, not (m*w)**2.
+    The tenth phi slot is the unallocated outside-phi catchall; flows stay separate.
+    """
+    fields = ("bins", "phi", "w", "source", "entry") + (("tree",) if require_tree else ())
+    if any(key not in population for key in fields):
+        raise ValueError("candidate missing original event field: " + str(set(fields)-set(population)))
+    arrays = {key: np.asarray(population[key]) for key in fields}
+    n = len(arrays["w"])
+    if any(val.shape != (n,) for val in arrays.values()):
+        raise ValueError("candidate malformed event population")
+    bins, phi, w = arrays["bins"], arrays["phi"], arrays["w"].astype(float)
+    if (not np.isfinite(w).all() or not np.isfinite(bins).all()
+            or not np.isfinite(phi).all() or (bins != bins.astype(int)).any()
+            or (phi != phi.astype(int)).any() or ((bins < 0) | (bins > 101)).any()):
+        raise ValueError("candidate invalid native event coordinate/weight")
+    phi = np.where((phi >= 0) & (phi < 9), phi, 9).astype(int)
+    mult = np.asarray(population.get("multiplicity", np.ones(n)), float)
+    if mult.shape != (n,) or not np.isfinite(mult).all() or (mult < 0).any():
+        raise ValueError("candidate invalid event multiplicity")
+    trees = arrays.get("tree", np.full(n, None))
+    keys = list(zip(arrays["source"].tolist(), trees.tolist(), arrays["entry"].tolist()))
+    if len(set(keys)) != n:
+        raise ValueError("candidate duplicate physical application within role")
+    index = phi*102+bins.astype(int)
+    def moment(weights):
+        return np.bincount(index, weights=weights, minlength=1020).reshape(10, 102)
+    return dict(events=arrays, multiplicity=mult, index=index, keys=keys,
+                signed=moment(w*mult), sumw2=moment(w*w*mult),
+                positive=moment(np.maximum(w, 0)*mult), negative=moment(np.minimum(w, 0)*mult),
+                absolute=moment(abs(w)*mult), count=moment(mult))
+
+
+def apply_joint_d_candidate_parent(parent, populations):
+    """Candidate-only signed C/D application; never enters the legacy policy.
+
+    Undefined occupied normal bins remain NaN plus explicit support masks.
+    Structurally empty contributions are exactly zero, including unsupported
+    normal bins; this is an occupancy statement, not a contamination estimate.
+    """
+    if parent.get("estimator") != "Joint D/W03/F120" or parent.get("production_admitted") is not False:
+        raise ValueError("candidate parent ownership/admission mismatch")
+    if joint_d_candidate_digest(populations) != parent["population_fingerprint"]:
+        raise ValueError("candidate stale population fingerprint")
+    moments = {role: joint_d_candidate_population(populations[role], require_tree=role != "klambda_simc")
+               for role in ("kaon_pre_pion", "physical_pion", "klambda_simc")}
+    k, p, lr = (moments[role]["signed"] for role in moments)
+    raw = parent["sigma_raw"]
+    normalizer = float(np.sum(raw["values"][:, 1:-1]))
+    lambda_normalizer = float(np.sum(lr[:, 1:-1]))
+    if min(normalizer, lambda_normalizer) <= 0:
+        raise ValueError("candidate invalid raw template normalization")
+    result = {}
+    for model in ("nominal_1.0", "W01", "W11", "L27"):
+        fit = parent["models"].get(model)
+        if fit is None or not fit["available"]:
+            result[model] = {"available": False, "reason": "missing_or_unavailable_model",
+                             "fit": fit, "Liso": None, "Vcount": None}
+            continue
+        supported = np.asarray(fit["transfer_supported"], bool)
+        w = np.divide(fit["C"], fit["D"], out=np.full(102, np.nan), where=supported)
+        occupied = moments["physical_pion"]["count"] > 0
+        unsupported = occupied & ~supported[None, :]
+        # The published native normal-bin application deliberately excludes flows.
+        unsupported[:, [0, -1]] = False
+        usable_w = np.where(supported, w, 0.)
+        b = p*usable_w
+        b[unsupported] = np.nan
+        c = fit["kaon_coefficients"]
+        sf = raw["values"]/normalizer*c[4]
+        lf = lr/lambda_normalizer*c[3]
+        # Accumulate the net signed coefficient per original event BEFORE
+        # squaring. Expanding K^2 + B^2 - 2*K*B loses small positive variances
+        # near cancellation. Distinct sources/trees never join by entry alone.
+        grouped = {}
+        overlap = 0
+        for role in ("kaon_pre_pion", "physical_pion"):
+            population = moments[role]
+            for i, key in enumerate(population["keys"]):
+                slot = int(population["index"][i])
+                multiplicity = float(population["multiplicity"][i])
+                coefficient = float(population["events"]["w"][i])
+                if role == "physical_pion":
+                    coefficient *= -usable_w[slot % 102]
+                if key in grouped:
+                    previous_slot, previous_multiplicity, coefficients = grouped[key]
+                    if slot != previous_slot or multiplicity != previous_multiplicity:
+                        raise ValueError("candidate shared-event coordinate/draw mismatch")
+                    coefficients.append(coefficient)
+                    overlap += 1
+                else:
+                    grouped[key] = (slot, multiplicity, [coefficient])
+        variance = np.zeros((10, 102))
+        for slot, multiplicity, coefficients in grouped.values():
+            variance.flat[slot] += multiplicity*math.fsum(coefficients)**2
+        variance[unsupported] = np.nan
+        result[model] = dict(available=True, C=fit["C"], D=fit["D"], W=w,
+                             transfer_supported=supported, occupied=occupied,
+                             unsupported=unsupported, K=k, P=p, B=b, Y=k-b,
+                             Lfit=lf, Sfit=sf, Liso=k-b-sf, Siso=k-b-lf,
+                             Lref=lr, Vcount=variance, shared_original_events=overlap,
+                             flow_application="excluded; original K/P/template flows retained",
+                             moments=moments, fit=fit)
+    return joint_d_candidate_freeze(result)
+
 # Application payloads are deliberately forbidden from carrying these
 # fit-owned objects.  Renderers receive the component fit result explicitly.
 FIT_OWNED_APPLICATION_PAYLOAD_KEYS = frozenset(

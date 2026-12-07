@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 7968,
+      "bytes": 8023,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "0cf85e6821ce755017b347615cb1461bdc948ef01323252b4ae80d1e295a89fb"
+      "sha256": "7296922ce3f5b354c5c9e4f8cbbde35020e40f2b363df463486d070cd999f6f8"
     },
     {
       "bytes": 11186,
@@ -1231,9 +1231,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 186300,
+      "bytes": 192325,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "73dd6b888d33b79223e24d33578d14e4d5195e64316f634ce9d2c852902cf206"
+      "sha256": "eb2e34451b54b4e45edc76b76ca770c52f3fb91f8f7695804b268d8e187d956a"
     },
     {
       "bytes": 23544,
@@ -1369,6 +1369,11 @@
       "bytes": 1723,
       "path": "docs/memory/phases/farm-validation-bundle-wrapper.md",
       "sha256": "82cab94614812a72b2a63b87e3b9eff31cface6eede8ca83d2397192d18b2451"
+    },
+    {
+      "bytes": 19147,
+      "path": "docs/memory/phases/joint-d-native-candidate-producer-2026-12-07-task-contract.md",
+      "sha256": "a4bbcf8ff901b027be1d2fd0bb40fa906efd1bf667696ad98a70a142c5f14a9a"
     },
     {
       "bytes": 6642,

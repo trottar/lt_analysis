@@ -490,6 +490,7 @@ def build_setting_t_bin_pion_parents(
     mm_offset_data,
     coordinate_contract,
     diagnostic_application_builder=None,
+    candidate_request=None,
 ):
     """Fit and freeze one parent from direct proton-stage products.
 
@@ -497,6 +498,10 @@ def build_setting_t_bin_pion_parents(
     production.  It is intentionally a cuts-layer product, not an averages
     reconstruction from the original kaon trees.
     """
+    if candidate_request is not None:
+        return _build_joint_d_candidate_parents(
+            hist, inp_dict, t_bins=t_bins, parent_inputs=parent_inputs,
+            coordinate_contract=coordinate_contract, request=candidate_request)
     if not _is_component_t_bin_production(inp_dict):
         return []
     phi_setting = hist.get("phi_setting")
@@ -867,6 +872,181 @@ def build_setting_t_bin_pion_parents(
         )
     print("  parents frozen before rand_sub PDF close")
     return frozen_parents
+
+
+def _joint_d_operand_identity(operand):
+    """Bind supplied aligned histograms as well as the source/config handoff."""
+    from pion_component_subtraction import joint_d_candidate_digest
+    def spectrum(histogram):
+        return {"edges": [histogram.GetXaxis().GetBinLowEdge(i) for i in range(1, 102)],
+                "values": [histogram.GetBinContent(i) for i in range(102)],
+                "errors": [histogram.GetBinError(i) for i in range(102)]}
+    return joint_d_candidate_digest({
+        "binding": operand["binding"], "parameters": operand["parameters"],
+        "populations": operand["populations"], "sigma_raw": operand["sigma_raw"],
+        "raw_pion_populations": operand["raw_pion_populations"],
+        "templates": {name: spectrum(h) for name, h in operand["templates"].items()},
+        "mask": operand["mask"], "alignment": operand["alignment"]})
+
+
+def _build_joint_d_candidate_parents(hist, inp_dict, *, t_bins, parent_inputs,
+                                    coordinate_contract, request):
+    """Explicit detached candidate binding at the direct parent-input boundary.
+
+    Archive authentication belongs to the controlled caller. Runtime admission
+    is deliberately not implemented here; a detached receipt cannot grant it.
+    Ordinary alignment resolution, cache, fit gates and output keys are untouched.
+    """
+    import numpy as np
+    from background_config import BG_OPT_PREPASS_CONTEXT
+    from joint_d_fit import fit_joint_d, PIONS, LAMBDA, SIGMA
+    from pion_component_subtraction import (
+        joint_d_candidate_digest, joint_d_candidate_freeze, joint_d_candidate_population)
+    if (inp_dict.get("bg_opt_prepass_mode") or inp_dict.get("d1a_kaon_sidis_support_enabled")
+            or inp_dict.get("analysis_subtraction_context") == BG_OPT_PREPASS_CONTEXT):
+        raise ValueError("candidate prepass/D1.a request unsupported")
+    if request.get("schema") != "joint_d_candidate/v1" or request.get("iteration") != 0:
+        raise ValueError("candidate request/iteration unsupported")
+    if request.get("evidence_status") != "authenticated_detached_replay":
+        raise ValueError("candidate source admission unavailable; runtime inputs require later owner gates")
+    if request.get("release_sha256") != "3c09e4d16be73730f1af4af1413fae52b358fe765ebedb2c0454e32840d09623":
+        raise ValueError("candidate reference source mismatch")
+    kinematics = {key: inp_dict.get(key) for key in ("Q2", "W")}
+    if kinematics != {"Q2": "4p4", "W": "2p74"}:
+        raise ValueError("candidate kinematic identity missing/mismatched")
+    models = ("nominal_1.0", "W01", "W11", "L27")
+    setting = str(hist.get("phi_setting"))+"_"+str(inp_dict.get("EPSSET"))
+    if setting not in ("Left_lowe", "Center_lowe", "Left_highe", "Center_highe", "Right_highe"):
+        raise ValueError("candidate setting unsupported")
+    np.testing.assert_allclose(t_bins, np.linspace(.4, .9, 4), rtol=0, atol=4e-16,
+                               err_msg="candidate wrong native t geometry")
+    coordinate = validate_kaon_data_coordinate_contract(coordinate_contract, phi_setting=hist["phi_setting"])
+    if len(parent_inputs) != 3 or len(request.get("operands", ())) != 3:
+        raise ValueError("candidate missing parent")
+    # Validate the entire handoff before fitting even the first parent.
+    for operand in request["operands"]:
+        if {key: operand.get("binding", {}).get(key) for key in kinematics} != kinematics:
+            raise ValueError("candidate operand kinematic identity missing/mismatched")
+    records = []
+    for index, (direct, operand) in enumerate(zip(parent_inputs, request["operands"])):
+        contract = _parent_input_contract(direct, inp_dict=inp_dict,
+            phi_setting=hist["phi_setting"], t_index=index, t_edges=list(t_bins[index:index+2]),
+            coordinate_contract=coordinate)
+        binding = operand["binding"]
+        if (binding.get("setting") != setting or binding.get("t_index") != index
+                or binding.get("coordinate_fingerprint") != coordinate["coordinate_fingerprint"]
+                or binding.get("owner") != "direct_post_proton_pre_pion"
+                or binding.get("sigma_source_status") != "detached_authenticated_genuine"
+                or binding.get("normalization") != "original_absolute_once"
+                or binding.get("lambda_constraint") != "L26"
+                or not binding.get("source_fingerprints")):
+            raise ValueError("candidate source/owner/normalization binding mismatch")
+        if operand["fingerprint"] != _joint_d_operand_identity(operand):
+            raise ValueError("candidate operand/alignment fingerprint mismatch")
+        if set(operand["parameters"]) != set(models):
+            raise ValueError("candidate missing mandatory model branch")
+        expected_edges = np.linspace(.7, 1.3, 101)
+        np.testing.assert_allclose(binding["mm_edges"], expected_edges, rtol=0, atol=4e-16)
+        np.testing.assert_allclose(binding["phi_edges"], np.linspace(-180., 180., 10), rtol=0, atol=4e-14)
+        if (binding.get("lambda_window") != [1.102, 1.156]
+                or binding.get("interval") != {"experimental": "left_closed_right_open_final_endpoint_included",
+                                                "simc": "left_closed_right_open"}):
+            raise ValueError("candidate window/interval mismatch")
+        templates = operand["templates"]
+        if set(templates) != set((*PIONS, LAMBDA, SIGMA)):
+            raise ValueError("candidate missing genuine template")
+        for h in (*templates.values(), contract["proton_histogram"], contract["pion_control"]):
+            if h.GetNbinsX() != 100:
+                raise ValueError("candidate wrong MM geometry")
+            np.testing.assert_allclose([h.GetXaxis().GetBinLowEdge(i) for i in range(1, 102)],
+                                       binding["mm_edges"], rtol=0, atol=4e-16)
+        raw = operand["sigma_raw"]
+        for key in ("values", "variances", "count"):
+            a = np.asarray(raw[key])
+            if a.shape != (10, 102) or not np.isfinite(a).all() or (a < 0).any():
+                raise ValueError("candidate malformed raw Sigma composition/moments")
+        if ((np.asarray(raw["count"]) == 0) & ((np.asarray(raw["values"]) != 0)
+                | (np.asarray(raw["variances"]) != 0))).any():
+            raise ValueError("candidate malformed raw Sigma count support")
+        if ((np.asarray(raw["values"]) > 0) & (np.asarray(raw["variances"]) <= 0)).any():
+            raise ValueError("candidate invalid raw Sigma variance")
+        norm = np.sum(raw["values"][:, 1:-1])
+        if not np.isfinite(norm) or norm <= 0:
+            raise ValueError("candidate invalid raw Sigma normalization")
+        np.testing.assert_allclose(np.sum(raw["values"], axis=0)/norm,
+            [templates[SIGMA].GetBinContent(i) for i in range(102)], rtol=2e-13, atol=2e-15,
+            err_msg="candidate independently normalized Sigma child/parent mismatch")
+        for role, h in (("kaon_pre_pion", contract["proton_histogram"]), ("physical_pion", contract["pion_control"])):
+            pop = joint_d_candidate_population(operand["populations"][role])
+            for field, measured in (("signed", [h.GetBinContent(i) for i in range(102)]),
+                                    ("sumw2", [h.GetBinError(i)**2 for i in range(102)])):
+                np.testing.assert_allclose(pop[field].sum(axis=0), measured, rtol=2e-13, atol=2e-15,
+                                           err_msg="candidate direct parent/event support mismatch")
+        lr = joint_d_candidate_population(operand["populations"]["klambda_simc"], require_tree=False)["signed"]
+        lnorm = np.sum(lr[:, 1:-1])
+        if lnorm <= 0:
+            raise ValueError("candidate missing Lambda reference normalization")
+        np.testing.assert_allclose(lr.sum(axis=0)/lnorm,
+            [templates[LAMBDA].GetBinContent(i) for i in range(102)], rtol=2e-13, atol=2e-15)
+        # Keep raw template event ancestry for the later source-aware refit.
+        # Reconstruct only a validation copy to certify the supplied alignment;
+        # the fit consumes the supplied aligned objects unchanged.
+        for name in PIONS:
+            population = operand["raw_pion_populations"][name]
+            bins, weights = np.asarray(population["bins"]), np.asarray(population["w"])
+            if (bins.shape != weights.shape or not np.isfinite(weights).all()
+                    or not np.isfinite(bins).all() or (bins != bins.astype(int)).any()
+                    or ((bins < 0) | (bins > 101)).any()):
+                raise ValueError("candidate invalid raw pion template moments")
+            mult = np.asarray(population.get("multiplicity", np.ones(len(weights))))
+            if mult.shape != weights.shape or not np.isfinite(mult).all() or (mult < 0).any():
+                raise ValueError("candidate invalid raw template draw")
+            values = np.bincount(bins.astype(int), weights=weights*mult, minlength=102)
+            variances = np.bincount(bins.astype(int), weights=weights**2*mult, minlength=102)
+            norm = values[1:-1].sum()
+            if norm <= 0:
+                raise ValueError("candidate empty raw pion template")
+            check = templates[name].Clone("joint_d_alignment_validation")
+            for mm in range(102):
+                check.SetBinContent(mm, float(values[mm]/norm))
+                check.SetBinError(mm, float(np.sqrt(variances[mm])/norm))
+            alignment = operand["alignment"]
+            resolved = alignment["resolved_config"]
+            check = request["owners"]["build_shifted_template_histogram"](
+                check, alignment["components"][name]["total_shift_gev"],
+                "positive_moves_peak_higher_mm", "joint_d_alignment_validation",
+                interpolation_mode=resolved["interpolation_mode"],
+                renormalize=resolved["renormalize_shifted_templates"])[0]
+            np.testing.assert_allclose([check.GetBinContent(i) for i in range(102)],
+                [templates[name].GetBinContent(i) for i in range(102)], rtol=2e-13, atol=2e-15,
+                err_msg="candidate stale/mismatched raw alignment")
+            np.testing.assert_allclose([check.GetBinError(i) for i in range(102)],
+                [templates[name].GetBinError(i) for i in range(102)], rtol=2e-13, atol=2e-15,
+                err_msg="candidate stale/mismatched raw alignment errors")
+        mask = np.asarray(operand["mask"])
+        if mask.dtype != bool or mask.shape != (9,):
+            raise ValueError("candidate invalid native Lambda mask")
+        fits = {model: dict(fit_joint_d(contract["pion_control"], contract["proton_histogram"],
+            {n: templates[n] for n in PIONS}, templates[LAMBDA], templates[SIGMA],
+            owners=request["owners"], **operand["parameters"][model]), model_id=model,
+            candidate_model_id=joint_d_candidate_digest(dict(model=model,
+                operand=operand["fingerprint"], config=operand["parameters"][model]))) for model in models}
+        identity = dict(kinematics=kinematics, binding=binding, operand_fingerprint=operand["fingerprint"],
+                        proton_fingerprint=contract["proton_input_fingerprint"],
+                        pion_fingerprint=contract["pion_control_input_fingerprint"],
+                        estimator="Joint D/W03/F120", evidence_status=request["evidence_status"],
+                        release_sha256=request["release_sha256"])
+        records.append(joint_d_candidate_freeze(dict(
+            estimator="Joint D/W03/F120", production_admitted=False,
+            candidate_id=joint_d_candidate_digest(identity), provenance=identity,
+            population_fingerprint=joint_d_candidate_digest(operand["populations"]),
+            populations=operand["populations"], sigma_raw=raw, models=fits, mask=mask,
+            raw_pion_populations=operand["raw_pion_populations"],
+            missing_event_identity=operand.get("missing_event_identity", ()))))
+    parents = tuple(records)
+    # No reuse of ordinary frozen-parent objects and no production publication.
+    hist["_joint_d_candidate_parent_results"] = parents
+    return parents
 
 
 def _record_parent_page_if_absent(manifest, page_id, *, scope):

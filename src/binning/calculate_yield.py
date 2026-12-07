@@ -4006,7 +4006,100 @@ def _build_f6_3_parallel_method_a_source(hist, processed_dict, sub_event_cache, 
         return unavailable_parallel_source(reason, setting_id=setting_id)
 
 
-def calculate_yield_data(kin_type, hist, t_bins, phi_bins, inpDict):
+def _calculate_joint_d_candidate_yields(hist, t_bins, phi_bins, inp_dict, request):
+    """Produce separate iteration-zero native candidate yields and U1 records.
+
+    U3/U5 and external covariance are unavailable here, never implicit zeros.
+    This result cannot enter ordinary MM_0/Y0 or ratio/cross-section consumers.
+    """
+    from pion_component_subtraction import apply_joint_d_candidate_parent, joint_d_candidate_freeze
+    from background_config import BG_OPT_PREPASS_CONTEXT
+    if (request.get("schema") != "joint_d_candidate_yield/v1"
+            or request.get("iteration") != 0 or request.get("fully_uncertain", False)
+            or inp_dict.get("bg_opt_prepass_mode")
+            or inp_dict.get("analysis_subtraction_context") == BG_OPT_PREPASS_CONTEXT):
+        raise ValueError("candidate yield request/prepass/full-uncertainty unsupported")
+    kinematics = {key: inp_dict.get(key) for key in ("Q2", "W")}
+    if kinematics != {"Q2": "4p4", "W": "2p74"}:
+        raise ValueError("candidate yield kinematic identity missing/mismatched")
+    parents = hist.get("_joint_d_candidate_parent_results")
+    if not isinstance(parents, tuple) or len(parents) != 3:
+        raise ValueError("candidate parent collection missing")
+    # Reject a stale collection before applying any parent, including when the
+    # mismatched identity is on a later member of the collection.
+    for parent in parents:
+        provenance = parent["provenance"]
+        if (dict(provenance.get("kinematics", {})) != kinematics
+                or {key: provenance["binding"].get(key) for key in kinematics} != kinematics):
+            raise ValueError("candidate parent kinematic identity missing/mismatched")
+    if tuple(request.get("parent_ids", ())) != tuple(p["candidate_id"] for p in parents):
+        raise ValueError("candidate yield parent identity mismatch")
+    np.testing.assert_allclose(t_bins, np.linspace(.4, .9, 4), rtol=0, atol=4e-16)
+    np.testing.assert_allclose(phi_bins, np.linspace(-180., 180., 10), rtol=0, atol=4e-14)
+    records = []
+    for index, parent in enumerate(parents):
+        binding = parent["provenance"]["binding"]
+        if (binding["setting"] != str(hist["phi_setting"])+"_"+str(inp_dict["EPSSET"])
+                or binding["t_index"] != index):
+            raise ValueError("candidate yield cohort/parent mismatch")
+        spectra = apply_joint_d_candidate_parent(parent, parent["populations"])
+        edges = np.asarray(binding["mm_edges"])
+        centres = (edges[:-1]+edges[1:])/2
+        window = np.flatnonzero((centres >= 1.102-1e-12) & (centres < 1.156-1e-12))+1
+        integrated = {}
+        for model, data in spectra.items():
+            if not data["available"]:
+                integrated[model] = {"available": False, "yield": None, "variance_U1": None,
+                                     "valid": np.zeros(10, dtype=bool), "children": None}
+                continue
+            valid = ~data["unsupported"][:, window].any(axis=1)
+            values = np.sum(data["Liso"][:, window], axis=1)
+            variance = np.sum(data["Vcount"][:, window], axis=1)
+            values[~valid] = np.nan
+            variance[~valid] = np.nan
+            retained_valid = bool(valid[:9][parent["mask"]].all())
+            complete_valid = bool(valid[:9].all())
+            children = tuple(dict(phi_index=j if j < 9 else None,
+                phi_center_deg=-160.+40*j if j < 9 else None,
+                outside_phi=j == 9, retained=bool(parent["mask"][j]) if j < 9 else False,
+                valid=bool(valid[j]), yield_Lambda=float(values[j]) if valid[j] else None,
+                variance_U1=float(variance[j]) if valid[j] else None,
+                original_Lambda_reference=float(np.sum(data["Lref"][j, window]))) for j in range(10))
+            common = ~data["unsupported"].any(axis=0)
+            integrated[model] = dict(available=True, yield_Lambda=values, variance_U1=variance,
+                valid=valid, children=children, complete_valid=complete_valid,
+                retained_valid=retained_valid,
+                complete_sum=float(np.sum(values[:9])) if complete_valid else None,
+                retained_sum=float(np.sum(values[:9][parent["mask"]])) if retained_valid else None,
+                parent_MM_common_support=common,
+                parent_Liso_MM=np.sum(data["Liso"], axis=0),
+                parent_Sigma_MM=np.sum(data["Sfit"], axis=0))
+        nominal = integrated["nominal_1.0"]
+        responses = {}
+        for model in ("W01", "W11", "L27"):
+            variant = integrated[model]
+            valid = nominal["valid"] & variant["valid"]
+            shift = np.full(10, np.nan)
+            if nominal["available"] and variant["available"]:
+                shift[valid] = variant["yield_Lambda"][valid]-nominal["yield_Lambda"][valid]
+            responses[model] = dict(available=bool(nominal["available"] and variant["available"]),
+                                    valid=valid, signed_response=shift)
+        records.append(dict(candidate_id=parent["candidate_id"], provenance=parent["provenance"],
+            t_index=index, t_edges=tuple(t_bins[index:index+2]), mask=parent["mask"],
+            lambda_bin_keys=window, spectra=spectra, integrated=integrated,
+            model_responses=responses, missing_event_identity=parent["missing_event_identity"],
+            uncertainty_scope="U1 conditional fixed transfer only", U3=None, U5=None,
+            external_covariance=None, ready_for_ratio_or_LT=False, production_admitted=False))
+    result = joint_d_candidate_freeze(dict(schema="joint_d_candidate_yields/v1", parents=records,
+        production_admitted=False, ready_for_ratio_or_LT=False))
+    hist["_joint_d_candidate_yields"] = result
+    return result
+
+
+def calculate_yield_data(kin_type, hist, t_bins, phi_bins, inpDict, *, candidate_request=None):
+
+    if candidate_request is not None:
+        return _calculate_joint_d_candidate_yields(hist, t_bins, phi_bins, inpDict, candidate_request)
 
     tree_data, tree_dummy = hist["InFile_DATA"], hist["InFile_DUMMY"]
     normfac_data, normfac_dummy = hist["normfac_data"], hist["normfac_dummy"]

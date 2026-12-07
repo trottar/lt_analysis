@@ -2871,3 +2871,92 @@ the supplied untracked contract missing from inventory; the allowlisted inventor
 repair passed manifest and health. All other accepted scopes and six milestone
 statuses remain unchanged. Review and user publication/synchronization remain
 required; no later implementation phase starts here.
+
+### December 7 native-grid candidate parent and yield producer
+
+ACTIVE — independent actual-diff review under the
+[candidate producer contract](joint-d-native-candidate-producer-2026-12-07-task-contract.md).
+The user authorized this slice after predecessor review/publication. Starting
+branch `test`, HEAD `870cdbdcc7724cc7fa0182be5f59eae03117a454`, and local
+`origin/test` matched. The prior review ZIP SHA-256 is
+`cc7126ae84eed940be46c79d740826c351c90d53a576961ef2edbf704dffd094`.
+Its complete manifest and seven source postimages verify; applying its complete
+reviewed patch in memory to `b69a51e7a2996fdad48e716f18d0b1ef38e55fc4`
+reproduces all seven published blobs. This resolves the predecessor byte-access
+caveat locally. Live GitHub `test` also resolves to this HEAD; no refs changed.
+
+SOURCE VERIFIED: explicit request arguments at the existing direct parent and
+`calculate_yield_data` boundaries segregate immutable candidate records from
+ordinary parents, caches, MM_0/Y0 and physics files. No ordinary caller opts in.
+The published kernel and ordinary numerical policy are unchanged. The direct
+parent contract validates post-proton kaon and signed pion-control fingerprints;
+candidate binding verifies native geometry, raw moments and supplied alignment.
+The existing subtraction owner applies pion-only C/D with explicit occupied,
+empty, unsupported and flow states. Raw parent-normalized Sigma composition
+includes the outside-phi catchall. Original Lambda reference remains separate.
+Nominal/W01/W11/L27 have separate identities and coherent signed responses.
+U1 is conditional fixed-transfer counting only; U3/U5, external covariance,
+ratio/LT readiness and production admission remain unavailable.
+
+The corrected release SHA-256
+`3c09e4d16be73730f1af4af1413fae52b358fe765ebedb2c0454e32840d09623`,
+complete release/audit manifests, operand archive hashes and 57 source AST
+bindings authenticate through the unchanged predecessor test loader. Producer
+replay compares 60 full parent/model states and 135 native children per model
+at `2e-10 + 2e-10*abs(reference)`, with exact finite/unsupported masks. All 135
+nominal Lambda cells and fixed 67 retained cells are defined; complete sum
+`7.968996933759109`, retained sum `7.7194721095633385` in reviewed units.
+All three response vectors and archived U1 counting SDs agree. Reconstructed
+Center/high t3 U5 draws 62/MM34 and 103/MM36 retain exact zero denominator,
+affected child support and valid Lambda-window integrals; Center/low t2
+U5 draw59/MM54 remains positive (`5.682751014237628e-8`). These witnesses do
+not implement U5 uncertainty. The earlier 879/99/15 receipt retains its scope;
+current relevant predecessor checks reproduce 15 exact ordinary defaults.
+
+Local candidate tests pass with histogram storage stand-ins, not ROOT. Required
+Sigma-generation tests pass in Linux/WSL (42 tests, 2 skips); an initial Windows
+attempt failed on POSIX/path/shell assumptions and is not a passing receipt.
+Other required regressions pass with explicitly recorded PyROOT skips. The
+initial manifest mismatch was solely the supplied contract missing from
+inventory; all existing entries matched and the authorized inventory update
+passed. The original Sigma event keys and retained Lambda reference tree field
+are absent from their detached operand owners; their available raw moments,
+source/entry identities and exact missing fields are retained explicitly for
+later refit work. No source-aware completeness or runtime readiness follows.
+Formal Outcome B, Sigma admission, Method A, diamond, D1.a OFF, deferred Task 5
+and paper-ratio work, accepted runtime scopes and six milestones are unchanged.
+Independent actual-diff review is the next gate; no later slice starts here.
+
+### December 7 scoped three-defect candidate producer repair
+
+ACTIVE — independent actual-diff review remains the gate under the same
+candidate producer contract. The user authorized only three independently
+reproduced defects. The pending implementation and pre-existing staged index
+are preserved; HEAD remains `870cdbdcc7724cc7fa0182be5f59eae03117a454`.
+Earlier local parity did not test these cases and did not establish their
+correctness. The failing pre-repair regressions are diagnostic evidence only.
+
+SOURCE VERIFIED: U1 now groups contributions by authenticated original
+source/tree/entry, accumulates each net signed coefficient before squaring,
+and applies the shared event multiplicity afterward. The near-cancellation
+witness changes from zero to `2.220446049250313e-16`; exact cancellation stays
+zero and the independent-event control stays `8.000000059604645`. Both candidate
+entrypoints reject independently wrong or missing Q2/W before fitting or
+application. Candidate provenance and operand/model identities bind Q4p4W2p74.
+Aligned pion-template errors are checked alongside contents against the same
+raw-moment normalization and existing shift/interpolation owner. Error-only
+corruption for pi_n, pi_delta and pi_sidis is rejected before fitting.
+
+The complete authenticated producer suite passes all 10 tests, preserving
+60 parent/model states, 135 native children per model, exact support masks,
+the fixed 67-cell Lambda mask and retained nominal sum `7.7194721095633385`.
+Six relevant predecessor tests pass, including 15 exact ordinary-default
+replays. All six other required regression suites pass; Sigma generation uses
+Linux/WSL (42 tests, 2 configured-input skips). The total is 99 passed and 25
+explicitly skipped tests. Syntax, Python 3.9 grammar and whitespace checks pass;
+this is not Python 3.9 execution, ROOT/PyROOT, farm or physical admission.
+The published fitter/policy, ordinary production defaults, source alignment
+mathematics, all admission gates and earlier 879/99/15 receipt scope are frozen.
+No U3/U5/statistical-resampling implementation, publication or farm execution
+is authorized or claimed. The corrected cumulative actual diff and repair-only
+diff go to independent ChatGPT review with reproduction, parity and health receipts.

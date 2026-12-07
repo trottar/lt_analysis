@@ -13,9 +13,10 @@ remains separate.
 
 ## Current Work Item
 
-**ACTIVE — independent actual-diff review of native-grid Joint D equivalence.**
-The detached combined Lambda angular checkpoint is published and
-synchronized at `1d0733a535d2d521fd0ce2c0a9b966dc6ca384a1`.
+**ACTIVE — independent actual-diff review of three candidate producer repairs.**
+The published numerical predecessor is
+`870cdbdcc7724cc7fa0182be5f59eae03117a454`; all seven reviewed postimages
+match its blobs. Candidate producer replay is local, not runtime admission.
 Task 6 retains its accepted descriptive scope. The standalone paper
 ratio comparison is DEFERRED pending the original setting-resolved
 paper KΛ SIMC denominator, source and normalization binding. It is
@@ -95,11 +96,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the native-grid Joint D candidate diff and
-authenticated numerical parity receipts under the
-[bounded contract](phases/joint-d-native-fit-equivalence-2026-12-05-task-contract.md).
+NEXT — Independently review the corrected candidate parent/yield diff and authenticated
+producer replay under the
+[bounded contract](phases/joint-d-native-candidate-producer-2026-12-07-task-contract.md).
 User publication and pushed-state synchronization follow accepted review.
-No ordinary production activation or subsequent implementation is authorized.
+Runtime admission and subsequent implementation require separate gates.
 
 ## Success Criteria
 
