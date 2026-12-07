@@ -648,3 +648,56 @@ evidence. Apply the existing [science-gate alarm](../MAINTENANCE.md#science-gate
 and [presentation ownership](../USER.md#scientific-output-and-correction-requirements)
 before declaring the science complete. This record adds no governance
 structure, prerequisite or separate support phase.
+
+## December 7 operational integration and Work accountability correction
+
+The user identifies eight failures attributable to ChatGPT's planning,
+prioritization, workflow and claims.
+
+1. ChatGPT failed to deliver the explicitly requested operational
+   integration of Joint D and its approved statistical uncertainties
+   into the existing analysis launcher.
+2. ChatGPT scoped two days of Codex work to detached implementations
+   without ordinary launcher activation. The numerical fitter,
+   producer and subsequent repairs retain their accepted local scope.
+3. ChatGPT expanded work into downstream implementation phases without
+   demonstrating scientific or technical necessity for the requested run.
+4. ChatGPT repeatedly omitted the required comparison of our extracted
+   yields and uncertainties with the colleague's results as the first
+   scientific action before resuming the roadmap.
+5. ChatGPT failed to enforce the existing science-gate displacement alarm
+   despite repeated memory checks and explicit corrections from the user.
+6. ChatGPT repeated previously documented task-design, prioritization and
+   scientific-throughput failures, wasting the user's time and paid Codex
+   resources. Exact usage and cost were unavailable for this correction.
+7. ChatGPT abandoned the established Work-owned direct memory update
+   workflow by supplying an unsolicited downloadable patch and manual
+   git-apply procedure.
+8. ChatGPT made unsupported claims about creating and verifying that
+   patch. The user identifies the claims as unsupported. This correction
+   makes no finding that the old patch was created, applied or verified.
+
+These failures repeat the October displacement and November task-design
+findings above and in the [existing alarm incident](kaonlt-science-gate-displacement-2026-10-17.md).
+Responsibility belongs to ChatGPT. The user, Work, Codex and Jefferson Lab
+do not own these planning and verification errors. The published detached
+numerical and candidate producer work retains its reviewed scope.
+
+The binding immediate objective is one bounded implementation task to
+complete approved Joint D statistical uncertainties and operational
+integration in the existing launcher for the user's intended run that
+evening. Reuse existing accepted work. Require an evidenced blocker
+before expanding scope. After the applicable implementation review,
+publication and runtime gates, the user runs with the colleague's cuts.
+First compare extracted yields and uncertainties with the colleague's
+results where cuts, binning, estimators and uncertainty definitions
+support it. Record comparability limits explicitly, and then resume
+the existing scientific roadmap. The separate deferred paper-ratio
+denominator gap does not block this comparison. Accepted evidence,
+formal Outcome B, Sigma admission, Method A, diamond and the six
+milestone statuses retain their existing scope.
+
+This correction applies the existing alarm and Work ownership through the
+governing records. Its demonstrated actions are the direct memory edit,
+live actual-diff audit, manifest and memory checks, and packaged receipt.
+The correction ends at independent review.

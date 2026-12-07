@@ -5,29 +5,24 @@ memory_schema: 3
 
 ## Active Objective
 
-Move the selected Joint D/W03/F120 estimator and its source-aware
-statistical SD toward a controlled Q4p4W2p74 candidate analysis with
-the paper-reference cuts and kinematics. Use the ordinary analysis,
-iteration, yield and L/T extraction path. Formal production admission
-remains separate.
+Run the existing analysis (`run_Analysis.sh`, tracked as
+`run_Prod_Analysis.sh`) tonight, December 7, 2026, with explicitly selected
+Joint D/W03/F120 and approved statistical uncertainties. One bounded
+implementation task must complete U3/U5 and operational integration through
+the existing extraction. Apply the required review, publication and runtime
+gates. Keep ordinary defaults and formal scientific admission boundaries.
 
 ## Current Work Item
 
-**ACTIVE — independent actual-diff review of three candidate producer repairs.**
-The published numerical predecessor is
-`870cdbdcc7724cc7fa0182be5f59eae03117a454`; all seven reviewed postimages
-match its blobs. Candidate producer replay is local, not runtime admission.
-Task 6 retains its accepted descriptive scope. The standalone paper
-ratio comparison is DEFERRED pending the original setting-resolved
-paper KΛ SIMC denominator, source and normalization binding. It is
-independent of the candidate analysis.
-
-See the [December 5 audit](phases/event-population-authority-2026-11-16.md#december-5-candidate-integration-audit-and-priority)
-for the selected estimator, minimum implementation scope, remaining
-configuration evidence and downstream covariance boundaries. The
+**ACTIVE — independent review of the combined memory diff.** The
+[December 7 accountability record](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-7-operational-integration-and-work-accountability-correction)
+records the correction. Published candidate producer repairs retain their
+detached scope. Ordinary launcher integration, U3/U5 and runtime admission
+remain unverified. The
 [December 3 decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
-remains the selection authority. The [conditional calibration](phases/event-population-authority-2026-11-16.md#december-4-conditional-statistical-calibration)
-retains its measured bias and interval-coverage limits.
+owns model selection. Task 6 retains its descriptive scope. Standalone
+paper ratios are DEFERRED pending original paper KΛ SIMC denominators and
+source/normalization binding. The extracted-yield comparison comes first.
 
 ## Verified State
 
@@ -96,11 +91,17 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the corrected candidate parent/yield diff and authenticated
-producer replay under the
-[bounded contract](phases/joint-d-native-candidate-producer-2026-12-07-task-contract.md).
-User publication and pushed-state synchronization follow accepted review.
-Runtime admission and subsequent implementation require separate gates.
+NEXT — Complete approved U3/U5 uncertainty propagation and ordinary
+launcher integration in one bounded source task after this memory review and
+applicable synchronization. Reuse the published fitter, parent-t subtraction,
+genuine Sigma subtraction, isolated Lambda yields, U1, three model responses
+and reviewed repairs. Joint D requests must execute the selected path through
+existing extraction or expose the first failed requirement.
+
+After implementation review, publication and runtime gates, the user runs
+with the colleague's cuts and kinematics. First compare matched extracted
+central yields, absolute and fractional uncertainties by setting, t and phi
+with the colleague's yields. Then resume the existing roadmap.
 
 ## Success Criteria
 
@@ -129,4 +130,4 @@ comparison does not close formal Outcome B.
 - [Event-population chronology and inputs](phases/event-population-authority-2026-11-16.md)
 - [Six approved milestones and existing gates](roadmap/STATUS.md)
 - [Durable knowledge](MEMORY.md), [science-gate alarm](MAINTENANCE.md#science-gate-displacement-alarm), and
-  [December 1 accountability](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-1-historical-cohort-authority-and-review-correction)
+  [accountability investigation](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md)

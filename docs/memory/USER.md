@@ -113,6 +113,25 @@ established Codex workflow. The user alone publishes or runs the farm.
 The user explicitly clarified this on November 4 after the assistant wrongly
 deferred the scientific-objective correction and supplied Codex instructions.
 
+The December 7 correction reaffirms that Work directly edits authorized
+repository memory, validates the on-disk diff and supplies the review ZIP
+and receipt. A downloadable replacement patch and manual `git apply`
+handoff do not fulfill that request. Claim creation, application and
+verification only when each operation was observed on the actual bytes.
+
+The user wants the existing `run_Analysis.sh` workflow, tracked as
+`run_Prod_Analysis.sh`, operational tonight, December 7, 2026. Complete
+approved Joint D uncertainties (U3 and primary conditional U5) and its
+explicitly selected launcher integration in one bounded task. Preserve
+review, publication and runtime gates. The ability to execute through
+cross-section extraction is an operational requirement. The first scientific
+task after the user's valid run with the colleague's cuts and kinematics is
+to compare extracted central yields and absolute and fractional uncertainties
+on matched settings, t and phi bins. State residual selection or normalization
+differences. A cross-section comparison does not replace this yield comparison.
+Then resume the established roadmap. Apply the existing science-gate alarm
+immediately on repeated displacement or explicit correction.
+
 ### Scientific objective controls recommendations
 
 The user's established objective is clean background-subtracted K+Lambda

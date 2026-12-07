@@ -194,6 +194,20 @@ recorded and batched rather than generating recursive cleanup. See the
 [incident](investigations/kaonlt-science-gate-displacement-2026-10-17.md) and
 [throughput decision](decisions/memory-bracketed-scientific-throughput.md).
 
+For a requested existing-launcher analysis, a detached implementation or
+an integrity receipt cannot satisfy the operational goal. At an alarm
+trigger, preserve accepted outputs and return to the first evidenced
+blocker on the ordinary launcher path. Keep the approved uncertainties
+and the integration needed for that run in the same bounded task. Advance
+a downstream change only when the actual caller-to-output path shows why
+the requested run needs it. When CURRENT requires a results comparison, it
+comes before roadmap progression.
+
+For authorized memory corrections, Work modifies the tracked memory
+directly and validates the actual diff. A review patch is evidence of
+the edit, not a manual application step assigned to the user. Report
+artifact operations and verification only when directly observed.
+
 ## Size and semantic triggers
 
 | Record | Soft warning | Hard failure |

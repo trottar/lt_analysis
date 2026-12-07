@@ -113,20 +113,31 @@ CURRENT alone owns the exact active NEXT. The
 records the narrow Step 1 evidence audit; all historical statuses below retain
 their original scope.
 
-## December 5 candidate integration sequence within the approved milestones
+## Candidate integration and first result comparison
 
-The conditional calibration, physical yield-stability and combined
-angular checkpoint retain their detached scope. The user authorized
-preparation for a controlled Q4p4W2p74 candidate through ordinary
-analysis and L/T extraction. The
-[December 5 audit](../phases/event-population-authority-2026-11-16.md#december-5-candidate-integration-audit-and-priority)
-scopes native-grid fit equivalence, frozen iteration-zero yields and
-covariance, matched combination, cross-section propagation and
-eventually the source-bound colleague configuration. These gates
-sit within the six milestones above. The standalone paper-ratio
-comparison is DEFERRED pending the original paper KΛ SIMC denominator
-binding. CURRENT owns the active action. Formal scientific and
-production dependencies retain the statuses shown above.
+The December 5 source audit and the published simultaneous fitter,
+candidate parent-t pion subtraction, genuine Sigma subtraction, isolated
+Lambda yield producer, fixed-transfer U1, three model responses and
+grouped-event/kinematic/aligned-error repairs retain their source-reviewed
+scopes. The verified published implementation checkpoint was
+`ef38d511afe0a4d9aec016ce4d1feb157be997ba`.
+
+The December 7 accountability correction scopes one bounded implementation:
+finish approved U3/U5 statistical uncertainties and run explicitly selected
+Joint D through `run_Prod_Analysis.sh` and the existing extraction chain.
+Require only interface changes demonstrably needed for that execution,
+preserve existing defaults and apply the established review, publication and
+runtime gates, including formal scientific admission. Capability through
+cross-section extraction is operational readiness.
+
+After the gated user run with the colleague's cuts and kinematics, compare
+our extracted central yields, absolute and fractional uncertainties with
+the colleague's on matched settings, t and phi bins. Disclose differences in
+selection, estimator or normalization. Do this yield comparison first,
+then resume the six milestones. The separate standalone paper-ratio
+comparison remains DEFERRED pending original paper KΛ SIMC denominators.
+The six milestone statuses, dependencies and accepted runtime scopes remain
+authoritative. CURRENT owns the single active action.
 
 ## November 15 diagnostic navigation
 

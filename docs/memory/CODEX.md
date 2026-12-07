@@ -63,6 +63,38 @@ checks do not require NumPy-dependent owner regressions. A separately required
 owner/farm gate remains unverified until its own applicable checks pass.
 User-owned Git publication and farm execution rules remain unchanged.
 
+The next bounded source task for KaonLT must both finish the approved
+experimental and finite-SIMC U3/U5 treatments and run the explicitly
+selected Joint D mode through `run_Prod_Analysis.sh` (user-facing
+`run_Analysis.sh`). U5 is the primary conditional statistical uncertainty.
+Reuse authenticated native-grid benchmarks, shared-event multiplicities,
+full refits, supported covariance and the three coherent signed model
+responses. Preserve unavailable draws, signed weights, genuine positive
+small denominators and the reviewed support rules.
+
+Trace the real path through the launcher, `main.py`, existing random/dummy/
+proton subtraction, canonical parent-t pion subtraction, Lambda MM and yields,
+uncertainty outputs and their existing consumers. Prove at source level that
+an explicit Joint D request executes the path, with correct uncertainty
+outputs and unchanged unselected defaults. Reject unsupported selections
+without falling back to the legacy estimator. Use only the interface changes
+required for correct execution through existing SIMC iteration, combined
+ratios and cross-section extraction. A detached API, replay, script or
+separate yield table cannot satisfy the launcher acceptance criterion.
+
+Require deterministic regression against reviewed benchmarks and applicable
+runtime safety checks. If a prerequisite fails, identify the first exact
+blocker and the minimum resolution within the existing workflow. Preserve
+formal admissions, prohibit synthetic replacement of required scientific inputs,
+and distinguish local parity from ROOT/farm execution. Use one task
+contract, Codex implementation, independent actual-diff review, user
+publication, pushed-state synchronization and applicable user-run validation.
+
+For Work-owned memory corrections, the actual edited checkout is the
+authority for the review diff and ZIP. Do not redirect the update into
+a downloadable patch and user-run application. Verify the actual artifact
+bytes before reporting their creation or validation.
+
 ## Task classes
 
 1. **Implementation task:** make the approved source change, run local checks,

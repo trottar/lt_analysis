@@ -22,6 +22,15 @@ for provenance, strict-gate checks and limitations. Shared fit/transfer covarian
 is incomplete. Retained NumPy inputs support scientific work; a failed ROOT
 import is not numerical infeasibility. Farm/Codex contract remains DEFERRED.
 
+When the requested result requires the existing launcher, reuse accepted
+detached kernels and finish the required integration and approved
+uncertainties in one bounded task. After the applicable gates and the
+user-run analysis with the colleague's cuts, compare extracted yields and
+uncertainties with the colleague's on comparable support before continuing
+the roadmap. The separate paper-ratio denominator gap does not block that
+comparison. Report artifact creation and verification only from observed
+operations and checks.
+
 ## Source and provenance semantics
 
 Interpreter code aliases need both lexical provenance under an interpreter-owned
