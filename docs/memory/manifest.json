@@ -16,9 +16,9 @@
       "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
     },
     {
-      "bytes": 7896,
+      "bytes": 7968,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "ed351ebdcdfe9aa47fc0804824566d4c4d7a8cddf947883288995b15c464a20c"
+      "sha256": "0cf85e6821ce755017b347615cb1461bdc948ef01323252b4ae80d1e295a89fb"
     },
     {
       "bytes": 11186,
@@ -1231,9 +1231,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 184364,
+      "bytes": 186300,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "95e2a3716eb51105d1aee6000d6cf18dd9e0dbee76fd8a43748dbf934bec2061"
+      "sha256": "73dd6b888d33b79223e24d33578d14e4d5195e64316f634ce9d2c852902cf206"
     },
     {
       "bytes": 23544,
@@ -1369,6 +1369,11 @@
       "bytes": 1723,
       "path": "docs/memory/phases/farm-validation-bundle-wrapper.md",
       "sha256": "82cab94614812a72b2a63b87e3b9eff31cface6eede8ca83d2397192d18b2451"
+    },
+    {
+      "bytes": 6642,
+      "path": "docs/memory/phases/joint-d-native-fit-equivalence-2026-12-05-task-contract.md",
+      "sha256": "1b64e3b22c221ea278c8ee15bd7aec95e1b06d0040c6f14a2907335e9c4b8abd"
     },
     {
       "bytes": 8160,

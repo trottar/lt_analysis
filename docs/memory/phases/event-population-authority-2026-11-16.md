@@ -2841,3 +2841,33 @@ Formal Outcome B, Sigma admission, canonical-five Method A and
 diamond gates retain their recorded statuses. Method B remains
 diagnostic-only and numerically excluded. The six milestone statuses
 and previously accepted runtime scopes are preserved.
+
+
+### December 5 native-grid Joint D local implementation
+
+ACTIVE — independent actual-diff review under the
+[native-grid equivalence contract](joint-d-native-fit-equivalence-2026-12-05-task-contract.md).
+Starting test HEAD and live remote test were synchronized at
+`b69a51e7a2996fdad48e716f18d0b1ef38e55fc4`; its difference from
+`1d0733a535d2d521fd0ce2c0a9b966dc6ca384a1` contained only four memory/roadmap files.
+The explicit detached candidate reuses numerical owners with a default-preserving
+recorded-Sumw2 policy. No ordinary caller activates it.
+
+Local numerical checks compare all 15 parents and nominal/W01/W11/L27 with
+the authenticated corrected December 4 release at 2e-10 absolute and relative
+tolerance. They include independent signal objectives, native spectra/support,
+all nominal unit comparisons and the complete Center/high t3 paired unit bank.
+The 99 unavailable unit-bank cases remain unavailable; no successful-only
+selection is made. Draws 62/MM34 and 103/MM36 retain exact zero denominator,
+undefined occupied transfer and valid Lambda integration. The distinct corrected
+Center/low t2 U5 draw59/MM54 stays positive at all three unit scales.
+Historical Task 2 schedule metadata and corrected run.py seeds are distinct.
+All 15 default staged/protected-owner calculations reproduce the source base
+exactly with no policy argument. The four required existing suites pass locally;
+17 PyROOT-dependent protected-histogram tests skip. Python 3.9 grammar is checked,
+not Python 3.9 execution. Local checks do not establish ROOT/farm/production
+validation, physical purity or admission. The opening manifest failure was only
+the supplied untracked contract missing from inventory; the allowlisted inventory
+repair passed manifest and health. All other accepted scopes and six milestone
+statuses remain unchanged. Review and user publication/synchronization remain
+required; no later implementation phase starts here.

@@ -662,7 +662,10 @@ def _build_single_template_fit_inputs(
     include_windows=None,
     exclude_windows=None,
     fit_excluded_bin_indices=None,
+    input_policy="legacy",
 ):
+    if input_policy not in ("legacy", "recorded_sumw2"):
+        raise ValueError("unknown single-template input policy: {}".format(input_policy))
     if include_windows is None:
         include_windows = []
     if exclude_windows is None:
@@ -693,6 +696,8 @@ def _build_single_template_fit_inputs(
         if not math.isfinite(y_value):
             continue
         if (not math.isfinite(sigma_value)) or sigma_value <= 0.0:
+            if input_policy == "recorded_sumw2":
+                continue
             sigma_value = max(math.sqrt(abs(y_value)), 1.0)
 
         x_values.append(x_center)
@@ -721,6 +726,7 @@ def _solve_nonnegative_template_amplitude(
     amplitude_mode="least_squares",
     fit_excluded_bin_indices=None,
     minimum_fit_bins=1,
+    input_policy="legacy",
 ):
     template_name = getattr(template_hist, "GetName", lambda: "template")()
     validation_message = _validate_template_hist(template_hist, target_hist, template_name)
@@ -744,6 +750,7 @@ def _solve_nonnegative_template_amplitude(
         include_windows=include_windows,
         exclude_windows=exclude_windows,
         fit_excluded_bin_indices=fit_excluded_bin_indices,
+        input_policy=input_policy,
     )
     if len(fit_inputs["x"]) == 0:
         return {
@@ -772,6 +779,7 @@ def _solve_nonnegative_template_amplitude(
             fit_max,
             include_windows=amplitude_windows,
             exclude_windows=exclude_windows,
+            input_policy=input_policy,
         )
         if len(amplitude_inputs["x"]) == 0:
             return {
@@ -3985,6 +3993,7 @@ def _run_staged_component_pass(
     amplitude_prefix,
     pass_index,
     kaon_sidis_experimental_support=None,
+    input_policy="legacy",
 ):
     amplitude_map = {
         template_name: max(float((amplitude_seed or {}).get(template_name, 0.0) or 0.0), 0.0)
@@ -4057,12 +4066,13 @@ def _run_staged_component_pass(
             exclude_windows=exclude_windows,
             amplitude_windows=amplitude_windows,
             amplitude_mode=stage_mode,
-            **support_options
+            input_policy=input_policy, **support_options
         )
         if sidis_support_rule:
             original_inputs = _build_single_template_fit_inputs(
                 residual_hist, template_hists[component_name], fit_min, fit_max,
                 include_windows=include_windows, exclude_windows=exclude_windows,
+                input_policy=input_policy,
             )
             excluded_fit_bins = [i for i in original_inputs["fit_bin_indices"] if i in excluded_fit_bins]
             support_diagnostic = {
@@ -4735,6 +4745,7 @@ def _fit_staged_anchor_templates(
     validation_options=None,
     context="",
     kaon_sidis_experimental_support=None,
+    input_policy="legacy",
 ):
     if exclude_windows is None:
         exclude_windows = []
@@ -4828,6 +4839,7 @@ def _fit_staged_anchor_templates(
             amplitude_prefix,
             pass_index,
             kaon_sidis_experimental_support=kaon_sidis_experimental_support,
+            input_policy=input_policy,
         )
         stage_amplitudes.update(pass_amplitudes)
         stage_uncertainties.update(pass_uncertainties)

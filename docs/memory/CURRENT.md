@@ -13,7 +13,7 @@ remains separate.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the candidate integration audit.**
+**ACTIVE — independent actual-diff review of native-grid Joint D equivalence.**
 The detached combined Lambda angular checkpoint is published and
 synchronized at `1d0733a535d2d521fd0ce2c0a9b966dc6ca384a1`.
 Task 6 retains its accepted descriptive scope. The standalone paper
@@ -95,11 +95,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — After independent actual-diff and contract review, user
-publication and pushed-state synchronization, implement the bounded
-native-grid Joint D fit-equivalence contract. Keep the ordinary
-production path on its existing default and verify against the
-authenticated 15-parent detached release.
+NEXT — Independently review the native-grid Joint D candidate diff and
+authenticated numerical parity receipts under the
+[bounded contract](phases/joint-d-native-fit-equivalence-2026-12-05-task-contract.md).
+User publication and pushed-state synchronization follow accepted review.
+No ordinary production activation or subsequent implementation is authorized.
 
 ## Success Criteria
 
