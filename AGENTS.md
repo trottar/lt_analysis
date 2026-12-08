@@ -50,6 +50,14 @@ validation without direct applicable farm evidence.
 
 ## Workflow and observability
 
+Use `tools/kaonlt_workflow.py` and the
+[deterministic workflow](docs/memory/decisions/deterministic-workflow.md) for
+portable analysis, production and retained-file handoffs. Keep the operation
+type fixed. Source-bound receipts and exact-file manifests enforce the handoff;
+they cannot replace independent review or scientific admission. A workflow-only
+request authorizes workflow implementation, never physics changes. Implement
+explicitly requested controls rather than stopping at another proposal.
+
 Normal flow: audit -> one standalone repository Markdown task contract -> one
 short inline Codex launch prompt -> Codex implementation/local checks ->
 ChatGPT actual-diff review -> user commit/push -> ChatGPT pushed-state

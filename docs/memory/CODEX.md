@@ -21,6 +21,14 @@ not independent scientific phases.
 
 ## Task-contract delivery and hard stops
 
+Use `tools/kaonlt_workflow.py` for the portable source/diff handoff and the
+[deterministic procedure](decisions/deterministic-workflow.md) for recorded
+reviews and publication checks. Workflow implementation and physics integration
+are separate scopes. An explicit workflow-only request must be implemented
+within its operational allowlist without activating or changing physics.
+Do not substitute a proposed document/ZIP for an authorized implementation.
+The tool never performs a production run, Git publication or scientific admission.
+
 ChatGPT supplies one standalone Markdown task contract placed in the repository,
 then one short inline Codex launch prompt to read memory and that contract.
 The contract is the durable scoped authority; the prompt only launches it.

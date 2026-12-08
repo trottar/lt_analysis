@@ -41,6 +41,15 @@ Hard failures block; record nonblocking warnings and batch their correction.
 Report exact CURRENT/MEMORY/CURRENT_HANDOFF byte counts and warnings after
 substantial work.
 
+## Deterministic handoff tool
+
+`<PYTHON> -B tools/kaonlt_workflow.py --help` exposes the implemented packet,
+review, publication, command-generation and exact-file retrieval operations.
+Use the [workflow procedure](decisions/deterministic-workflow.md) for request
+fields and the existing review gates. The tool imports no scientific libraries
+and never executes a production owner. Its packets and private environment
+configuration live outside tracked source; exact external paths remain private.
+
 ## JLab environment
 
 - Farm shell: `tcsh`.

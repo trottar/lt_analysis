@@ -11,6 +11,14 @@ for each task rather than treating workstation configuration as project truth.
 
 ## Collaboration preferences
 
+When the user explicitly requests deterministic workflow implementation,
+implement the operational controls and regression checks. A proposal or
+downloadable procedure alone does not satisfy that request. Keep physics
+unchanged when the scope is workflow-only; do not reinterpret permission to
+implement handoffs, source synchronization or file retrieval as permission to
+integrate an estimator or alter uncertainty treatment. The user reaffirmed
+this boundary during the December 7 workflow audit continuation.
+
 Use Work as the preferred environment for substantial offline KaonLT scientific development, numerical experiments, statistical validation, prototyping, and genuine-data diagnostic plots. Establish scientific feasibility and test failure modes before requesting farm-oriented integration. Use Codex for narrowly scoped tracked implementation changes when Jefferson Lab farm integration becomes necessary. Preserve independent source review, user-only Git publication, user-only farm execution, and applicable runtime validation. This separation is intended to minimize repeated costly farm attempts and speculative infrastructure development; offline tests never substitute for actual farm evidence.
 
 For forthcoming E.8 quick-debug science, use **Left/lowe + Center/lowe**

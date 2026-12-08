@@ -6,14 +6,14 @@
       "sha256": "a312a39eb40562e9bd01131d641251d231b30e38e2dfc1bd6cf7ab5652bb727d"
     },
     {
-      "bytes": 13705,
+      "bytes": 14245,
       "path": "docs/memory/CODEX.md",
-      "sha256": "f2289ed5005149ea231636c0adb7ba643598b5e4d213dfee9e6386b0ac20c597"
+      "sha256": "4c448b79e5b3683bf044c468af961a0ffc587238f8c48ac218a3faeafa8b29ae"
     },
     {
-      "bytes": 6131,
+      "bytes": 6614,
       "path": "docs/memory/COMMUNICATION.md",
-      "sha256": "18db7dba261fa5fef77ae2e5502687a95d2e2838409ff6311e92b1c0a4c96696"
+      "sha256": "7105c4d8c4bc823f0959588471214f8779399eb3b9c96e602147c9becc9bb507"
     },
     {
       "bytes": 8119,
@@ -41,14 +41,14 @@
       "sha256": "6227eac9e4c874bff2e25ce661d48af7b157aff0c23d2042eef9372355d265a1"
     },
     {
-      "bytes": 3452,
+      "bytes": 3951,
       "path": "docs/memory/TOOLS.md",
-      "sha256": "ec7486c68d90d10200c40b597a9801cd6a3172ba50e6b66fbec1278ff0e3c72a"
+      "sha256": "dab7d9792fbac694cea85a86e3becd7385682bc05df5b5793ed2c7c07afecd85"
     },
     {
-      "bytes": 21963,
+      "bytes": 22476,
       "path": "docs/memory/USER.md",
-      "sha256": "0b3b64654c8776493cc8392c4814ec4e4d267ee59b1e0ca79c6c8e09bf038274"
+      "sha256": "c733521c21a37a485d1264ba6fc94154766e21075eb08834f2bbe30db922e8e0"
     },
     {
       "bytes": 1157,
@@ -64,6 +64,11 @@
       "bytes": 6473,
       "path": "docs/memory/decisions/DECISION_HISTORY.md",
       "sha256": "f5f137a9fa0ead5086fc6f7ab3ce25a82d1c7816a1d58ec00bfda16adc553af4"
+    },
+    {
+      "bytes": 11671,
+      "path": "docs/memory/decisions/deterministic-workflow.md",
+      "sha256": "ef908fb3f22792a26b8a846e3f9d90038f071fedfd25f6128c6179c2bf6324bf"
     },
     {
       "bytes": 10901,
@@ -599,6 +604,16 @@
       "bytes": 8955,
       "path": "docs/memory/phases/d2a-root-integration-2026-11-16.md",
       "sha256": "691cc96e99cc0abf91c2e4558a8d65f623621e8d90a3e1c7e45c89538114f4eb"
+    },
+    {
+      "bytes": 3347,
+      "path": "docs/memory/phases/deterministic-workflow-2026-12-07-task-contract.md",
+      "sha256": "6c77ab151e7b7eb9f78402a4a0ec4004d879a320f1ba66bdd4146da71556784e"
+    },
+    {
+      "bytes": 13635,
+      "path": "docs/memory/phases/deterministic-workflow-provenance-correction-2026-12-07-task-contract.md",
+      "sha256": "0c00e0b1c916d146fb4f8126febcbd21f6f7b716d76bb12e13a3e352673f92dd"
     },
     {
       "bytes": 8577,

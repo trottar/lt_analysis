@@ -7,6 +7,13 @@ for detailed packaging.
 
 ## Request and return pattern
 
+Use the implemented [deterministic workflow](decisions/deterministic-workflow.md)
+to prepare and verify the handoff packet. Production command generation requires
+recorded reviews, matching published source and current input checks. Retained
+retrieval collects only named files and never runs the analyzer. A recorded
+review is an external attestation with verified evidence bytes, not authenticated
+reviewer identity or automatic scientific acceptance. Failures remain diagnostic.
+
 Before providing a farm command, audit input authority -> producer/materializer/
 analyzer/renderer (if any) -> verification/checker (if any) -> collector/
 packager -> invocation owner -> expected returned artifact. Every required
