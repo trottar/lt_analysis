@@ -1396,6 +1396,11 @@
       "sha256": "1b64e3b22c221ea278c8ee15bd7aec95e1b06d0040c6f14a2907335e9c4b8abd"
     },
     {
+      "bytes": 25065,
+      "path": "docs/memory/phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md",
+      "sha256": "a3d3e3c60123587073a3fb2b9cfd78f1be84ea37760af34d278a52119cb8293c"
+    },
+    {
       "bytes": 8160,
       "path": "docs/memory/phases/joint-pion-mm-delta-fit-2026-11-11-task-contract.md",
       "sha256": "851f150b0c9954d3ab4ce66381293b87fa8d861fef299f50c409858bac59c314"
