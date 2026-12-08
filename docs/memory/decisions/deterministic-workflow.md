@@ -2,18 +2,27 @@
 
 ## Provenance limitation established by the December 7 correction audit
 
-The audit baseline accepted unrelated bytes, including a non-ZIP file, under
-successful owner flags and assigned the requested producer/cohort. Its reader
-also accepted those packets. The local containment correction removes that
-assignment and makes both ingestion and packet consumption stop with
-`production_provenance_unsupported:original_owner_attempt_config_inventory_binding_missing`.
-There is no supported original-evidence adapter yet: production ingestion is
-unavailable, including apparently valid bundles. This is containment, not full
-completion of the positive production-ingestion requirement in the bounded
+The published containment at `6762000ff8493b33d896e291495580b600d07bdb`
+is independently source-reviewed within its bounded scope, as supplied by the
+user. The continuation replaces universal production rejection with a native
+adapter for `testing/run_e8_4_fix5_canonical_five_plot_gate.py` and its existing
+`e8_4_fix5_canonical_five_owner_gate_status/v1` receipt, run summary and generic
+collector manifest. This is a local candidate pending independent actual-diff
+review, publication and applicable runtime gates. Local fixtures prove neither
+farm readiness nor scientific acceptance. CURRENT and its NEXT are unchanged.
+
+Unsupported owners and incomplete evidence still stop admission. In particular,
+the E.8.2 baseline-five owner never records the final ZIP's original SHA-256 and
+byte size: `execute_gate` sets only `zip_verification_completed=True`. Admission
+requiring that original outer identity stops with
+`native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes`.
+The smallest necessary provenance-only extension would record the already
+verified final ZIP's path, SHA-256 and bytes in the original owner success status,
+as E.8.4 already does. The scientific owners and profiles are frozen here; that
+extension is reported, not implemented. This utility limitation does not fail an
+independently valid existing scientific gate or authorize a rerun. The existing
 [correction contract](../phases/deterministic-workflow-provenance-correction-2026-12-07-task-contract.md)
-or farm readiness. Independent review remains required. This limitation stops the
-affected ingestion/admission operation; it does not block an independently
-valid established scientific owner, move CURRENT's NEXT, or authorize reruns.
+remains the sole implementation contract.
 
 For retrieval, producer/cohort supplied in a request are declarations until
 supported by original evidence. A newly observed hash proves the retrieved
@@ -21,11 +30,11 @@ bytes' current identity, not their historical producer. Use existing retained
 artifact evidence and supported collectors first; ordinary supported retrieval
 needs no new source-change contract. Collection records now retain
 `historical_sha256` separately from `observed_sha256`; the compatibility `sha256`
-field is observed identity. `provenance_status` is `DECLARED / NOT VERIFIED`,
-even when a historical checksum matches: matching bytes do not authenticate a
+field is observed identity. Without original native evidence, `provenance_status` is
+`DECLARED / NOT VERIFIED`, even when a historical checksum matches: matching bytes do not authenticate a
 producer. Retrieval output must be a new path under configured `BUNDLE_ROOT`.
-The operation descriptions below document the candidate interface; production
-result packaging described later remains unsupported, not an accepted route.
+The descriptions below document the bounded candidate interface, with native
+production admission restricted to the supported original evidence schema.
 
 `tools/kaonlt_workflow.py` implements portable handoffs and exact-file retrieval.
 It uses only the Python standard library. It does not import physics modules,
@@ -127,8 +136,63 @@ warnings retain the existing batching policy.
 
 ## Existing production owners and mode checks
 
-A production request adds `production: {owner, argv, mode, chain}`. Chain
-names the existing launcher, producer, checker, collector and invocation
+A production request adds `production: {owner, argv, mode, chain}` and, for
+native admission, `native: {attempt_sha256, configuration_sha256: {lowe, highe}}` inside
+`production`. Each digest is SHA-256 of the tool's canonical JSON encoding of
+`kaonlt_native_scientific_configuration/v1`, a closed scientific projection.
+The former full-inpDict digest was rejected by the December 8 independent review:
+execution timestamps and disposable worktree paths do not exist at approval time.
+That P1 correction preserves the pending adapter's other safeguards and scope.
+
+The projection is source-supported by `src/utility/background_config.py`:
+
+| Projected science | Authority / original evidence |
+| --- | --- |
+| Q2, W, particle, epsilon | Existing fixed owner and `main.py` inputs |
+| Requested cuts, binning counts and policies | Complete closed `resolve_analysis_runtime_config()` result and its validated hash, plus unchanged effective cut/policy mirrors persisted by `main.py` |
+| Active profile and applicable optimizer settings | Complete `get_resolved_bg_profile_settings()` mapping; full-analysis and ledger copies must agree; common-epsilon policy mirrors remain bound |
+| Subtraction mode, fallback, weight floor/clips and SIMC tree | Explicit input values or the named scalar defaults/aliases in the reviewed configuration authority |
+| Alignment override | Entire recognized `pion_component_dynamic_alignment` input mapping; source-defined defaults remain bound by the authority hash |
+| Scientific input identities | Explicit closed set of pre-existing run, epsilon, polarity, charge, efficiency and kinematic input fields from `main.py`; supplied independently from the approved cohort plan |
+| Other source-owned configuration | Canonical SHA-256 of the complete reviewed configuration authority, also included in native source/blob checks |
+
+Unknown runtime-policy or optimizer schemas fail closed; this is not a blanket
+rule ignoring paths, timestamps or fields by name pattern. Actual fitted scales,
+selected counts/edges and processing summaries are observations, not requested
+configuration: `find_bins.apply_bin_proposal()` changes the actual NumtBins and
+NumPhiBins after data are read. Full original JSON, summary, member and ZIP hashes
+still bind those observations, runtime metadata and all scientific input records.
+No original field is removed, rewritten or normalized to fabricate a match.
+
+Assistants construct the expected configuration BEFORE invocation through
+`native_expected_configuration(reviewed_root, epsilon, planned_inputs)`. It calls
+the trusted local authority's existing runtime/profile resolvers and returns
+`inpDict`, `resolved_optimizer_settings`, the closed `projection`, and `sha256`.
+Approved cohort/normalization inputs come from the plan, never returned results;
+unknown planned inputs must not be invented. Runtime observations are not inputs
+to this constructor. External `LT_BG_PROFILE_SNAPSHOT_JSON` overrides are outside
+this source-default constructor's supported scope and are explicitly refused.
+
+The constructor reads no returned artifact and executes no owner/analyzer. Packet
+consumption/replay does NOT import or execute authority code from the packet:
+it validates source/blob identity, reads only the named scalar defaults via AST,
+and applies the same data-only scientific projection to the original evidence.
+This is a configuration/provenance comparison, not a new model/input scientific
+freeze or acceptance gate.
+
+`attempt_sha256` is SHA-256 of the independently expected original output path's
+UTF-8 bytes. Assistants obtain that expectation from the approved invocation and
+private environment roles; they never manufacture it from the returned receipt.
+It distinguishes otherwise identical filenames/configurations at different
+attempt locations without adding private expected path values to the request.
+Moving retained evidence to another machine/root preserves the original identity;
+the adapter does not equate historical farm custody with the transfer location.
+
+The adapter carries the reviewed owner/profile/configuration-authority bytes in the immutable handoff
+and checks their Git blob identities on consumption. It never imports or
+executes the owner or modifies the historical source pins.
+
+`chain` names the existing launcher, producer, checker, collector and invocation
 source. All are included in the audited source scope. Owner must be a tracked
 Python orchestration entry in testing with a literal COMMAND referencing
 `./run_Prod_Analysis.sh`. The declared mode must agree with that command;
@@ -163,16 +227,56 @@ identities, verifies available prior hashes and detects changes while copying.
 It never runs analysis, scans unrelated trees, retrieves tape or regenerates
 missing data. Missing files/hash mismatches stop before a result is published.
 
+Optional `retrieval_evidence: {configuration_sha256: {lowe, highe}}` selects
+native evidence checking for one exact retained ZIP with its three existing
+companions. Its input producer must be the original full source SHA and its
+cohort the canonical SHA-256 of the original `zip_identity` record. Matching
+historical bytes and the supported original evidence are checked separately.
+The result preserves the older producer/original collector and the newer
+retrieval collector as separate identities. Preparation reads only the historical
+owner/profile/configuration-authority Git blobs at the requested producer commit and requires them to
+match the reviewed adapter source. Missing local objects or incompatible source
+stop native retrieval; the utility never fetches or invents compatibility.
+Without original evidence, ordinary
+exact-file retrieval retains `DECLARED / NOT VERIFIED`, a null unknown historical
+hash and the separate observed checksum; it does not promote a declaration.
+Missing exact role-relative files stop collection, establishing only this
+observation's availability gap, not farm deletion or global retention failure.
+
 Existing profile-specific bundle owners remain authoritative for their scopes.
 This exact-file collector fills named retained-file omissions; it does not
 replace their science validators or weaken their profiles.
 
 `result --packet ... --owner-status ... --environment ... --output ...`
-packages supplied production outputs only. It requires successful owner status,
+packages supplied production outputs only. The supported native scope is one
+exact ZIP in `expected_outputs` and its existing sibling `.log`,
+`-run-summary.json` and `-gate-status.json` companions. Their names are derived
+from the requested ZIP, without recursive discovery or user-authored duplicate
+receipts. Native consumption validates original owner completion, source,
+execution worktree, fixed analysis command, output-attempt identity, companion
+hashes, per-setting checker coverage, original artifact inventory, frozen
+candidate pins, effective recorded configuration, and the native collector
+manifest. It checks CRC, closed member inventory, safe member types/paths and
+exact sizes/hashes, including matches to the original owner's artifact records.
+Independent collector check runs may have different timings and worktree paths;
+each must retain its complete successful named-check inventory. No renderer,
+physics checker or numerical calculation runs during this validation.
+
+Original companion bytes are retained with the native evidence and included in
+evidence-review binding. Runtime evidence can contain private original paths:
+keep that original custody private; a public review bundle must contain only
+safe fixture/source/role-relative receipts, never private runtime values.
+Hash integrity does not authenticate an owner or reviewer.
+
+The same validator runs at ingestion, packet consumption/verify and before
+recording an evidence review. Copying rechecks source signatures and digests;
+exclusive atomic publication leaves no accepted output on failure/interruption.
+This route requires successful owner status,
 matching producer source, zero child return code and completed artifact,
 collection and ZIP checks. A successful child under a failed owner is rejected.
 Private raw runtime logs/status remain original evidence; the packet records
-the status identity and required gate facts without publishing external paths.
+the original status and linked companion evidence. Do not distribute private
+runtime evidence as a public source-review artifact.
 Result packaging and evidence review are separate operations.
 
 On any failure return BLOCKED with the first failed invariant. Preserve failed

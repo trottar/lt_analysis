@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 from contextlib import contextmanager
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -35,6 +37,48 @@ REVIEW_CHECKS = {
 ROLES = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+
+NATIVE_OWNER = "testing/run_e8_4_fix5_canonical_five_plot_gate.py"
+NATIVE_PROFILE = "testing/pion_hgcer_validation_bundle_profile_e8_4_canonical_five.json"
+NATIVE_AUTHORITY = "src/utility/background_config.py"
+NATIVE_SOURCE_FILES = (("owner.py", NATIVE_OWNER), ("profile.json", NATIVE_PROFILE),
+                       ("background_config.py", NATIVE_AUTHORITY))
+# Closed schema of resolve_analysis_runtime_config(), background_config.py:245.
+NATIVE_RUNTIME_KEYS = frozenset({"Q2", "W", "source", "config_hash", "mm_min", "mm_max",
+    "ratio_threshold_spread_percent", "auto_rebin_phi", "min_phi_bins", "t_phi_support_policy",
+    "t_phi_support_min_events", "pion_subtraction_scope", "emit_setting_wide_pion_diagnostic",
+    "pion_parent_diagnostic_strict", "require_shared_canonical_preflight", "num_t_bins",
+    "num_phi_bins", "tmin", "tmax"})
+# main.py:168-203 persists these unchanged policy/cut mirrors. NumtBins,
+# NumPhiBins and actual edges are data-dependent outputs of apply_bin_proposal
+# (find_bins.py:393); requested counts remain in analysis_runtime_config.
+NATIVE_POLICY_MIRRORS = ("tmin", "tmax", "mm_min", "mm_max", "auto_rebin_phi", "min_phi_bins",
+    "t_phi_support_policy", "t_phi_support_min_events", "pion_subtraction_scope",
+    "emit_setting_wide_pion_diagnostic", "pion_parent_diagnostic_strict", "require_shared_canonical_preflight")
+NATIVE_SUBTRACTION_DEFAULTS = {
+    "particle_subtraction_mode": "PARTICLE_SUBTRACTION_MODE_DEFAULT",
+    "particle_subtraction_fallback_mode": "PARTICLE_SUBTRACTION_FALLBACK_MODE_DEFAULT",
+    "particle_subtraction_weight_denom_floor": "PARTICLE_SUBTRACTION_WEIGHT_DENOM_FLOOR_DEFAULT",
+    "particle_subtraction_weight_clip_min": "PARTICLE_SUBTRACTION_WEIGHT_CLIP_MIN_DEFAULT",
+    "particle_subtraction_weight_clip_max": "PARTICLE_SUBTRACTION_WEIGHT_CLIP_MAX_DEFAULT",
+    "simc_tree_name": "SIMC_TREE_NAME_DEFAULT"}
+NATIVE_OPTIMIZER_KEYS = frozenset({"name", "selection_mode", "metric_weights", "force_bg_stat_scale1",
+    "force_bg_stat_scale2", "common_epsilon_scale_behavior", "constraints", "raw_profile",
+    "use_common_epsilon_scales"})
+# Pre-existing cohort/normalization inputs from main.py:205-238, not run outputs
+# or custody filenames. Missing approved inputs cannot be manufactured from a run.
+NATIVE_SCIENTIFIC_INPUTS = ("kinematics", "EPSVAL", "POL", "runNumRight", "runNumLeft", "runNumCenter",
+    *(kind + "_" + side for kind in ("data_charge", "dummy_charge", "data_charge_err", "dummy_charge_err",
+      "InData_efficiency", "InData_error_efficiency") for side in ("right", "left", "center")),
+    *(kind + side for kind in ("pThetaVal", "EbeamVal") for side in ("Right", "Left", "Center")))
+NATIVE_SETTINGS = [{"phi": p, "epsilon": e} for p, e in (
+    ("Left", "lowe"), ("Left", "highe"), ("Center", "lowe"),
+    ("Center", "highe"), ("Right", "highe"))]
+NATIVE_CHECKS = {"required_analysis_commit_ancestor", "committed_files_after_required_analysis_commit",
+                 "py_compile", "full_background_subtraction_plots_unittest",
+                 "method_a_acceptance_contract_unittest", "phase_f_runtime_contract_unittest",
+                 "validation_bundle_collector_unittest", "git_diff_check",
+                 "git_diff_check_required_analysis_commit_range"}
 
 
 def file_signature(info):
@@ -72,11 +116,14 @@ class FilePayload:
 class ArchivePayload:
     def __init__(self, archive, name, digest, size):
         self.archive, self.name, self.digest, self.size = archive, name, digest, size
+        self.signature = file_signature(Path(archive).stat()) if archive is not None else None
 
     @contextmanager
     def open(self):
+        require(file_signature(Path(self.archive).stat()) == self.signature, "packet_changed_before_copy")
         with zipfile.ZipFile(self.archive) as archive, archive.open(self.name) as stream:
             yield stream
+        require(file_signature(Path(self.archive).stat()) == self.signature, "packet_changed_during_copy")
 
 
 def member_identity(value):
@@ -165,36 +212,28 @@ def output_declarations(request):
     return result
 
 
-def production_provenance_unavailable():
-    """Never substitute outer integrity for an original execution evidence binding.
-
-    The current interface supplies only status flags and paths. There is no
-    supported original owner/summary/config/native-manifest adapter yet. Do not
-    silently invent that evidence, including when consuming legacy packets.
-    This blocks this utility's admission only, not existing scientific owners.
-    """
-    raise Blocked("production_provenance_unsupported:original_owner_attempt_config_inventory_binding_missing")
-
-
 def collection_destination(environment, output):
     """Constrain a new collection to BUNDLE_ROOT without publishing root values."""
     require("BUNDLE_ROOT" in environment, "environment_role_missing:BUNDLE_ROOT")
-    root = Path(environment["BUNDLE_ROOT"]).resolve(strict=True)
+    lexical_root = Path(environment["BUNDLE_ROOT"]).absolute()
+    root = lexical_root.resolve(strict=True)
     require(root.is_dir(), "output_role_not_directory")
     destination = Path(output).absolute()
     require(not os.path.lexists(destination), "output_exists")
     try:
-        destination.parent.resolve(strict=True).relative_to(root)
+        destination.relative_to(lexical_root)
+        resolved_parent = destination.parent.resolve(strict=True)
+        resolved_parent.relative_to(root)
     except (ValueError, OSError) as exc:
         raise Blocked("output_outside_bundle_role") from exc
-    return destination
+    return resolved_parent / destination.name
 
 
 def validate_request(request):
     require(isinstance(request, dict), "request_not_object")
     allowed = {"schema", "id", "operation", "objective", "source_paths", "new_files",
                "contract", "inputs", "expected_outputs", "model", "science_gate",
-               "production"}
+               "production", "retrieval_evidence"}
     require(set(request) <= allowed, "request_unknown_fields")
     require(request.get("schema") == SCHEMA, "request_schema")
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", request.get("id", ""))
@@ -237,11 +276,29 @@ def validate_request(request):
     if request["operation"] == "retrieval":
         require(inputs, "retrieval_files_missing")
         require("production" not in request, "retrieval_cannot_run_production")
+    if "retrieval_evidence" in request:
+        require(request["operation"] == "retrieval" and len(inputs) == 1
+                and inputs[0]["path"].endswith(".zip")
+                and isinstance(request["retrieval_evidence"], dict)
+                and set(request["retrieval_evidence"]) == {"configuration_sha256"}
+                and isinstance(request["retrieval_evidence"]["configuration_sha256"], dict)
+                and set(request["retrieval_evidence"]["configuration_sha256"]) == {"lowe", "highe"}
+                and all(HEX64.fullmatch(str(v)) for v in
+                        request["retrieval_evidence"]["configuration_sha256"].values()),
+                "retrieval_native_evidence_scope_invalid")
     if request["operation"] == "production":
         require(outputs, "expected_outputs_missing")
         p = request.get("production")
-        require(isinstance(p, dict) and set(p) == {"owner", "argv", "mode", "chain"},
+        require(isinstance(p, dict) and {"owner", "argv", "mode", "chain"} <= set(p)
+                and set(p) <= {"owner", "argv", "mode", "chain", "native"},
                 "production_fields")
+        if "native" in p:
+            require(isinstance(p["native"], dict) and set(p["native"]) == {"configuration_sha256", "attempt_sha256"}
+                    and HEX64.fullmatch(str(p["native"]["attempt_sha256"]))
+                    and isinstance(p["native"]["configuration_sha256"], dict)
+                    and set(p["native"]["configuration_sha256"]) == {"lowe", "highe"}
+                    and all(HEX64.fullmatch(str(v)) for v in p["native"]["configuration_sha256"].values()),
+                    "native_configuration_expectations_invalid")
         relative(p["owner"])
         require(p["owner"].startswith("testing/") and p["owner"].endswith(".py"),
                 "production_requires_tracked_owner")
@@ -333,6 +390,8 @@ def archive_write(output, members):
     output = Path(output)
     require(not output.exists(), "output_exists")
     require(output.parent.is_dir(), "output_parent_missing")
+    parent = output.parent.resolve(strict=True)
+    parent_identity = parent.stat().st_dev, parent.stat().st_ino
     require("manifest.json" not in members, "reserved_manifest_name")
     manifest = {"schema": SCHEMA, "files": {
         name: member_identity(raw) for name, raw in sorted(members.items())}}
@@ -357,6 +416,9 @@ def archive_write(output, members):
             stream.flush()
             os.fsync(stream.fileno())
         archive_read(temp)
+        require(output.parent.resolve(strict=True) == parent
+                and (parent.stat().st_dev, parent.stat().st_ino) == parent_identity,
+                "output_parent_changed_before_publish")
         # Same-directory hard link publishes atomically and refuses overwrite.
         # Unsupported output filesystems fail without a partial accepted ZIP.
         if os.name == "nt":
@@ -382,6 +444,7 @@ def archive_read(path):
                 relative(info.filename)
                 require(not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16),
                         "archive_member_type")
+                require(stat.S_IFMT(info.external_attr >> 16) in {0, stat.S_IFREG}, "archive_member_type")
             require("manifest.json" in names, "archive_manifest_missing")
             manifest = decode(z.read("manifest.json"))
             require(set(manifest) == {"schema", "files"} and manifest["schema"] == SCHEMA
@@ -392,6 +455,8 @@ def archive_read(path):
             for name, identity in manifest["files"].items():
                 require(isinstance(identity, dict) and set(identity) == {"sha256", "bytes"},
                         "archive_identity_schema")
+                require(type(identity["bytes"]) is int and identity["bytes"] >= 0
+                        and HEX64.fullmatch(str(identity["sha256"])), "archive_identity_types")
                 if name.startswith("payload/"):
                     with z.open(name) as stream:
                         digest, size = digest_stream(stream)
@@ -418,7 +483,7 @@ def handoff_digest(members, source):
     immutable = {name: member_identity(raw) for name, raw in members.items()
                  if name in {"request.json", "contract.md", "handoff.txt", "review/tracked.diff", "inputs.json"}
                  or name in source.get("input_members", [])
-                 or name.startswith(("context/", "review/additions/"))}
+                 or name.startswith(("context/", "review/additions/", "native/source/"))}
     immutable["source"] = sha(encode({k: v for k, v in source.items() if k != "handoff_digest"}))
     return sha(encode(immutable))
 
@@ -427,8 +492,405 @@ def review_binding(request, source, gate, members):
     result = binding(request, source)
     if gate == "evidence_review":
         result["result_digest"] = sha(encode({name: member_identity(raw)
-            for name, raw in members.items() if name == "result.json" or name.startswith("payload/")}))
+            for name, raw in members.items() if name == "result.json"
+            or name.startswith(("payload/", "native/result/"))}))
     return result
+
+
+def native_sources(members, source):
+    """Read declarations from the reviewed source bytes, never import an owner."""
+    declarations = {}
+    for name, path in NATIVE_SOURCE_FILES:
+        raw = members.get("native/source/" + name)
+        require(isinstance(raw, bytes), "native_reviewed_source_missing:" + path)
+        canonical = raw.replace(b"\r\n", b"\n")
+        blob = hashlib.sha1(b"blob " + str(len(canonical)).encode() + b"\0" + canonical).hexdigest()
+        identity = source["entries"].get(path)
+        require(isinstance(identity, dict) and identity.get("blob") == blob,
+                "native_reviewed_source_mismatch:" + path)
+        if "native_producer_source" in source:
+            original = source["native_producer_source"]
+            require(isinstance(original, dict) and isinstance(original.get("blobs"), dict)
+                    and original["blobs"].get(path) == blob,
+                    "native_original_owner_source_incompatible:" + path)
+        if name == "profile.json":
+            profile = decode(raw)
+        elif name == "owner.py":
+            for node in ast.parse(raw).body:
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            try:
+                                declarations[target.id] = ast.literal_eval(node.value)
+                            except (ValueError, TypeError):
+                                pass
+    require(declarations.get("PROFILE") == NATIVE_PROFILE
+            and profile.get("validation_profile") == declarations.get("PROFILE_ID")
+            and profile.get("collection_mode") == "generic_artifacts"
+            and profile.get("settings") == NATIVE_SETTINGS, "native_profile_source_mismatch")
+    return profile, declarations
+
+
+def native_subtraction_defaults(authority_raw):
+    """Read only the named scalar defaults/aliases; never execute packet code."""
+    require(isinstance(authority_raw, bytes), "native_scientific_authority_missing")
+    assignments = {target.id: node.value for node in ast.parse(authority_raw).body
+        if isinstance(node, ast.Assign) for target in node.targets if isinstance(target, ast.Name)}
+    def scalar(name, seen=()):
+        require(name not in seen and name in assignments, "native_authority_default_unsupported:" + name)
+        node = assignments[name]
+        if isinstance(node, ast.Name):
+            return scalar(node.id, (*seen, name))
+        require(isinstance(node, ast.Constant) and isinstance(node.value, (str, int, float, type(None))),
+                "native_authority_default_unsupported:" + name)
+        return node.value
+    return {field: scalar(name) for field, name in NATIVE_SUBTRACTION_DEFAULTS.items()}
+
+
+def native_scientific_configuration(inp, optimizer, authority_raw):
+    """Closed, pre-execution science projection, shared with original replay.
+
+    Runtime observations are deliberately not configuration: they remain intact
+    in the fully hashed original FullAnalysis JSON/summary/ZIP. All fields in
+    this projection have source-defined pre-run meaning; no suffix/path blacklist
+    is used. Unknown runtime-policy/optimizer schemas fail closed.
+    """
+    require(isinstance(inp, dict) and isinstance(optimizer, dict), "native_scientific_configuration_missing")
+    runtime = inp.get("analysis_runtime_config")
+    require(isinstance(runtime, dict) and set(runtime) == NATIVE_RUNTIME_KEYS,
+            "native_runtime_configuration_schema_unsupported")
+    runtime_body = {k: v for k, v in runtime.items() if k != "config_hash"}
+    runtime_hash = sha(json.dumps(runtime_body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+    require(runtime.get("config_hash") == runtime_hash
+            and inp.get("analysis_runtime_config_hash") == runtime_hash, "native_runtime_configuration_hash_mismatch")
+    require(all(key in inp for key in NATIVE_POLICY_MIRRORS), "native_scientific_policy_missing")
+    require(set(optimizer) == NATIVE_OPTIMIZER_KEYS and inp.get("bg_resolved_profile") == optimizer,
+            "native_optimizer_configuration_conflict")
+    require(inp.get("bg_active_profile") == optimizer.get("name"), "native_optimizer_profile_conflict")
+    defaults = native_subtraction_defaults(authority_raw)
+    # Whole recognized override mappings remain scientific configuration. These
+    # are explicit inp_dict options used by background_config's resolvers.
+    alignment = inp.get("pion_component_dynamic_alignment", {})
+    require(isinstance(alignment, dict), "native_alignment_configuration_invalid")
+    return {"schema": "kaonlt_native_scientific_configuration/v1",
+        "configuration_authority_sha256": sha(authority_raw.replace(b"\r\n", b"\n")),
+        "identity": {k: inp[k] for k in ("Q2", "W", "ParticleType", "EPSSET")},
+        "analysis_runtime_config": runtime,
+        "effective_cuts_and_policies": {k: inp[k] for k in NATIVE_POLICY_MIRRORS},
+        "allow_unpaired_canonical_binning": inp.get("allow_unpaired_canonical_binning", False),
+        "subtraction": {k: inp.get(k, value) for k, value in defaults.items()},
+        "pion_component_dynamic_alignment": alignment,
+        "active_profile": inp["bg_active_profile"], "resolved_optimizer_settings": optimizer,
+        "optimizer_policy_mirrors": {
+            "bg_use_common_epsilon_scales": inp.get("bg_use_common_epsilon_scales", optimizer["use_common_epsilon_scales"]),
+            "bg_common_epsilon_scale_behavior": inp.get("bg_common_epsilon_scale_behavior", optimizer["common_epsilon_scale_behavior"])},
+        "scientific_inputs": {k: inp[k] for k in NATIVE_SCIENTIFIC_INPUTS if k in inp}}
+
+
+def native_expected_configuration(root, epsilon, planned_inputs=None):
+    """Build approved inputs/digest BEFORE invocation, from trusted LOCAL source.
+
+    No returned artifact is read, no owner/analyzer is imported. Packet replay
+    never calls this loader: it uses the data-only projection above. Cohort and
+    normalization inputs must be supplied from the independently approved plan.
+    """
+    require(epsilon in {"lowe", "highe"}, "native_epsilon_unsupported")
+    require(not os.environ.get("LT_BG_PROFILE_SNAPSHOT_JSON", "").strip(),
+            "native_external_authority_snapshot_unsupported")
+    path = contained(root, NATIVE_AUTHORITY)
+    raw = path.read_bytes()
+    spec = importlib.util.spec_from_file_location("_kaonlt_local_scientific_authority", path)
+    authority = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(authority)
+    runtime = authority.resolve_analysis_runtime_config("4p4", "2p74", allow_test_setting=False)
+    optimizer = authority.get_resolved_bg_profile_settings()
+    inp = {"Q2": "4p4", "W": "2p74", "ParticleType": "kaon", "EPSSET": epsilon[:-1],
+        "analysis_runtime_config": runtime, "analysis_runtime_config_hash": runtime["config_hash"],
+        **{k: runtime[k] for k in NATIVE_POLICY_MIRRORS},
+        "bg_active_profile": authority.get_active_bg_profile_name(), "bg_resolved_profile": optimizer,
+        **native_subtraction_defaults(raw), "allow_unpaired_canonical_binning": False}
+    planned_inputs = {} if planned_inputs is None else planned_inputs
+    allowed = {*NATIVE_POLICY_MIRRORS, *NATIVE_SUBTRACTION_DEFAULTS, *NATIVE_SCIENTIFIC_INPUTS,
+               "pion_component_dynamic_alignment", "allow_unpaired_canonical_binning"}
+    require(isinstance(planned_inputs, dict) and set(planned_inputs) <= allowed,
+            "native_planned_scientific_inputs_invalid")
+    inp.update(planned_inputs)
+    projection = native_scientific_configuration(inp, optimizer, raw)
+    require(path.read_bytes() == raw, "native_authority_changed_during_resolution")
+    return {"inpDict": inp, "resolved_optimizer_settings": optimizer, "projection": projection,
+            "sha256": sha(encode(projection))}
+
+
+@contextmanager
+def native_archive(payload):
+    # ZipFile needs seekable input. Spill large archives to a private temporary
+    # file; do not materialize scientific ZIPs in memory or extract any member.
+    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as stream:
+        if isinstance(payload, bytes):
+            stream.write(payload)
+        else:
+            with payload.open() as src:
+                digest, size = digest_stream(src, stream)
+            require({"sha256": digest, "bytes": size} == member_identity(payload),
+                    "native_archive_changed")
+        stream.seek(0)
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                yield archive
+        except (zipfile.BadZipFile, KeyError, RuntimeError, EOFError) as exc:
+            raise Blocked("native_archive_unreadable") from exc
+
+
+def native_json(archive, name):
+    require(archive.getinfo(name).file_size <= 32 * 1024 * 1024,
+            "native_metadata_too_large:" + name)
+    value = decode(archive.read(name))
+    require(isinstance(value, dict), "native_record_not_object:" + name)
+    return value
+
+
+def native_identity(payload, record, label, size_key="bytes"):
+    require(isinstance(record, dict) and type(record.get(size_key)) is int
+            and record[size_key] >= 0 and HEX64.fullmatch(str(record.get("sha256", ""))),
+            "native_identity_missing:" + label)
+    require(member_identity(payload) == {"sha256": record["sha256"], "bytes": record[size_key]},
+            "native_identity_mismatch:" + label)
+
+
+def native_invocation(request):
+    p = request["production"]
+    require(p["chain"] == {"launcher": "run_Prod_Analysis.sh", "producer": "src/main.py",
+            "checker": NATIVE_OWNER, "collector": "testing/collect_pion_hgcer_validation_bundle.py",
+            "invocation": NATIVE_OWNER}, "native_execution_chain_mismatch")
+    outputs = output_declarations(request)
+    require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip"),
+            "native_output_scope_unsupported:one_native_zip_required")
+    argv = p["argv"]
+    required = {"--source-commit", "--repo", "--outdir", "--output", "--candidate-materialization-dir"}
+    require(len(argv) == 2 * len(required) and set(argv[::2]) == required,
+            "native_invocation_mismatch")
+    args = dict(zip(argv[::2], argv[1::2]))
+    require(args["--source-commit"] == "{SOURCE_COMMIT}" and args["--repo"] == "{REPO_ROOT}"
+            and args["--outdir"] == "{ARTIFACT_ROOT}"
+            and args["--output"] == "{" + outputs[0]["role"] + "}/" + outputs[0]["path"]
+            and args["--candidate-materialization-dir"].startswith("{ARTIFACT_ROOT}/")
+            and p["mode"] == "full", "native_invocation_mismatch")
+    relative(args["--candidate-materialization-dir"].removeprefix("{ARTIFACT_ROOT}/"))
+    return outputs
+
+
+def validate_native(members, request, source):
+    """One cross-record admission path for ingestion, verify and evidence review.
+
+    This checks original recorded execution evidence, not scientific truth or
+    authenticated receipt authorship. Unsupported schemas stay unsupported.
+    """
+    retrieval = request["operation"] == "retrieval"
+    p = ({"owner": NATIVE_OWNER, "native": request["retrieval_evidence"], "mode": "full"}
+         if retrieval else request["production"])
+    if p["owner"] == "testing/run_e8_2_canonical_five_baseline_yield_gate.py":
+        raise Blocked("native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes")
+    require(p["owner"] == NATIVE_OWNER, "native_owner_unsupported:" + p["owner"])
+    if not retrieval:
+        native_invocation(request)
+    require("native" in p, "native_configuration_expectations_missing")
+    require("publication.json" in members, "publication_review_missing")
+    reviews_pass(members, request, source)
+    commit = (request["inputs"][0]["producer"] if retrieval else
+              decode(members["publication.json"])["commit"])
+    require(HEX40.fullmatch(str(commit)), "native_original_producer_identity_missing")
+    if retrieval:
+        require(isinstance(source.get("native_producer_source"), dict)
+                and source["native_producer_source"].get("commit") == commit,
+                "native_original_owner_source_missing")
+    status_raw = members.get("native/result/owner-status.json")
+    require(isinstance(status_raw, bytes), "native_original_owner_status_missing")
+    status = decode(status_raw)
+    require(isinstance(status, dict), "native_owner_record_invalid")
+    require(status.get("schema_version") == "e8_4_fix5_canonical_five_owner_gate_status/v1",
+            "native_owner_schema_unsupported")
+    require(status.get("status") == "success" and status.get("stage") == "complete"
+            and status.get("failure_reason") is None, "owner_not_successful")
+    require(status.get("source_commit") == commit, "owner_source_mismatch")
+    require(type(status.get("analysis_returncode")) is int and status["analysis_returncode"] == 0,
+            "analysis_not_successful")
+    for flag in ("analysis_started", "analysis_completed", "artifact_verification_completed",
+                 "collector_source_preflight_completed", "collection_completed",
+                 "zip_verification_completed", "worktree_cleanup_completed"):
+        require(status.get(flag) is True, "owner_gate_incomplete:" + flag)
+    require(status.get("kinematic") == "Q4p4W2p74" and status.get("settings") == NATIVE_SETTINGS,
+            "native_owner_setting_mismatch")
+    outputs = request["inputs"] if retrieval else output_declarations(request)
+    require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip"),
+            "native_output_scope_unsupported:one_native_zip_required")
+    output = outputs[0]
+    name = "payload/" + output["role"] + "/" + output["path"]
+    require(name in members, "native_bundle_missing")
+    zip_identity = status.get("zip_identity")
+    native_identity(members[name], zip_identity, "owner_zip")
+    original_path = zip_identity.get("path")
+    require(isinstance(original_path, str) and status.get("expected_zip_path") == original_path
+            and original_path.replace("\\", "/").endswith("/" + output["path"]),
+            "native_attempt_mismatch")
+    if not retrieval:
+        require(sha(original_path.encode("utf-8")) == p["native"]["attempt_sha256"],
+                "native_attempt_expectation_mismatch")
+    else:
+        require(request["inputs"][0]["cohort"] == sha(encode(zip_identity)),
+                "native_retrieval_expectations_mismatch")
+    profile, owner = native_sources(members, source)
+    companion = status.get("companion_evidence", {})
+    require(isinstance(companion, dict) and set(companion) == {"log", "run_summary"},
+            "native_identity_missing:companion_inventory")
+    for key, filename in (("log", "analysis.log"), ("run_summary", "run-summary.json")):
+        raw = members.get("native/result/" + filename)
+        require(isinstance(raw, bytes), "native_companion_missing:" + key)
+        native_identity(raw, companion.get(key), "companion_" + key)
+        suffix = ".log" if key == "log" else "-run-summary.json"
+        require(companion[key].get("path") == original_path[:-4] + suffix,
+                "native_companion_attempt_mismatch:" + key)
+    require(status.get("delivered_gate_status_path") == original_path[:-4] + "-gate-status.json",
+            "native_status_delivery_mismatch")
+    summary_raw = members["native/result/run-summary.json"]
+    summary = decode(summary_raw)
+    require(isinstance(summary, dict), "native_summary_record_invalid")
+    require(summary.get("schema_version") == "e8_4_fix5_canonical_five_run_summary/v1"
+            and summary.get("source_commit") == commit and summary.get("settings") == NATIVE_SETTINGS,
+            "native_summary_identity_mismatch")
+    require(summary.get("analysis_command") == owner.get("COMMAND") ==
+            ["./run_Prod_Analysis.sh", "4p4", "2p74"] and p["mode"] == "full",
+            "native_analysis_invocation_mismatch")
+    require(type(summary.get("analysis_returncode")) is int and summary["analysis_returncode"] == 0
+            and summary.get("log_sha256") == sha(members["native/result/analysis.log"]),
+            "native_summary_log_mismatch")
+    require(isinstance(summary.get("analysis_worktree"), dict)
+            and summary.get("analysis_worktree") == status.get("analysis_worktree")
+            and summary.get("analysis_worktree", {}).get("head") == commit
+            and summary["analysis_worktree"].get("detached") is True
+            and summary["analysis_worktree"].get("owner_created") is True,
+            "native_execution_source_mismatch")
+    require(summary.get("zip_identity", {}).get("path") == original_path,
+            "native_summary_attempt_mismatch")
+    original_log = status.get("analysis_log_path")
+    require(isinstance(original_log, str) and original_log.endswith(".log")
+            and PurePosixPath(original_log).name == PurePosixPath(original_path).stem + ".log"
+            and summary.get("zip_identity", {}).get("success_receipt") ==
+                original_log[:-4] + "-gate-status.json", "native_original_status_link_missing")
+    checker = summary.get("setting_verification")
+    require(isinstance(checker, list) and all(isinstance(r, dict) for r in checker)
+            and [{k: r.get(k) for k in ("phi", "epsilon")}
+            for r in checker] == NATIVE_SETTINGS and all(
+                r.get("renderer_failures") == [] and type(r.get("page_count")) is int
+                and r["page_count"] > 0 and r.get("producer_e8_4_authority_and_parent_gates_passed") is True
+                for r in checker), "native_checker_coverage_invalid")
+    for checks in (status.get("collector_source_checks"), summary.get("collector_source_checks")):
+        require(isinstance(checks, list) and len(checks) == len(NATIVE_CHECKS)
+                and all(isinstance(c, dict) for c in checks)
+                and {c.get("name") for c in checks} == NATIVE_CHECKS
+                and all(type(c.get("returncode")) is int
+                and c["returncode"] == 0 for c in checks), "native_source_checks_incomplete")
+    require(status["collector_source_checks"] == summary["collector_source_checks"],
+            "native_source_checks_conflict")
+    with native_archive(members[name]) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)), "native_duplicate_member")
+        for info in archive.infolist():
+            relative(info.filename.rstrip("/") if info.is_dir() else info.filename)
+            require(stat.S_IFMT(info.external_attr >> 16) in {
+                0, stat.S_IFDIR if info.is_dir() else stat.S_IFREG}, "native_member_type_invalid")
+        require(archive.testzip() is None, "native_crc_failed")
+        manifest = native_json(archive, "manifest.json")
+        require(manifest.get("schema_version") == "pion_hgcer_validation_bundle/v4"
+                and manifest.get("complete") is True and manifest.get("errors") == [],
+                "native_manifest_incomplete")
+        require(manifest.get("git_head") == commit and manifest.get("required_analysis_commit") == commit
+                and manifest.get("validation_profile") == profile["validation_profile"]
+                and manifest.get("requested_kinematic") == "Q4p4W2p74"
+                and manifest.get("requested_settings") == NATIVE_SETTINGS,
+                "native_manifest_identity_mismatch")
+        # Collection re-runs source checks in another detached worktree. Timings,
+        # paths and test stdout need not equal the owner's earlier preflight.
+        collection_checks = manifest.get("source_checks")
+        require(isinstance(collection_checks, list) and len(collection_checks) == len(NATIVE_CHECKS)
+                and all(isinstance(c, dict) for c in collection_checks)
+                and {c.get("name") for c in collection_checks} == NATIVE_CHECKS
+                and all(type(c.get("returncode")) is int and c["returncode"] == 0 for c in collection_checks)
+                and manifest.get("required_analysis_commit_is_ancestor") is True
+                and manifest.get("unexpected_committed_files_after_required_analysis_commit") == [],
+                "native_manifest_source_checks_mismatch")
+        rows = manifest.get("settings", [])
+        require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
+                and [{k: r.get(k) for k in ("phi", "epsilon")} for r in rows] == NATIVE_SETTINGS,
+                "native_manifest_setting_mismatch")
+        expected = {"manifest.json", "source_state.txt", "source_checks.txt", "global/"}
+        artifact_records, entries = summary.get("artifacts"), {}
+        require(isinstance(artifact_records, dict), "native_owner_inventory_missing")
+        for row, scope, prefix in [(manifest, "global", "global")] + [
+                (r, "settings", r["phi"] + "_" + r["epsilon"]) for r in rows]:
+            inventory = row.get("global_artifacts" if scope == "global" else "artifacts", {})
+            require(isinstance(inventory, dict)
+                    and set(inventory) == {d["key"] for d in profile["artifacts"][scope]},
+                    "native_inventory_keys_mismatch")
+            expected.add(prefix + "/")
+            for declaration in profile["artifacts"][scope]:
+                basename = declaration["basename_template"].format(kinematic="Q4p4W2p74", **(
+                    {} if scope == "global" else {k: row[k] for k in ("phi", "epsilon")}))
+                entry = inventory[declaration["key"]]
+                path = prefix + "/" + basename
+                require(isinstance(entry, dict) and entry.get("archive_path") == path
+                        and entry.get("status") == "exists",
+                        "native_artifact_path_mismatch:" + path)
+                if declaration["kind"] == "json":
+                    require(entry.get("json_status") == "valid", "native_json_check_missing:" + path)
+                    native_json(archive, path)
+                elif declaration["key"] == "procedure_pdf":
+                    with archive.open(path) as stream:
+                        require(stream.read(5) == b"%PDF-", "native_pdf_header_invalid:" + path)
+                expected.add(path)
+                with archive.open(path) as stream:
+                    digest, size = digest_stream(stream)
+                identity = {"sha256": digest, "bytes": size}
+                native_identity(ArchivePayload(None, path, digest, size),
+                                entry, path, "byte_size")
+                if declaration["key"].startswith("candidate_"):
+                    require(digest == owner.get("MATERIALIZATION_SHA256", {}).get(declaration["key"][-2:]),
+                            "native_frozen_candidate_mismatch:" + path)
+                if declaration["key"] == "run_summary":
+                    require(archive.read(path) == summary_raw, "native_summary_copy_mismatch")
+                else:
+                    native_identity(ArchivePayload(None, path, digest, size),
+                                    artifact_records.get(basename), "owner_artifact:" + basename)
+                entries[path] = entry
+        require(set(names) == expected, "native_archive_inventory_mismatch")
+        summary_basename = owner["SUMMARY"]
+        require(set(artifact_records) == {PurePosixPath(n).name for n in entries
+                if PurePosixPath(n).name != summary_basename}, "native_owner_inventory_mismatch")
+        for eps in ("lowe", "highe"):
+            prefix = "Left_" + eps + "/kaon_FullAnalysis_Q4p4W2p74_" + eps
+            full = native_json(archive, prefix + ".json")
+            ledger = native_json(archive, prefix + "_correction_ledger_no_empirical_residual.json")
+            inp = full.get("inpDict")
+            require(isinstance(inp, dict) and inp and isinstance(ledger.get("resolved_optimizer_settings"), dict)
+                    and ledger["resolved_optimizer_settings"], "native_effective_configuration_missing:" + eps)
+            histlist = full.get("histlist")
+            require(isinstance(histlist, list) and all(isinstance(h, dict) for h in histlist)
+                    and all(inp.get(k) == v for k, v in {"Q2": "4p4", "W": "2p74",
+                    "ParticleType": "kaon", "EPSSET": eps[:-1],
+                    "OutFilename": "FullAnalysis_Q4p4W2p74_" + eps}.items())
+                    and ledger.get("active_profile") == "no_empirical_residual"
+                    and inp.get("bg_active_profile") == "no_empirical_residual"
+                    and Counter(h.get("phi_setting") for h in histlist)
+                    == Counter(s["phi"] for s in NATIVE_SETTINGS if s["epsilon"] == eps),
+                    "native_configuration_identity_mismatch:" + eps)
+            require(sha(encode(native_scientific_configuration(
+                    inp, ledger["resolved_optimizer_settings"], members["native/source/background_config.py"])))
+                    == p["native"]["configuration_sha256"][eps], "native_configuration_mismatch:" + eps)
+    return {"producer_commit": summary["source_commit"], "execution_owner": p["owner"],
+            "collector_commit": manifest["git_head"], "cohort": sha(encode(zip_identity)),
+            "original_output_path_sha256": sha(original_path.encode("utf-8")),
+            "historical_sha256": zip_identity["sha256"], "observed_sha256": zip_identity["sha256"],
+            "configuration_sha256": p["native"]["configuration_sha256"],
+            "provenance_status": "ORIGINAL RECORDS CHECKED / SCIENTIFIC ACCEPTANCE NOT VERIFIED"}
 
 
 def packet_read(path):
@@ -438,6 +900,25 @@ def packet_read(path):
     source = decode(members["source.json"])
     require(source.get("digest") == sha(encode(source.get("entries"))), "source_digest_mismatch")
     require(source.get("handoff_digest") == handoff_digest(members, source), "handoff_content_changed")
+    expected_inputs = {"payload/" + i["role"] + "/" + i["path"] for i in request.get("inputs", [])}
+    if request["operation"] == "analysis":
+        require(set(source.get("input_members", [])) == expected_inputs, "analysis_input_inventory_mismatch")
+        if expected_inputs:
+            records = decode(members.get("inputs.json", b"null"))
+            require(isinstance(records, list) and len(records) == len(expected_inputs)
+                    and {r.get("member") for r in records} == expected_inputs,
+                    "analysis_input_records_missing")
+            declared = {(i["role"], i["path"]): i for i in request["inputs"]}
+            for r in records:
+                original = declared.get((r.get("role"), r.get("path")))
+                require(original is not None and r["member"] in members
+                        and member_identity(members[r["member"]]) == {"sha256": r.get("sha256"), "bytes": r.get("bytes")}
+                        and all(r.get(k) == original[k] for k in ("producer", "cohort"))
+                        and r.get("historical_sha256") == original["sha256"]
+                        and r.get("observed_sha256") == r["sha256"]
+                        and (original["sha256"] is None or original["sha256"] == r["sha256"])
+                        and r.get("provenance_status") == "DECLARED / NOT VERIFIED",
+                        "analysis_input_identity_mismatch")
     for name, raw in members.items():
         if name.startswith("reviews/"):
             gate = name.removeprefix("reviews/").removesuffix(".json")
@@ -455,8 +936,9 @@ def packet_read(path):
                     "review_order_invalid")
     if "result.json" in members:
         result = decode(members["result.json"])
-        if request["operation"] == "production":
-            production_provenance_unavailable()
+        if request["operation"] == "production" or "retrieval_evidence" in request:
+            native = validate_native(members, request, source)
+            require(result.get("native_provenance") == native, "native_result_claims_mismatch")
         require(all(result.get(k) == v for k, v in binding(request, source).items()),
                 "result_binding_mismatch")
         records = result.get("inputs") if request["operation"] == "retrieval" else result.get("outputs")
@@ -472,7 +954,7 @@ def packet_read(path):
                     and member_identity(members[name]) == {"sha256": record["sha256"], "bytes": record["bytes"]},
                     "result_file_identity_mismatch")
             prior = declared[(record["role"], record["path"])]
-            if prior is not None:
+            if prior is not None and "retrieval_evidence" not in request:
                 require(all(record.get(k) == prior[k] for k in ("producer", "cohort"))
                         and (prior["sha256"] is None or prior["sha256"] == record["sha256"]),
                         "result_producer_or_cohort_mismatch")
@@ -481,6 +963,22 @@ def packet_read(path):
                         and record.get("provenance_status") == "DECLARED / NOT VERIFIED"
                         and record.get("prior_hash_verified") is (prior["sha256"] is not None),
                         "result_provenance_labels_invalid")
+            elif request["operation"] == "production" or "retrieval_evidence" in request:
+                require(record.get("producer") == native["producer_commit"]
+                        and record.get("cohort") == native["cohort"]
+                        and record.get("historical_sha256") == native["historical_sha256"]
+                        and record.get("observed_sha256") == native["observed_sha256"]
+                        and record.get("provenance_status") == native["provenance_status"]
+                        and record.get("prior_hash_verified") is True, "native_output_claims_mismatch")
+                if prior is not None:
+                    require(record["producer"] == prior["producer"] and record["cohort"] == prior["cohort"]
+                            and (prior["sha256"] is None or record["sha256"] == prior["sha256"]),
+                            "native_retrieval_expectations_mismatch")
+        require(result.get("operation") == request["operation"] and result.get("owner_success") is True
+                and result.get("scientific_acceptance") == "NOT VERIFIED", "result_claims_invalid")
+        if request["operation"] == "retrieval":
+            require(result.get("collector_commit") == decode(members["publication.json"])["commit"],
+                    "retrieval_collector_identity_mismatch")
     if "reviews/evidence_review.json" in members:
         require("result.json" in members and decode(members["result.json"]).get("owner_success") is True,
                 "owner_not_successful")
@@ -508,6 +1006,11 @@ def packet_read(path):
         permitted.add("result.json")
         result = decode(members["result.json"])
         permitted.update(item["member"] for item in result.get("inputs", result.get("outputs", [])))
+        if request["operation"] == "production" or "retrieval_evidence" in request:
+            permitted.update("native/result/" + n for n in (
+                "owner-status.json", "analysis.log", "run-summary.json"))
+    if request.get("production", {}).get("owner") == NATIVE_OWNER or "retrieval_evidence" in request:
+        permitted.update("native/source/" + n for n, _ in NATIVE_SOURCE_FILES)
     require(set(members) == permitted, "packet_member_set_mismatch")
     return members, request, source
 
@@ -517,6 +1020,24 @@ def prepare(root, request, output, environment=None):
     health_digest = memory_health(root)
     source = snapshot(root, request)
     source["memory_health_receipt_sha256"] = health_digest
+    if "retrieval_evidence" in request:
+        producer = request["inputs"][0]["producer"]
+        require(HEX40.fullmatch(str(producer)), "native_original_producer_identity_missing")
+        try:
+            tree = git(root, "ls-tree", "-r", "-z", producer, "--", *(path for _, path in NATIVE_SOURCE_FILES))
+        except Blocked as exc:
+            raise Blocked("native_original_owner_source_unavailable:" + producer) from exc
+        blobs = {}
+        for row in tree.split(b"\0"):
+            if row:
+                metadata, name = row.split(b"\t", 1)
+                mode, kind, blob = metadata.decode().split()
+                require(mode in {"100644", "100755"} and kind == "blob", "native_original_source_type")
+                blobs[name.decode()] = blob
+        for _, path in NATIVE_SOURCE_FILES:
+            require(blobs.get(path) == (source["entries"].get(path) or {}).get("blob")
+                    and path in blobs, "native_original_owner_source_incompatible:" + path)
+        source["native_producer_source"] = {"commit": producer, "blobs": blobs}
     if request["operation"] == "production":
         p = request["production"]
         require(all(source["entries"].get(n) for n in p["chain"].values()),
@@ -546,6 +1067,10 @@ def prepare(root, request, output, environment=None):
         require(all(a in declared_options for a in p["argv"] if a.startswith("--")),
                 "production_owner_option_not_declared")
     members = {"request.json": encode(request), "source.json": encode(source)}
+    if request.get("production", {}).get("owner") == NATIVE_OWNER or "retrieval_evidence" in request:
+        for name, path in NATIVE_SOURCE_FILES:
+            require(source["entries"].get(path), "native_source_not_reviewed:" + path)
+            members["native/source/" + name] = contained(root, path).read_bytes()
     source["input_members"] = []
     if request["operation"] == "analysis" and request.get("inputs"):
         require(environment is not None, "analysis_inputs_environment_missing")
@@ -697,13 +1222,22 @@ def tcsh_token(value, commit):
 
 
 def command(root, packet, environment=None):
-    _, request, _, observed = farm_ready(root, packet)
+    members, request, source, observed = farm_ready(root, packet)
     commit = observed["commit"]
     if request.get("inputs"):
         require(environment is not None, "command_inputs_environment_missing")
-        collect_files(request, environment)
+        payload, _ = collect_files(request, environment)
+        if "retrieval_evidence" in request:
+            item = request["inputs"][0]
+            original = contained(environment[item["role"]], item["path"])
+            validate_native({**members, **payload, **read_native_evidence(
+                original, environment[item["role"]])}, request, source)
     if request["operation"] == "production":
         p = request["production"]
+        require(p["owner"] == NATIVE_OWNER and "native" in p,
+                "native_production_command_unsupported")
+        native_sources(members, source)
+        native_invocation(request)
         argv = [p["owner"], *p["argv"]]
         require("{SOURCE_COMMIT}" in p["argv"], "production_source_argument_missing")
     else:
@@ -759,10 +1293,41 @@ def retrieve(root, packet, environment, output):
     payload, records = collect_files(request, environment)
     require(not (set(payload) & set(members)), "payload_collision")
     members.update(payload)
+    native_result = {}
+    if "retrieval_evidence" in request:
+        item = request["inputs"][0]
+        original = contained(environment[item["role"]], item["path"])
+        members.update(read_native_evidence(original, environment[item["role"]]))
+        native = validate_native(members, request, source)
+        require(item["producer"] == native["producer_commit"] and item["cohort"] == native["cohort"],
+                "native_retrieval_expectations_mismatch")
+        for r in records:
+            r.update(historical_sha256=native["historical_sha256"], prior_hash_verified=True,
+                     provenance_status=native["provenance_status"])
+        native_result["native_provenance"] = native
     members["result.json"] = encode({"operation": "retrieval", **binding(request, source),
-        "collector_commit": observed["commit"], "inputs": records,
+        "collector_commit": observed["commit"], "inputs": records, **native_result,
         "scientific_acceptance": "NOT VERIFIED", "owner_success": True})
     archive_write(output, members)
+
+
+def read_native_evidence(original, role_root, raw_status=None):
+    """Only the existing owner's three exact companion names, no search."""
+    root = Path(role_root).resolve(strict=True)
+    result = {}
+    for suffix, name in ((".log", "analysis.log"), ("-run-summary.json", "run-summary.json"),
+                         ("-gate-status.json", "owner-status.json")):
+        candidate = original.with_name(original.stem + suffix)
+        relative_name = candidate.relative_to(root).as_posix()
+        path = contained(root, relative_name)
+        require(path.stat().st_size <= 32 * 1024 * 1024, "native_companion_too_large:" + name)
+        with path.open("rb") as stream:
+            raw = stream.read(32 * 1024 * 1024 + 1)
+        require(len(raw) <= 32 * 1024 * 1024, "native_companion_too_large:" + name)
+        result["native/result/" + name] = raw
+    if raw_status is not None:
+        require(result["native/result/owner-status.json"] == raw_status, "native_delivered_status_conflict")
+    return result
 
 
 def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None):
@@ -775,6 +1340,7 @@ def ingest_result(packet, owner_status, environment, output, owner_status_bytes=
     require(all(published.get(k) == v for k, v in binding(request, source).items()),
             "publication_binding_mismatch")
     require("result.json" not in members, "result_already_collected")
+    require(isinstance(owner_status, dict), "native_owner_record_invalid")
     require(owner_status.get("status") == "success" and owner_status.get("failure_reason") is None,
             "owner_not_successful")
     require(owner_status.get("source_commit") == published["commit"], "owner_source_mismatch")
@@ -783,7 +1349,47 @@ def ingest_result(packet, owner_status, environment, output, owner_status_bytes=
     for flag in ("artifact_verification_completed", "collection_completed", "zip_verification_completed"):
         require(owner_status.get(flag) is True, "owner_gate_incomplete:" + flag)
     require(request.get("expected_outputs"), "expected_outputs_missing")
-    production_provenance_unavailable()
+    owner = request["production"]["owner"]
+    if owner == "testing/run_e8_2_canonical_five_baseline_yield_gate.py":
+        raise Blocked("native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes")
+    require(owner == NATIVE_OWNER, "production_provenance_unsupported:owner_schema")
+    require(owner_status.get("schema_version") == "e8_4_fix5_canonical_five_owner_gate_status/v1",
+            "native_owner_schema_unsupported")
+    require("native" in request["production"], "native_configuration_expectations_missing")
+    output = collection_destination(environment, output)
+    declarations = output_declarations(request)
+    require(len(declarations) == 1 and declarations[0]["path"].endswith(".zip"),
+            "native_output_scope_unsupported:one_native_zip_required")
+    item = declarations[0]
+    require(item["role"] in environment, "environment_role_missing:" + item["role"])
+    original = contained(environment[item["role"]], item["path"])
+    # A retained transfer may have moved roots. Original-attempt identity is
+    # checked against the approved path digest, never this custody location.
+    require(isinstance(owner_status.get("expected_zip_path"), str)
+            and owner_status["expected_zip_path"].replace("\\", "/").endswith("/" + item["path"]),
+            "native_attempt_mismatch")
+    raw_status = encode(owner_status) if owner_status_bytes is None else owner_status_bytes
+    require(decode(raw_status) == owner_status, "native_status_bytes_conflict")
+    evidence = read_native_evidence(original, environment[item["role"]], raw_status)
+    identity = owner_status.get("zip_identity")
+    require(isinstance(identity, dict) and type(identity.get("bytes")) is int
+            and identity["bytes"] >= 0 and HEX64.fullmatch(str(identity.get("sha256", ""))),
+            "native_identity_missing:owner_zip")
+    outputs = {"inputs": [{**item, "sha256": identity.get("sha256"),
+                            "producer": owner_status["source_commit"], "cohort": "pending-native-validation"}]}
+    payload, records = collect_files(outputs, environment)
+    require(not (set(payload) & set(members)), "payload_collision")
+    members.update(evidence)
+    members.update(payload)
+    native = validate_native(members, request, source)
+    for record in records:
+        record.update(producer=native["producer_commit"], cohort=native["cohort"],
+                      provenance_status=native["provenance_status"])
+    members["result.json"] = encode({"operation": "production", **binding(request, source),
+        "native_provenance": native, "outputs": records, "owner_success": True,
+        "scientific_acceptance": "NOT VERIFIED"})
+    # Validate the exact candidate members before any accepted destination exists.
+    archive_write(output, members)
 
 
 def main(argv=None):
