@@ -3057,3 +3057,112 @@ managed turn-diff refs; exact historical full-ref preservation is NOT VERIFIED.
 All refs immediately before/after the narrow configuration repair are identical.
 Final tests use allowlisted read-only source queries in the designated worktree,
 with original-checkout Git environment routing removed.
+
+
+## December 9 ordinary-production operational correction
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING — local correction from
+`a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`, under the existing December 8
+integration contract and its user-authorized December 9 amendment. Independent
+actual-diff review remains NEXT before user publication, synchronization and
+farm validation. This checkpoint supersedes December 8's manual runtime Sigma
+and colleague external-declaration prerequisites; it does not change historical
+owner failures/retries, formal admission, Outcome B or Method A/B roles.
+
+The ordinary Sigma loader uses the existing setting-specific background-sample
+configuration, authenticates all five retained reconstructed products against
+December 1 archive member hashes, requires actual coordinate/selection/Weight
+branches and finite values, reads native Weight once, and checks current parent
+count/signed/Sumw2 histogram closure before fitting. No native raw/binary
+retrieval, consumer-clone generation, Sigma regeneration or old-grid downstream
+receipt is required. Reauthenticated five reconstructed trees contain 876,643
+rows; archived anomaly populations remain present rather than being cut to
+manufacture a diagnostic acceptance. Missing/wrong-setting/changed bytes or
+missing/nonfinite fields fail at the affected input.
+
+Colleague mode applies the released run lists through the ordinary run-list and
+combine owners, feeding the same selected membership to kaon inputs, physical-
+pion control inputs and established effective-charge calculation. It classifies
+retained uncut kaon skims with the released prompt/random/RF/PID cuts and uses
+the existing cut owner for the polygon, HGCer hole, shifts and saturation
+coefficient. Physical-pion classification and its random-window normalization
+remain unchanged; kaon timing scaling follows the selected widths. In-file
+combine metadata is generated and checked by production; no external declaration
+file is requested. Missing retained skims, selected runs or fields are explicit
+input failures. Reconstruction-offset and luminosity equivalence to paper remain
+NOT VERIFIED and are not inferred from the profile or filenames.
+
+Local evidence: 25 tests in the full operational/covariance suite and 25 in a
+final routing-only run pass with zero skips (26 distinct tests). The latter
+omits the unchanged eight-draw runtime-yield fixture and adds actual shell
+merge-dispatch checks for both selected profiles and ordinary defaults. Both
+3x9 and 3x8 outputs pass through existing unseparated and LT owners with real
+covariance/model-response arithmetic; Fortran child IO alone is a fixture.
+Iteration-zero reuse and exact ordinary configuration regression pass. Existing
+authenticated 128-draw study/60-state producer/default receipts are retained and
+reused with unchanged numerical kernels; no detached study was repeated.
+Python 3.12.10, NumPy 2.5.5, SciPy 1.16.1 and retained Uproot 5.7.8 were used.
+ROOT/PyROOT, compiled Fortran xmodel, full main, procedure rendering, farm
+execution and physical acceptance remain NOT VERIFIED. No commit/push/farm run.
+
+
+### December 9 independent-review RF/charge findings repair
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING — continue the existing correction
+from the same baseline and worktree. The earlier 26-test scope did not establish
+two required integration invariants: RF companion trees were identical to noRF
+trees because the combine expression applied RF too early, and declared run
+selection did not establish actual data/dummy effective-charge contributors.
+The existing contract is clarified; no source allowlist expansion is required.
+
+Selected colleague prompt/random noRF trees now apply the released non-RF cuts;
+only RF companions add the released RF window. The unchanged proton source owner
+consumes noRF and restores RF afterward. A local IO witness at phase 0.5 ns,
+outside the released low window [1.3,3.0], enters proton cleaning, receives a
+0.25 proton probability/0.75 cleaned factor, and is subsequently rejected by RF
+(final factor zero). Accepted phase 2.0 ns retains 0.75. All four signed sources
+are exercised with the actual existing probability/lookup/restoration functions.
+No fitter, proton model, or statistical kernel is changed or replaced.
+
+For selected Joint D, the existing combine owner records successfully added run
+inventories per tree and verifies input availability; zero-entry trees retain
+run exposure rather than inventing events. The ordinary charge producer's actual
+seven-line result is bound to that inventory before charge summing. Missing,
+skipped, duplicate or misaligned contributors fail explicitly for either data
+or dummy. The generated binding is rechecked at the existing prepass/subtraction
+caller. Ordinary normalization formulas and unselected producer IO are unchanged.
+Automatic selected combine is limited to iteration-zero analysis; later MC-only
+iteration retains frozen experimental subtraction. No user-supplied new receipt.
+
+Twenty-eight focused routing/extraction/covariance/default tests pass with zero
+skips; retained Sigma bytes and all 876,643 branch rows are reauthenticated in
+that suite. The eight-draw selected-yield fixture and authenticated full fit bank
+are retained from prior evidence rather than repeated. The cumulative actual
+diff includes the earlier correction and these two repairs. The older original
+checkout and earlier review packages remain untouched. Independent review is
+NEXT; ROOT/PyROOT, full main, compiled Fortran, farm and physical acceptance
+remain NOT VERIFIED. No regeneration, historical raw retrieval, commit or push.
+
+
+### December 9 launcher positional-routing correction
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING — same baseline and contract.
+The user reports that independent focused review passed the RF-ordering and
+charge-contributor repairs. Those changes and retained Sigma inputs are preserved.
+The remaining blocker was internal assignment of c_flag for automatic combining:
+that option also made the parser read positional slots 2/3 for the ordinary owner
+invocation `./run_Prod_Analysis.sh 4p4 2p74`. Keep c_flag exclusive to explicit
+`-c`; merge_requested separately decides whether the combine branch executes.
+No allowlist expansion or scientific kernel change is needed.
+
+A source-exact launcher-prefix regression reproduces the pre-fix stdin read for
+both Joint D profiles. After repair, the exact owner invocation and explicit
+`-c 4p4 2p74` reach combine for native and colleague profiles at both epsilon
+passes with stdin closed and a read trap. Ordinary legacy dispatch and explicit
+legacy `-c` retain their respective branches and positional kinematics. All
+29 focused routing/extraction/covariance/default tests pass without skips.
+External path, cleanup and symlink IO are disposable fixtures; no production
+merge or analysis executes. Prior numerical evidence is reused and authenticated.
+The complete cumulative actual diff and review ZIP retain earlier pending work.
+Independent actual-diff review is NEXT. ROOT, full main, compiled Fortran, farm
+and scientific acceptance remain NOT VERIFIED. No commit, push or farm execution.

@@ -318,6 +318,179 @@ def joint_d_colleague_configuration(inp_dict, phi_setting):
     return row
 
 
+def validate_joint_d_sigma_source(filename, inp_dict, phi_setting):
+    """Authenticate the existing reconstructed input, without historical raw files.
+
+    Production applies its CURRENT selection below this byte identity check.
+    Historical downstream grids/receipts do not describe that new population.
+    No generator normalization or Lambda iteration is applied to Sigma Weight.
+    """
+    from pathlib import Path
+    profile = json.loads((Path(__file__).resolve().parents[2] /
+        "input/kaon/joint_d_q4p4_colleague_profile.json").read_text())
+    epsilon = str(inp_dict["EPSSET"]).lower().removesuffix("e")+"e"
+    key = str(phi_setting).lower()+"_"+epsilon
+    retained = profile["sigma_simc"]["settings"].get(key)
+    if retained is None:
+        raise ValueError("Joint D Sigma genuine input unavailable for setting: "+key)
+    if not filename or not Path(filename).is_file():
+        raise ValueError("Joint D Sigma configured reconstructed input missing: "+str(filename))
+    digest=hashlib.sha256()
+    with open(filename,"rb") as stream:
+        for block in iter(lambda: stream.read(1024*1024),b""): digest.update(block)
+    if Path(filename).stat().st_size != retained["bytes"] or digest.hexdigest()!=retained["sha256"]:
+        raise ValueError("Joint D Sigma reconstructed input mismatch: "+key+" expected "+retained["sha256"]+" actual "+digest.hexdigest())
+    return dict(schema="joint_d_sigma_runtime_input/v1",setting=key,
+        source_sha256=digest.hexdigest(),archive_sha256=profile["sigma_simc"]["archive_sha256"],
+        member=retained["member"],weight_branch="Weight",normalization="native Weight once; parent composition normalization only",
+        historical_evidence="retained five-setting reconstructed products; no historical owner admission implied",
+        selection="current production cuts, HGCer hole and canonical grid")
+
+
+def apply_joint_d_colleague_selection(inp_dict, phi_setting):
+    """Apply the released analysis selection through the existing cut owner."""
+    selected=resolve_joint_d_selection(inp_dict)
+    if selected["estimator"]!="joint_d" or selected["profile"]!="colleague_q4p4":
+        return inp_dict
+    row=joint_d_colleague_configuration(inp_dict,phi_setting)
+    analysis=row["scientific_configuration"]["analysis"]
+    result=deepcopy(inp_dict)
+    result.update(phi_setting=phi_setting,cut_mode="poly",
+        poly_points=deepcopy(analysis["diamond_vertices"]),
+        mm_min=analysis["mm_cut"][0],mm_max=analysis["mm_cut"][1],
+        joint_d_colleague_projection=row["scientific_projection_sha256"])
+    return result
+
+
+def joint_d_colleague_tree_expression(configuration, kind, branches, *, rf_state="noRF"):
+    """Released cuts expressed on the existing uncut skim's canonical aliases.
+
+    Called by the existing combine owner; no replay/reconstruction or new input
+    files are requested. Missing retained fields are real input mismatches.
+    """
+    aliases={"CTime_eKCoinTime_ROC1":"CTime_ROC1", "H_cal_etottracknorm":"H_cal_etottracknorm",
+        "P_cal_etottracknorm":"P_cal_etottracknorm", "RFTime_SHMS_RFtimeDist":"P_RF_Dist",
+        "H_gtr_dp":"hsdelta", "H_gtr_th":"hsxptar", "H_gtr_ph":"hsyptar",
+        "P_gtr_dp":"ssdelta", "P_gtr_th":"ssxptar", "P_gtr_ph":"ssyptar"}
+    if rf_state not in ("noRF","RF"):
+        raise ValueError("Joint D colleague unknown RF tree state: "+str(rf_state))
+    cuts=configuration["analysis"][kind+"_cuts"]
+    expressions=[]
+    for original,windows in cuts.items():
+        # The proton estimator consumes the complete noRF population. Only
+        # its downstream RF companion defines restored membership.
+        if original=="RFTime_SHMS_RFtimeDist" and rf_state=="noRF": continue
+        field=aliases.get(original,original)
+        if field not in branches:
+            raise ValueError("Joint D colleague retained uncut skim missing selection field: "+field)
+        expression=field
+        if original=="H_gtr_dp":
+            if "hsxpfp" not in branches: raise ValueError("Joint D colleague retained skim missing hsxpfp")
+            expression="(hsdelta+({:.17g})*hsxpfp)".format(configuration["analysis"]["hms_sat_factor"])
+        expressions.append("("+"||".join("({}>={:.17g}&&{}<={:.17g})".format(expression,float(lo),expression,float(hi)) for lo,hi in windows)+")")
+    # Original released RF shifts are all zero. Do not silently ignore a future
+    # nonzero per-run shift in a chain that has no retained run-number branch.
+    if rf_state=="RF" and any(float(v)!=0 for v in configuration["analysis"]["rf_shifts"].values()):
+        raise ValueError("Joint D colleague nonzero per-run RF shifts require retained run identity")
+    return "&&".join(expressions)
+
+
+def _joint_d_merged_run_metadata(root, particle_type):
+    """Read the actual combine inventory shared by both selected profiles."""
+    marker=root.Get("joint_d_merged_runs")
+    if not marker: raise ValueError("Joint D merged run membership missing")
+    metadata=json.loads(str(marker.GetTitle()))
+    runs=list(map(int,metadata.get("runs",[])))
+    role=metadata.get("role")
+    if (metadata.get("schema")!="joint_d_merged_runs/v1" or not runs
+            or len(runs)!=len(set(runs)) or role not in ("data","dummy")
+            or metadata.get("particle")!=particle_type):
+        raise ValueError("Joint D invalid merged run membership")
+    tree_runs=metadata.get("tree_runs",{})
+    required={"Cut_"+particle_type.capitalize()+"_Events_"+kind+"_noRF" for kind in ("prompt","rand")}
+    if not required<=set(tree_runs) or any(sorted(map(int,value))!=sorted(runs) for value in tree_runs.values()):
+        raise ValueError("Joint D "+role+" merged tree/run membership mismatch")
+    entries=metadata.get("tree_entries",{})
+    for name in tree_runs:
+        tree=root.Get(name)
+        if not tree or name not in entries or int(tree.GetEntries())!=int(entries[name]):
+            raise ValueError("Joint D "+role+" merged tree inventory mismatch: "+name)
+    return metadata
+
+
+def bind_joint_d_effective_charge(merged_filename, requested_runs, particle_type, payload):
+    """Bind the current ordinary charge producer's actual seven-line result.
+
+    This is run by the launcher before summing charge. Missing/skipped runs or
+    misaligned value columns cannot survive as a smaller denominator. The
+    generated binding lives with this merge, never in a manual declaration.
+    """
+    import math,ROOT
+    root=ROOT.TFile.Open(str(merged_filename),"UPDATE")
+    if not root or root.IsZombie(): raise ValueError("Joint D merged charge input unreadable: "+str(merged_filename))
+    try:
+        metadata=_joint_d_merged_run_metadata(root,particle_type)
+        role=metadata["role"]
+        lines=payload.strip().splitlines()
+        if len(lines)!=7: raise ValueError("Joint D "+role+" effective-charge result must contain seven lines")
+        actual=list(map(int,lines[6].split()))
+        expected=list(map(int,str(requested_runs).split()))
+        merged=list(map(int,metadata["runs"]))
+        if (len(actual)!=len(set(actual)) or len(expected)!=len(set(expected))
+                or sorted(actual)!=sorted(merged) or sorted(expected)!=sorted(merged)):
+            raise ValueError("Joint D "+role+" effective-charge contributor mismatch: merged="+str(merged)+" actual="+str(actual)+" requested="+str(expected))
+        columns=[[float(v) for v in line.split()] for line in lines[:6]]
+        if any(len(values)!=len(actual) for values in columns):
+            raise ValueError("Joint D "+role+" missing/skipped effective-charge value contributor")
+        if (not all(math.isfinite(v) for values in columns for v in values)
+                or any(v<=0 for v in columns[0]) or any(v<0 for v in columns[1])):
+            raise ValueError("Joint D "+role+" invalid effective-charge contribution")
+        metadata["effective_charge"]=dict(contributors=actual,columns=columns,
+            producer="src/setup/findEffectiveCharge.py",result=payload,
+            result_sha256=hashlib.sha256(payload.encode()).hexdigest())
+        root.cd()
+        written=ROOT.TNamed("joint_d_merged_runs",json.dumps(metadata,sort_keys=True)).Write("joint_d_merged_runs",ROOT.TObject.kOverwrite)
+        if written<=0: raise ValueError("Joint D "+role+" effective-charge binding write failed")
+    finally: root.Close()
+
+
+def validate_joint_d_charge_binding(inp_dict, phi_setting, sources):
+    """Reject stale or absent data/dummy contributor bindings before subtraction."""
+    if resolve_joint_d_selection(inp_dict)["estimator"]!="joint_d": return None
+    import ROOT
+    result={}
+    for role,filename in sources.items():
+        root=ROOT.TFile.Open(str(filename),"READ")
+        if not root or root.IsZombie(): raise ValueError("Joint D "+role+" merged charge binding unreadable")
+        try:
+            metadata=_joint_d_merged_run_metadata(root,inp_dict["ParticleType"])
+            charge=metadata.get("effective_charge",{})
+            actual=charge.get("contributors",[])
+            if (metadata["role"]!=role or len(actual)!=len(set(actual))
+                    or sorted(actual)!=sorted(metadata["runs"]) or not charge.get("result_sha256")
+                    or hashlib.sha256(charge.get("result","").encode()).hexdigest()!=charge["result_sha256"]
+                    or len(charge.get("columns",[]))!=6
+                    or any(len(column)!=len(actual) for column in charge.get("columns",[]))):
+                raise ValueError("Joint D "+role+" effective-charge contributor binding missing/mismatched")
+            if role=="data" and sorted(map(int,str(inp_dict["runNum"+phi_setting]).split()))!=sorted(actual):
+                raise ValueError("Joint D data subtraction/charge run membership mismatch")
+            result[role]=dict(runs=actual,result_sha256=charge["result_sha256"])
+        finally: root.Close()
+    if set(result)!={"data","dummy"}: raise ValueError("Joint D requires both data and dummy charge contributors")
+    return result
+
+
+def joint_d_colleague_random_windows(inp_dict, phi_setting, ordinary):
+    selected=resolve_joint_d_selection(inp_dict)
+    if selected["estimator"]!="joint_d" or selected["profile"]!="colleague_q4p4": return ordinary
+    analysis=joint_d_colleague_configuration(inp_dict,phi_setting)["scientific_configuration"]["analysis"]
+    field="CTime_eKCoinTime_ROC1"
+    prompt=sum(hi-lo for lo,hi in analysis["prompt_cuts"][field])
+    random=sum(hi-lo for lo,hi in analysis["random_cuts"][field])
+    if not prompt>0 or not random>0: raise ValueError("Joint D colleague timing widths invalid")
+    return float(random/prompt)
+
+
 def joint_d_profile_shifts(preparation, inp_dict, phi_setting):
     """Bind the existing coordinate owner to the released selected shifts."""
     selection=resolve_joint_d_selection(inp_dict)
@@ -349,55 +522,43 @@ def joint_d_hgcer_cut(inp_dict, phi_setting, ordinary_cut):
 
 
 def validate_joint_d_colleague_inputs(inp_dict, phi_setting, sources):
-    """Bind external upstream-selection proof to actual classified input bytes.
-
-    These receipts cannot recover rejected events. Missing proof stops only the
-    colleague operation; native/detached admissions are not promoted by it.
-    """
-    row=joint_d_colleague_configuration(inp_dict,phi_setting)
-    role="{}_{}".format(str(phi_setting).upper(),str(inp_dict["EPSSET"]).upper().removesuffix("E"))
-    variable="LT_JOINT_D_COLLEAGUE_"+role+"_SELECTION"
-    name=os.environ.get(variable)
-    if not name: raise ValueError("Joint D colleague upstream selection evidence unavailable: "+variable)
+    """Check the selections actually made by ordinary production, automatically."""
     from pathlib import Path
-    evidence=json.loads(Path(name).read_text(encoding="utf-8"))
+    row=joint_d_colleague_configuration(inp_dict,phi_setting)
     active_runs=(inp_dict.get("runNum"+str(phi_setting)) or "").split()
     if sorted(map(int,active_runs))!=sorted(row["scientific_configuration"]["data_runs"]):
         raise ValueError("Joint D colleague actual data run membership differs from released configuration")
-    declared=row["scientific_configuration"]["analysis"]
-    actual_polygon=sorted(tuple(map(float,point)) for point in inp_dict.get("poly_points",[]))
-    original_polygon=sorted(tuple(map(float,point)) for point in declared["diamond_vertices"])
-    if inp_dict.get("cut_mode")!="poly" or actual_polygon!=original_polygon:
-        raise ValueError("Joint D colleague existing diamond/preselected population differs; common upstream evidence required")
-    if [float(inp_dict.get("mm_min",float("nan"))),float(inp_dict.get("mm_max",float("nan")))]!=declared["mm_cut"]:
-        raise ValueError("Joint D colleague declared MM selection differs")
-    expected=dict(schema="joint_d_colleague_upstream_selection/v1",
-        scientific_projection_sha256=row["scientific_projection_sha256"],
-        scientific_configuration=row["scientific_configuration"],
-        raw_mm_field="MM",raw_t_expression="-MandelT",
-        hgcer_coordinates=["P_hgcer_xAtCer","P_hgcer_yAtCer"],
-        hgcer_sense="outside",hgcer_endpoint_rule="ROOT.TCutG.IsInside",
-        rejected_event_recoverability="original upstream population retained")
-    for key,value in expected.items():
-        if evidence.get(key)!=value: raise ValueError("Joint D colleague upstream selection mismatch: "+key)
-    if set(evidence.get("classified_sources",{}))!=set(sources):
-        raise ValueError("Joint D colleague upstream classified source inventory mismatch")
-    for key,name in sources.items():
+    applied=apply_joint_d_colleague_selection(inp_dict,phi_setting)
+    for name in ("cut_mode","poly_points","mm_min","mm_max","joint_d_colleague_projection"):
+        if inp_dict.get(name)!=applied[name]:
+            raise ValueError("Joint D colleague selection not applied: "+name)
+    import ROOT
+    hashes={}
+    for role,filename in sources.items():
+        root=ROOT.TFile.Open(str(filename),"READ")
+        if not root or root.IsZombie(): raise ValueError("Joint D colleague selected input unreadable: "+role)
+        try:
+            marker=root.Get("joint_d_colleague_selection")
+            if not marker: raise ValueError("Joint D colleague current combine selection missing: "+role)
+            metadata=json.loads(str(marker.GetTitle()))
+            runs=row["scientific_configuration"]["dummy_runs" if role=="dummy" else "data_runs"]
+            if (metadata.get("schema")!="joint_d_colleague_combined_input/v1"
+                    or metadata.get("scientific_projection_sha256")!=row["scientific_projection_sha256"]
+                    or sorted(metadata.get("runs",[]))!=sorted(runs)
+                    or not metadata.get("input_sha256")):
+                raise ValueError("Joint D colleague current combine selection mismatch: "+role)
+            for name,count in metadata.get("counts",{}).items():
+                tree=root.Get(name)
+                if tree is None or int(tree.GetEntries())!=count:
+                    raise ValueError("Joint D colleague combined population mismatch: "+name)
+        finally: root.Close()
         h=hashlib.sha256()
-        with open(name,"rb") as stream:
+        with open(filename,"rb") as stream:
             for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
-        if evidence["classified_sources"][key]!=h.hexdigest():
-            raise ValueError("Joint D colleague upstream source hash mismatch: "+key)
-    # Evidence owner and retained source/configuration records are mandatory,
-    # and bound by bytes; a caller-supplied success boolean is insufficient.
-    records=evidence.get("owner_records",{})
-    if not records: raise ValueError("Joint D colleague original upstream owner records missing")
-    for name,digest in records.items():
-        if hashlib.sha256(Path(name).read_bytes()).hexdigest()!=digest:
-            raise ValueError("Joint D colleague upstream owner record hash mismatch")
-    return dict(evidence_sha256=hashlib.sha256(Path(os.environ[variable]).read_bytes()).hexdigest(),
-                scientific_projection_sha256=row["scientific_projection_sha256"],
-                status="source-bound external selection declaration; scientific comparability review pending")
+        hashes[role]=h.hexdigest()
+    return dict(scientific_projection_sha256=row["scientific_projection_sha256"],
+        classified_sources=hashes,status="current production selection checked",
+        upstream_configuration="released classification on retained uncut skim; reconstruction offsets and luminosity equivalence not inferred")
 
 
 def resolve_analysis_runtime_config(q2, w, *, allow_test_setting=True):

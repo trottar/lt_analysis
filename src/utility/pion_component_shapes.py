@@ -459,6 +459,14 @@ def _empty_component_payload(
     }
 
 
+def _joint_d_native_sigma_weight(event, fields):
+    """Native reconstructed Weight is already the required Sigma operand."""
+    for name in fields:
+        if not math.isfinite(float(getattr(event,name))):
+            raise ValueError("Joint D Sigma nonfinite native field: "+name)
+    return float(event.Weight)
+
+
 def load_pion_simc_component_shape(
     root_filename,
     inpDict,
@@ -475,6 +483,8 @@ def load_pion_simc_component_shape(
     failure_reasons=None,
     cache_identity=None,
 ):
+    from background_config import apply_joint_d_colleague_selection
+    inpDict = apply_joint_d_colleague_selection(inpDict, phi_setting)
     t_bins = _validated_population_edges(t_bins)
     phi_bins = _validated_population_edges(phi_bins)
     if phi_bins is not None and t_bins is None:
@@ -519,7 +529,7 @@ def load_pion_simc_component_shape(
         "hgcer_selection": hole_identity,
         "mm_axis": {"nbins": full_nbins, "min": full_xmin, "max": full_xmax, "flows": True},
         "mm_selection_window": [mm_min, mm_max],
-        "component": component_name, "weight": "getattr(evt, iter_weight, 1.0)",
+        "component": component_name, "weight": source_provenance.get("weight_branch", "getattr(evt, iter_weight, 1.0)"),
         "normalization": "normal_bins_once_after_event_accumulation",
         "t_edges": None if t_bins is None else t_bins.tolist(),
         "phi_edges": None if phi_bins is None else phi_bins.tolist(),
@@ -773,8 +783,12 @@ def load_pion_simc_component_shape(
         n_events_seen += 1
         adj_missmass = evt.missmass
         adj_t = -evt.t
-        weight = float(getattr(evt, "iter_weight", 1.0))
+        weight = (_joint_d_native_sigma_weight(evt,required_branch_names)
+                  if source_provenance.get("weight_branch") == "Weight"
+                  else float(getattr(evt,"iter_weight",1.0)))
         if not math.isfinite(weight) or not math.isfinite(float(adj_missmass)) or not math.isfinite(float(adj_t)):
+            if source_provenance.get("weight_branch") == "Weight":
+                raise ValueError("Joint D Sigma nonfinite native weight/coordinate at entry "+str(n_events_seen-1))
             continue
 
         base_cuts = apply_simc_cuts(evt, mm_min, mm_max)
@@ -938,7 +952,7 @@ def load_pion_simc_component_shape(
         payload["joint_d_events"] = dict(source_sha256=digest.hexdigest(),
             component=component_name, tree=str(tree_name), tree_entries=tree_entries, events=joint_d_events,
             ancestry_fields=list(ancestry_fields),ancestry_sha256=ancestry_digest,
-            normalization="raw_iter_weight_once", population_identity=population_identity)
+            normalization="raw_"+source_provenance.get("weight_branch","iter_weight")+"_once", population_identity=population_identity)
     if cache_key is not None:
         _SIMC_COMPONENT_SHAPE_CACHE[cache_key] = _clone_component_payload(payload)
     return _clone_component_payload(payload) if cache_key is not None else payload
@@ -1165,7 +1179,14 @@ def load_kaon_simc_sigma0_shape(
         inpDict,
         phi_setting,
     )
+    from background_config import resolve_joint_d_selection, validate_joint_d_sigma_source
+    selected = resolve_joint_d_selection(inpDict)["estimator"] == "joint_d"
+    if selected:
+        root_resolution["joint_d_sigma_validation"] = validate_joint_d_sigma_source(
+            resolved_root_filename, inpDict, phi_setting)
+        root_resolution["weight_branch"] = "Weight"
     required_branches = list(_KAON_SIMC_REQUIRED_BRANCHES)
+    if selected: required_branches.extend(("Weight", "epsilon"))
     if t_bins is not None and phi_bins is not None:
         required_branches.extend(_KAON_SIMC_BINNED_REQUIRED_BRANCHES)
     payload = load_pion_simc_component_shape(

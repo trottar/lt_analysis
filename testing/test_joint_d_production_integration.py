@@ -44,6 +44,68 @@ class IntegrationBoundaries(unittest.TestCase):
             guard=source.index("resolve_joint_d_selection()")
             self.assertLess(guard,source.index("LTSEP_FIELDS_SCRIPT="))
             if "git clean" in source: self.assertLess(guard,source.index("git clean"))
+    def test_exact_owner_launcher_arguments_reach_dispatch_without_stdin(self):
+        # Execute the source-exact launcher prefix through its real combine
+        # predicate. External paths, cleanup and symlink IO are disposable
+        # fixtures; no production merge, analyzer or farm command is executed.
+        source=(ROOT/"run_Prod_Analysis.sh").read_text(encoding="utf-8")
+        boundary=source.index("    # When analysis flag is used then the analysis script")
+        predicate_start=source.index("    if [[",boundary)
+        predicate=source[predicate_start:source.index("\n",predicate_start)]
+        prefix=source[:predicate_start]+predicate+"\n"
+        prefix+='printf "DISPATCH merge %s %s %s\\n" "$Q2" "$W" "$EPSILON"\nelse\nprintf "DISPATCH legacy %s %s %s\\n" "$Q2" "$W" "$EPSILON"\nfi\ndone\n'
+        with tempfile.TemporaryDirectory(prefix="joint_d_launcher_fixture_") as directory:
+            fixture=Path(directory).resolve()
+            self.assertEqual(fixture.parent,Path(tempfile.gettempdir()).resolve())
+            self.assertTrue(fixture.name.startswith("joint_d_launcher_fixture_"))
+            for relative in ("src/utility/background_config.py","input/kaon/joint_d_q4p4_colleague_profile.json"):
+                target=fixture/relative;target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes((ROOT/relative).read_bytes())
+            (fixture/"run_Prod_Analysis.sh").write_bytes(prefix.encode())
+            farm=fixture/"farm_env";farm.mkdir()
+            (farm/"print_ltsep_path_fields.py").write_bytes(b'from pathlib import Path\np=str(Path(__file__).resolve().parents[1])+"/fixture_io"\nf=[p]*18;f[13]="kaon";f[14]="fixture";f[15]="fixture"\nprint(",".join(f))\n')
+            (fixture/"set_SymLinks.sh").write_bytes(b'#!/bin/bash\nexit 0\n')
+            (fixture/"fixture_env.sh").write_bytes(b'read() { echo UNEXPECTED_STDIN_READ >&2; exit 99; }\ngit() { [[ "$*" == "clean -fdx" ]] || exit 98; }\nexport -f read git\n')
+            unix="/mnt/"+str(fixture)[0].lower()+str(fixture)[2:].replace(chr(92),"/")
+            cases=[("joint_d",profile,args,"merge") for profile in ("native","colleague_q4p4") for args in (("4p4","2p74"),("-c","4p4","2p74"))]
+            cases += [("legacy","native",("4p4","2p74"),"legacy"),("legacy","native",("-c","4p4","2p74"),"merge")]
+            for estimator,profile,args,dispatch in cases:
+                with self.subTest(estimator=estimator,profile=profile,args=args):
+                    # Feed the shell program as bytes: Windows WSL -c quoting
+                    # can otherwise change the positional arguments being tested.
+                    import shlex
+                    environment=["env","-u","GIT_DIR","-u","GIT_WORK_TREE","-u","LT_BG_PROFILE_SNAPSHOT_JSON","-u","LT_ANALYSIS_PION_HIGH_EPSILON_COMPARISON","LT_ANALYSIS_ESTIMATOR="+estimator,"LT_ANALYSIS_JOINT_D_PROFILE="+profile,"BASH_ENV="+unix+"/fixture_env.sh"]
+                    script='chmod +x run_Prod_Analysis.sh set_SymLinks.sh\n'+shlex.join(environment+["./run_Prod_Analysis.sh"]+list(args))+' </dev/null\n'
+                    result=subprocess.run(["wsl","-d","Ubuntu","--cd",unix,"--","bash","-s"],input=script.encode(),capture_output=True,timeout=30)
+                    self.assertEqual(result.returncode,0,result.stderr.decode()+result.stdout.decode())
+                    self.assertNotIn(b"UNEXPECTED_STDIN_READ",result.stderr)
+                    rows=[line for line in result.stdout.decode().splitlines() if line.startswith("DISPATCH ")]
+                    self.assertEqual(rows,["DISPATCH "+dispatch+" 4p4 2p74 "+epsilon for epsilon in ("low","high")])
+
+    def test_ordinary_merge_dispatch_preserves_defaults_and_selected_control_membership(self):
+        source=(ROOT/"run_Prod_Analysis.sh").read_text(encoding="utf-8")
+        start=source.index("merge_production_inputs() {")
+        stop=source.index("\n}\n",start)+3
+        function=source[start:stop]
+        invocation='merge_production_inputs skims output suffix "Uncut_Kaon_Events Cut_Kaon_Events_prompt_noRF" Right_kaon_Prod_Data_Q4p4W2p74_highe "4965 4966" kaon Right_kaon.err'
+        for estimator,profile,count in (("legacy","native",1),("joint_d","native",2),("joint_d","colleague_q4p4",2)):
+            script='python3() { printf "%s\\n" "$*"; }\n'+function+'\nLT_ANALYSIS_ESTIMATOR='+estimator+'\nLT_ANALYSIS_JOINT_D_PROFILE='+profile+'\n'+invocation+'\n'
+            result=subprocess.run(["wsl","-d","Ubuntu","--","bash","-s"],input=script.encode(),capture_output=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            lines=result.stdout.decode().splitlines();self.assertEqual(len(lines),count)
+            self.assertIn("Right_kaon_",lines[0])
+            if count==2:
+                self.assertIn("Right_pion_",lines[1]);self.assertIn("Uncut_Pion_Events",lines[1]);self.assertIn("4965 4966",lines[1])
+        script='python3() { return 7; }\n'+function+'\nLT_ANALYSIS_ESTIMATOR=joint_d\nLT_ANALYSIS_JOINT_D_PROFILE=colleague_q4p4\n'+invocation+'\n'
+        result=subprocess.run(["wsl","-d","Ubuntu","--","bash","-s"],input=script.encode(),capture_output=True)
+        self.assertEqual(result.returncode,7)
+        start=source.index('merge_requested="${c_flag:-false}"')
+        automatic=source[start:source.index("\nfi",start)+3]
+        for estimator,iteration,automated,expected in (("legacy","false","false","false"),("joint_d","false","false","true"),("joint_d","true","false","false"),("joint_d","false","true","false")):
+            script='LT_ANALYSIS_ESTIMATOR='+estimator+'\ni_flag='+iteration+'\na_flag='+automated+'\nc_flag=false\n'+automatic+'\nprintf "%s" "$merge_requested"\n'
+            result=subprocess.run(["wsl","-d","Ubuntu","--","bash","-s"],input=script.encode(),capture_output=True)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(result.stdout.decode(),expected)
+
     def test_lossless_payload_and_stale_iteration_stop(self):
         metadata=dict(selection_fingerprint="a"*64,source_fingerprints=["b"*64],keys=["phi0"],profile="native",
             estimator="joint_d",models=["nominal_1.0","W01","W11","L27"],uncertainty_scope="U5 conditional",
@@ -152,44 +214,269 @@ class IntegrationBoundaries(unittest.TestCase):
 
 class SelectedAdditionalGates(unittest.TestCase):
     def test_colleague_projection_and_real_run_timing_pid_polygon_source_binding(self):
+        import types
         row=bg.joint_d_colleague_configuration(dict(EPSSET="low"),"Left")
-        self.assertEqual(len(row["scientific_configuration"]["analysis"]["hgcer_hole"]),360)
+        analysis=row["scientific_configuration"]["analysis"]
+        selected=dict(estimator="joint_d",profile="colleague_q4p4",draws=128,seed=1)
+        inp=dict(EPSSET="low",joint_d_selection=selected,
+            runNumLeft=" ".join(map(str,row["scientific_configuration"]["data_runs"])))
+        inp=bg.apply_joint_d_colleague_selection(inp,"Left")
+        self.assertEqual(inp["poly_points"],analysis["diamond_vertices"])
+        self.assertEqual(bg.joint_d_colleague_random_windows(inp,"Left",6),6.)
+        self.assertEqual(bg.joint_d_colleague_random_windows({},"Left",6),6)
+        shifts=bg.joint_d_profile_shifts(dict(mm_shift={"shift":99.},t_shift={"shift":98.}),inp,"Left")
+        self.assertEqual(shifts["mm_shift"]["shift"],analysis["mm_shift"])
+        self.assertEqual(shifts["t_shift"]["shift"],analysis["t_shift"])
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);sources={role:root/(role+".root") for role in ("data","dummy")}
-            for role,path in sources.items():path.write_bytes((role+" fixture classified source").encode())
-            owner=root/"original-owner.json";owner.write_text('{"fixture":"IO only; no farm/source admission"}')
-            record=dict(schema="joint_d_colleague_upstream_selection/v1",raw_mm_field="MM",raw_t_expression="-MandelT",scientific_configuration=row["scientific_configuration"],
-                scientific_projection_sha256=row["scientific_projection_sha256"],hgcer_coordinates=["P_hgcer_xAtCer","P_hgcer_yAtCer"],
-                hgcer_sense="outside",hgcer_endpoint_rule="ROOT.TCutG.IsInside",rejected_event_recoverability="original upstream population retained",
-                classified_sources={role:hashlib.sha256(path.read_bytes()).hexdigest() for role,path in sources.items()},
-                owner_records={str(owner):hashlib.sha256(owner.read_bytes()).hexdigest()})
-            inp=dict(EPSSET="low",runNumLeft=" ".join(map(str,row["scientific_configuration"]["data_runs"])),cut_mode="poly",poly_points=row["scientific_configuration"]["analysis"]["diamond_vertices"],mm_min=1.1,mm_max=1.16)
-            proof=root/"proof.json";proof.write_text(json.dumps(record))
-            with mock.patch.dict(os.environ,{"LT_JOINT_D_COLLEAGUE_LEFT_LOW_SELECTION":str(proof)},clear=True):
-                good=bg.validate_joint_d_colleague_inputs(inp,"Left",sources)
-                self.assertEqual(good["scientific_projection_sha256"],row["scientific_projection_sha256"])
-                with self.assertRaisesRegex(ValueError,"diamond/preselected"):
-                    bg.validate_joint_d_colleague_inputs(dict(inp,poly_points=[[0.,0.],[1.,1.],[0.,1.]]),"Left",sources)
-                selected=dict(inp,joint_d_selection=dict(estimator="joint_d",profile="colleague_q4p4",draws=128,seed=1))
-                shifts=bg.joint_d_profile_shifts(dict(mm_shift={"shift":99.},t_shift={"shift":98.}),selected,"Left")
-                self.assertEqual(shifts["mm_shift"]["shift"],row["scientific_configuration"]["analysis"]["mm_shift"])
-                self.assertEqual(shifts["t_shift"]["shift"],row["scientific_configuration"]["analysis"]["t_shift"])
+            sources={role:Path(directory)/(role+".root") for role in ("data","dummy")}
+            metadata={}
+            for role,path in sources.items():
+                path.write_bytes((role+" selected combine IO fixture").encode())
+                metadata[str(path)]=dict(schema="joint_d_colleague_combined_input/v1",scientific_projection_sha256=row["scientific_projection_sha256"],
+                    runs=row["scientific_configuration"]["dummy_runs" if role=="dummy" else "data_runs"],input_sha256={"original":"a"*64},counts={"selected":2})
+            class File:
+                def __init__(self,path): self.path=path
+                def IsZombie(self):return False
+                def Close(self):pass
+                def Get(self,name):
+                    if name=="joint_d_colleague_selection": return types.SimpleNamespace(GetTitle=lambda:json.dumps(metadata[self.path]))
+                    return types.SimpleNamespace(GetEntries=lambda:2)
+            root=types.SimpleNamespace(TFile=types.SimpleNamespace(Open=lambda path,mode:File(path)))
+            with mock.patch.dict(sys.modules,{"ROOT":root}),mock.patch.dict(os.environ,{},clear=True):
+                result=bg.validate_joint_d_colleague_inputs(inp,"Left",sources)
+                self.assertEqual(result["scientific_projection_sha256"],row["scientific_projection_sha256"])
+                self.assertEqual(result["classified_sources"],{role:hashlib.sha256(path.read_bytes()).hexdigest() for role,path in sources.items()})
                 with self.assertRaisesRegex(ValueError,"run membership"):
                     bg.validate_joint_d_colleague_inputs(dict(inp,runNumLeft=inp["runNumLeft"]+" 4972"),"Left",sources)
-                from copy import deepcopy
-                for field in ("prompt_cuts","random_cuts","rf_shifts","hgcer_hole"):
-                    bad=deepcopy(record);bad["scientific_configuration"]["analysis"][field]=[]
-                    proof.write_text(json.dumps(bad))
-                    with self.assertRaisesRegex(ValueError,"scientific_configuration"):
-                        bg.validate_joint_d_colleague_inputs(inp,"Left",sources)
-                proof.write_text(json.dumps(record));sources["data"].write_bytes(b"different source")
-                with self.assertRaisesRegex(ValueError,"source hash"):
+                with self.assertRaisesRegex(ValueError,"selection not applied"):
+                    bg.validate_joint_d_colleague_inputs(dict(inp,poly_points=[[0,0],[1,1],[0,1]]),"Left",sources)
+                metadata[str(sources["data"])]["scientific_projection_sha256"]="wrong"
+                with self.assertRaisesRegex(ValueError,"combine selection mismatch"):
                     bg.validate_joint_d_colleague_inputs(inp,"Left",sources)
-            with mock.patch.dict(os.environ,{},clear=True),self.assertRaisesRegex(ValueError,"unavailable"):
-                bg.validate_joint_d_colleague_inputs(inp,"Left",sources)
-        # Default callers receive the exact existing polygon object.
         ordinary=object()
-        with mock.patch.dict(os.environ,{},clear=True):self.assertIs(bg.joint_d_hgcer_cut({},"Left",ordinary),ordinary)
+        with mock.patch.dict(os.environ,{},clear=True):
+            self.assertIs(bg.joint_d_hgcer_cut({},"Left",ordinary),ordinary)
+
+    def test_colleague_selection_runs_through_existing_run_list_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"Q4p4W2p74right_highe"
+            row=bg.joint_d_colleague_configuration(dict(EPSSET="high"),"Right")
+            runs=row["scientific_configuration"]["data_runs"]
+            path.write_text("\n".join(map(str,runs+[4972])))
+            script=ROOT/"src/setup/getRunNumbers.py"
+            env={**os.environ,"LT_ANALYSIS_ESTIMATOR":"joint_d","LT_ANALYSIS_JOINT_D_PROFILE":"colleague_q4p4"}
+            result=subprocess.run([sys.executable,str(script),str(path)],env=env,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(list(map(int,result.stdout.split())),runs)
+            self.assertIn("4972",result.stderr)
+            path.write_text("\n".join(map(str,runs[:-1])))
+            result=subprocess.run([sys.executable,str(script),str(path)],env=env,capture_output=True,text=True)
+            self.assertNotEqual(result.returncode,0);self.assertIn("required runs absent",result.stderr)
+            env["LT_ANALYSIS_ESTIMATOR"]="legacy";env["LT_ANALYSIS_JOINT_D_PROFILE"]="native"
+            result=subprocess.run([sys.executable,str(script),str(path)],env=env,capture_output=True,text=True)
+            self.assertEqual(list(map(int,result.stdout.split())),runs[:-1])
+
+    def test_colleague_cut_expression_uses_existing_skim_fields(self):
+        from copy import deepcopy
+        config=bg.joint_d_colleague_configuration(dict(EPSSET="high"),"Center")["scientific_configuration"]
+        branches={"CTime_ROC1","hsdelta","hsxptar","hsyptar","ssdelta","ssxptar","ssyptar","P_RF_Dist","hsxpfp"}
+        aliases={"CTime_eKCoinTime_ROC1","H_gtr_dp","H_gtr_th","H_gtr_ph","P_gtr_dp","P_gtr_th","P_gtr_ph","RFTime_SHMS_RFtimeDist"}
+        branches.update(set(config["analysis"]["prompt_cuts"])-aliases)
+        expression=bg.joint_d_colleague_tree_expression(config,"prompt",branches)
+        self.assertIn("CTime_ROC1>=-5.25",expression)
+        self.assertIn("hsxpfp",expression);self.assertIn("P_hgcer_npeSum<=0",expression)
+        with self.assertRaisesRegex(ValueError,"missing selection field"):
+            bg.joint_d_colleague_tree_expression(config,"prompt",branches-{"P_RF_Dist"},rf_state="RF")
+        changed=deepcopy(config);changed["analysis"]["rf_shifts"][next(iter(changed["analysis"]["rf_shifts"]))]=1
+        with self.assertRaisesRegex(ValueError,"per-run RF"):
+            bg.joint_d_colleague_tree_expression(changed,"prompt",branches,rf_state="RF")
+
+    def test_selected_noRF_events_reach_proton_cleaning_before_RF_rejection(self):
+        import types,math
+        from copy import deepcopy
+        from canonical_binning import find_canonical_bin
+        config=bg.joint_d_colleague_configuration(dict(EPSSET="low"),"Left")["scientific_configuration"]
+        aliases={"CTime_eKCoinTime_ROC1":"CTime_ROC1","RFTime_SHMS_RFtimeDist":"P_RF_Dist",
+            "H_gtr_dp":"hsdelta","H_gtr_th":"hsxptar","H_gtr_ph":"hsyptar",
+            "P_gtr_dp":"ssdelta","P_gtr_th":"ssxptar","P_gtr_ph":"ssyptar"}
+        base={aliases.get(name,name):float(windows[0][0]+windows[0][1])/2
+              for name,windows in config["analysis"]["prompt_cuts"].items()}
+        base.update(hsxpfp=0.,MM=1.12,ssdelta=0.,P_aero_npeSum=1.)
+        branch_names=set(base)
+        def passes(event,kind,state):
+            expression=bg.joint_d_colleague_tree_expression(config,kind,branch_names,rf_state=state)
+            return bool(eval(expression.replace("&&"," and ").replace("||"," or "),{"__builtins__":{}},vars(event)))
+        trees={};events={}
+        for role in ("prompt","rand","dummy_prompt","dummy_rand"):
+            kind="random" if "rand" in role else "prompt"
+            timing=sum(config["analysis"][kind+"_cuts"]["CTime_eKCoinTime_ROC1"][0])/2
+            rows=[types.SimpleNamespace(**dict(base,CTime_ROC1=timing,P_RF_Dist=value)) for value in (2.,.5)]
+            events[role]=rows
+            trees[role+"_noRF"]=[row for row in rows if passes(row,kind,"noRF")]
+            trees[role+"_RF"]=[row for row in rows if passes(row,kind,"RF")]
+            self.assertEqual(len(trees[role+"_noRF"]),2)
+            self.assertEqual(len(trees[role+"_RF"]),1)
+        # Exercise the actual existing source owner and proton weight/RF owner.
+        nodes=ast.parse((ROOT/"src/cuts/rand_sub.py").read_text(encoding="utf-8")).body
+        import prompt_trees
+        namespace=dict(get_prompt_tree_name=prompt_trees.get_prompt_tree_name,get_rand_tree_name=prompt_trees.get_rand_tree_name,
+            _print_rand_debug=lambda *a,**k:None,_debug_tree_status=lambda *a,**k:None)
+        exec(compile(ast.Module(body=[n for n in nodes if isinstance(n,ast.FunctionDef) and n.name=="_open_kaon_proton_cleaning_tree_bundle"],type_ignores=[]),"actual_source_owner","exec"),namespace)
+        class File:
+            def __init__(self,dummy=False):self.prefix="dummy_" if dummy else ""
+            def Get(self,name):
+                kind="rand" if "_rand_" in name else "prompt"
+                return trees[self.prefix+kind+("_RF" if name.endswith("_RF") else "_noRF")]
+        bundle=namespace["_open_kaon_proton_cleaning_tree_bundle"](File(),File(True),"kaon",1,"low","Left",2.,3.,6.)
+        nodes=ast.parse((ROOT/"src/cuts/proton_contamination_weights.py").read_text(encoding="utf-8")).body
+        needed={"_build_prepared_event_weight_lookup","_get_prepared_sources","_make_prepared_event_signature","_make_signature",
+            "_build_rf_membership_lookup","apply_low_epsilon_rf_after_proton_cleaning","_find_collection_bin",
+            "_evaluate_event_proton_probability","_gaussian","_json_ready_value","_is_root_object"}
+        owners=dict(np=np,math=math,deepcopy=deepcopy,_JSON_SKIP=object(),find_canonical_bin=find_canonical_bin,SUPPORT_UNSUPPORTED="unsupported",SUPPORT_SUPPORTED="supported",SUPPORT_MARGINAL="marginal")
+        exec(compile(ast.Module(body=[n for n in nodes if isinstance(n,ast.FunctionDef) and n.name in needed],type_ignores=[]),"actual_proton_application","exec"),owners)
+        rf_lookup,_=owners["_build_rf_membership_lookup"]({role:spec["tree"] for role,spec in bundle["rf_sources"].items()},["CTime_ROC1","P_RF_Dist"],9)
+        prepared={role:dict(entries={i:dict(delta_value=0.,aero_value=1.,nommcuts=True,timing_values={"CTime_ROC1":row.CTime_ROC1}) for i,row in enumerate(spec["tree"])},fit_coefficient=spec["coefficient"]) for role,spec in bundle["sources"].items()}
+        bundle["prepared_sources"]=prepared
+        shape=dict(valid=True,kaon_mean=0.,proton_mean=0.,kaon_sigma=100.,proton_sigma=100.)
+        fit=dict(valid=True,kaon_amplitude=3.,proton_amplitude=1.,proton_yield=1.)
+        result=dict(settings={},diagnostics=dict(rf_applied=True,rf_signature_fields=["CTime_ROC1","P_RF_Dist"]),
+            _rf_signature_lookup=rf_lookup,delta_edges=[-10,20],aero_edges=[0,10],support_by_delta=["supported"],global_shapes=[shape],delta_slice_fits=[[fit]])
+        lookup=owners["_build_prepared_event_weight_lookup"](result,bundle)
+        self.assertEqual(len(lookup),8)
+        for role in bundle["sources"]:
+            accepted,rejected=lookup[role+":0"],lookup[role+":1"]
+            self.assertAlmostEqual(rejected["proton_weight"],.25)
+            self.assertAlmostEqual(rejected["cleaned_factor"],.75)
+            self.assertFalse(rejected["rf_accept"]);self.assertEqual(rejected["final_cleaned_factor"],0.)
+            self.assertTrue(accepted["rf_accept"]);self.assertAlmostEqual(accepted["final_cleaned_factor"],.75)
+        # The writer must actually pass its tree suffix to that cut owner.
+        writer=(ROOT/"src/setup/mergeRootFiles.py").read_text(encoding="utf-8")
+        self.assertIn('rf_state="RF" if name.endswith("_RF") else "noRF"',writer)
+        self.assertIn('branches,rf_state=rf_state)',writer)
+
+    def test_charge_launcher_rejects_validation_or_child_failure_before_analysis(self):
+        source=(ROOT/"run_Prod_Analysis.sh").read_text(encoding="utf-8")
+        start=source.index("find_production_effective_charge() {");stop=source.index("\n}\n",start)+3
+        function=source[start:stop]
+        payload="10 20\n.1 .1\n.9 .9\n.01 .01\n13 13\n8.2 8.2\n1 2"
+        # Replace only external process IO. The actual shell helper and its
+        # selected fail-closed caller remain unchanged.
+        for estimator,profile in (("legacy","native"),("joint_d","native"),("joint_d","colleague_q4p4")):
+            for failure in (0,9):
+                stub='python3() { if [[ "$1" == "findEffectiveCharge.py" ]]; then printf "%s\\n" "'+payload+'"; else cat >/dev/null; return '+str(failure)+'; fi; }\n'
+                script=stub+function+'\nREPO_ROOT=fixture\nLT_ANALYSIS_ESTIMATOR='+estimator+'\nLT_ANALYSIS_JOINT_D_PROFILE='+profile+'\n'
+                script+='result=$(find_production_effective_charge fixture.csv "1 2" kaon Q4p4W2p74_lowe dummy.root) || { if [[ "${LT_ANALYSIS_ESTIMATOR}" == "joint_d" ]]; then exit 1; fi; }\nprintf "%s\\n" "$result"\nprintf "ANALYSIS_REACHED\\n"\n'
+                process=subprocess.run(["wsl","-d","Ubuntu","--","bash","-s"],input=script.encode(),capture_output=True)
+                if estimator=="joint_d" and failure:
+                    self.assertNotEqual(process.returncode,0);self.assertNotIn(b"ANALYSIS_REACHED",process.stdout)
+                else:
+                    self.assertEqual(process.returncode,0,process.stderr)
+                    self.assertEqual(process.stdout.decode().splitlines()[:-1],payload.splitlines())
+        # Both data and dummy calls in every phi arm must use the guarded
+        # helper, and the subtraction entry must recheck the stored binding.
+        self.assertEqual(source.count('STRING=$(find_production_effective_charge '),6)
+        self.assertNotIn('STRING=$(python3 findEffectiveCharge.py',source)
+        caller=(ROOT/"src/cuts/rand_sub.py").read_text(encoding="utf-8")
+        for marker in ('def rand_sub(', 'def build_pre_particle_subtraction_binning_payload('):
+            section=caller[caller.index(marker):]
+            self.assertLess(section.index('validate_joint_d_charge_binding('),section.index('get_eff_charge('))
+
+    def test_actual_charge_contributors_match_merged_data_and_dummy(self):
+        import types,io,contextlib,runpy
+        # ROOT persistence and table values below are IO fixtures. The real
+        # seven-line producer, run checks, binding and subtraction gate execute.
+        metadata={role:dict(schema="joint_d_merged_runs/v1",particle="kaon",role=role,
+            runs=[1,2],tree_runs={"Cut_Kaon_Events_"+kind+"_noRF":[1,2] for kind in ("prompt","rand")},tree_entries={"Cut_Kaon_Events_"+kind+"_noRF":2 for kind in ("prompt","rand")}) for role in ("data","dummy")}
+        active={}
+        class File:
+            def __init__(self,path): self.role=path
+            def IsZombie(self):return False
+            def Close(self):pass
+            def cd(self):active["role"]=self.role
+            def Get(self,name):return types.SimpleNamespace(GetTitle=lambda:json.dumps(metadata[self.role])) if name=="joint_d_merged_runs" else types.SimpleNamespace(GetEntries=lambda:2)
+        class Named:
+            def __init__(self,name,text):self.text=text
+            def Write(self,*args):metadata[active["role"]]=json.loads(self.text);return 1
+        root=types.SimpleNamespace(TFile=types.SimpleNamespace(Open=lambda path,mode:File(path)),TNamed=Named,TObject=types.SimpleNamespace(kOverwrite=1))
+        def producer(skip=None):
+            table=dict(eff_charge=10.,eff_charge_err=.1,efficiency=.9,efficiency_err=.01,pTheta=13.,ebeam=8.2)
+            modules={"pandas":types.ModuleType("pandas"),"farm_env.ltsep_paths":types.SimpleNamespace(create_ltsep_root=lambda *a:types.SimpleNamespace(UTILPATH="fixture",OUTPATH="fixture",SKIMPATH="fixture",ANATYPE="Kaon",LTANAPATH="fixture")),
+                "utility":types.SimpleNamespace(check_runs_in_effcharge=lambda run,*args:run!=skip),
+                "getEfficiencyValue":types.SimpleNamespace(getEfficiencyValue=lambda run,eff,fout,field:table[field])}
+            out=io.StringIO()
+            with mock.patch.dict(sys.modules,modules),mock.patch.object(sys,"argv",["findEffectiveCharge.py","fixture.csv","1 2","kaon","Q4p4W2p74_lowe"]),contextlib.redirect_stdout(out):
+                runpy.run_path(str(ROOT/"src/setup/findEffectiveCharge.py"),run_name="__main__")
+            return out.getvalue()
+        inp=dict(ParticleType="kaon",runNumLeft="1 2",joint_d_selection=dict(estimator="joint_d",profile="native",draws=128,seed=1))
+        with mock.patch.dict(sys.modules,{"ROOT":root}):
+            good=producer()
+            for role in ("data","dummy"):bg.bind_joint_d_effective_charge(role,"1 2","kaon",good)
+            result=bg.validate_joint_d_charge_binding(inp,"Left",dict(data="data",dummy="dummy"))
+            self.assertEqual(result["data"]["runs"],[1,2]);self.assertEqual(result["dummy"]["runs"],[1,2])
+            # A missing dummy skim causes the established producer to skip run
+            # 2. It must fail before a smaller dummy charge is used.
+            missing=producer(skip="2")
+            metadata["dummy"].pop("effective_charge")
+            with self.assertRaisesRegex(ValueError,"dummy effective-charge contributor mismatch"):
+                bg.bind_joint_d_effective_charge("dummy","1 2","kaon",missing)
+            with self.assertRaisesRegex(ValueError,"dummy effective-charge contributor binding"):
+                bg.validate_joint_d_charge_binding(inp,"Left",dict(data="data",dummy="dummy"))
+            lines=good.strip().splitlines();lines[0]="10"
+            with self.assertRaisesRegex(ValueError,"dummy missing/skipped"):
+                bg.bind_joint_d_effective_charge("dummy","1 2","kaon","\n".join(lines))
+            lines=good.strip().splitlines();lines[6]="1 3"
+            with self.assertRaisesRegex(ValueError,"data effective-charge contributor mismatch"):
+                bg.bind_joint_d_effective_charge("data","1 2","kaon","\n".join(lines))
+            metadata["data"]["tree_runs"]["Cut_Kaon_Events_prompt_noRF"]=[1]
+            with self.assertRaisesRegex(ValueError,"merged tree/run membership mismatch"):
+                bg.bind_joint_d_effective_charge("data","1 2","kaon",good)
+        with mock.patch.dict(os.environ,{},clear=True):
+            self.assertIsNone(bg.validate_joint_d_charge_binding({},"Left",{}))
+
+    def test_genuine_five_sigma_inputs_need_no_historical_validation_receipt(self):
+        import zipfile
+        archive=Path(os.environ["LT_JOINT_D_TEST_SIGMA_ARCHIVE"])
+        profile=json.loads((ROOT/"input/kaon/joint_d_q4p4_colleague_profile.json").read_text())
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),profile["sigma_simc"]["archive_sha256"])
+        with zipfile.ZipFile(archive) as z,tempfile.TemporaryDirectory() as directory,mock.patch.dict(os.environ,{},clear=True):
+            for key,row in profile["sigma_simc"]["settings"].items():
+                path=Path(directory)/"current.root";path.write_bytes(z.read(row["member"]))
+                phi,epsilon=key.split("_")
+                for active in ("native","colleague_q4p4"):
+                    inp=dict(EPSSET=epsilon,joint_d_selection=dict(estimator="joint_d",profile=active,draws=128,seed=1))
+                    result=bg.validate_joint_d_sigma_source(path,inp,phi)
+                    self.assertEqual(result["source_sha256"],row["sha256"])
+                    self.assertEqual(result["weight_branch"],"Weight")
+                with self.assertRaisesRegex(ValueError,"input mismatch"):
+                    bg.validate_joint_d_sigma_source(path,dict(EPSSET=epsilon),"Center" if phi!="center" else "Left")
+                path.write_bytes(path.read_bytes()+b"changed")
+                with self.assertRaisesRegex(ValueError,"input mismatch"):
+                    bg.validate_joint_d_sigma_source(path,dict(EPSSET=epsilon),phi)
+
+    def test_retained_sigma_branch_and_native_weight_consumption(self):
+        import io,zipfile,types,math,uproot
+        nodes=ast.parse((ROOT/"src/utility/pion_component_shapes.py").read_text()).body
+        namespace=dict(math=math)
+        exec(compile(ast.Module(body=[n for n in nodes if isinstance(n,ast.FunctionDef) and n.name=="_joint_d_native_sigma_weight"],type_ignores=[]),"actual_native_sigma_weight","exec"),namespace)
+        consume=namespace["_joint_d_native_sigma_weight"]
+        profile=json.loads((ROOT/"input/kaon/joint_d_q4p4_colleague_profile.json").read_text())
+        fields=["Weight","missmass","t","phipq","epsilon","Q2","W","ssdelta","ssxptar","ssyptar","hsdelta","hsxptar","hsyptar","phgcer_x_det","phgcer_y_det"]
+        total=0
+        with zipfile.ZipFile(os.environ["LT_JOINT_D_TEST_SIGMA_ARCHIVE"]) as z:
+            for row in profile["sigma_simc"]["settings"].values():
+                with uproot.open(io.BytesIO(z.read(row["member"]))) as f:
+                    tree=f[bg.resolve_simc_tree_name({})]
+                    values=tree.arrays(fields,library="np");total+=tree.num_entries
+                    for name in fields:self.assertTrue(np.isfinite(values[name]).all(),row["member"]+":"+name)
+                    # Genuine source rows and an explicit signed witness both
+                    # bypass iter_weight/unit defaults and generator normfac.
+                    for i in (0,tree.num_entries-1):
+                        event=types.SimpleNamespace(**{key:values[key][i] for key in fields},iter_weight=999.)
+                        self.assertEqual(consume(event,fields),values["Weight"][i])
+        self.assertEqual(total,876643)
+        self.assertEqual(consume(types.SimpleNamespace(Weight=-2.,iter_weight=99.),["Weight"]),-2.)
+        with self.assertRaisesRegex(ValueError,"nonfinite"):
+            consume(types.SimpleNamespace(Weight=float("nan")),["Weight"])
 
     def test_five_setting_combination_and_closed_iteration_overlay(self):
         from frozen_manifest import selected_setting_states
@@ -405,6 +692,11 @@ class SelectedAdditionalGates(unittest.TestCase):
                 namespace["calculate_yield_data"]("yield",hist,producer.T,producer.PHI,inp)
 
     def test_existing_unseparated_adapter_directional_io_and_nominal_restore(self):
+        for profile,nphi in (("native",9),("colleague_q4p4",8)):
+            with self.subTest(profile=profile):
+                self._check_unseparated_and_lt(profile,nphi)
+
+    def _check_unseparated_and_lt(self,profile,nphi):
         from joint_d_statistics import MODELS,StatisticsUnavailable
         nodes=ast.parse((ROOT/"src/calc_xsect.py").read_text()).body
         namespace={};exec(compile(ast.Module(body=[n for n in nodes if isinstance(n,ast.FunctionDef) and n.name=="selected_unseparated"],type_ignores=[]),"actual_calc_xsect_owner","exec"),namespace)
@@ -413,16 +705,18 @@ class SelectedAdditionalGates(unittest.TestCase):
         # remains unverified locally. Changed ratio/covariance arithmetic is real.
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);src=root/"src";data=src/"kaon";(data/"averages").mkdir(parents=True);(data/"xsects").mkdir()
-            phi=np.arange(-160.,181.,40.);n=len(phi);cov=np.eye(n)*.03+np.ones((n,n))*.01
+            edges=np.linspace(-180.,180.,nphi+1);phi=(edges[:-1]+edges[1:])/2;n=len(phi);cov=np.eye(n)*.03+np.ones((n,n))*.01
             arrays={};kin={}
             for model_index,model in enumerate(MODELS):
                 kin[model]=[dict(W=2.74+model_index*.001,W_err=.01,Q2=4.4,Q2_err=.02,t=.5,t_err=.01,theta_cm_deg=25.)]
                 for eps in ("lowe","highe"):
-                    arrays[f"{eps}_t0_{model}_ratio"]=np.linspace(-.2,1.,n)+model_index*.01
+                    value=.4805 if eps=="lowe" else .7148
+                    design=np.column_stack((np.ones(n),np.full(n,value),np.sqrt(2*value*(1+value))*np.cos(np.deg2rad(phi)),value*np.cos(2*np.deg2rad(phi))))
+                    arrays[f"{eps}_t0_{model}_ratio"]=(design@np.array([5.,10.,20.,.4]))/(2.+.2*np.cos(np.deg2rad(phi)))+model_index*.01
                     for mode in ("U3","U5"):
                         arrays[f"{eps}_t0_{mode}_covariance"]=cov*(.8 if mode=="U3" else 1.)
                         arrays[f"{eps}_t0_{mode}_valid"]=np.ones(n,bool)
-            meta=dict(schema="joint_d_combined_ratios/v1",models=list(MODELS),t_edges=[.4,.58],phi_edges=np.linspace(-180,180,10).tolist(),profile="native")
+            meta=dict(schema="joint_d_combined_ratios/v1",models=list(MODELS),t_edges=[.4,.58],phi_edges=edges.tolist(),profile=profile)
             np.savez_compressed(data/"joint_d_combined_ratios.npz",__metadata__=np.asarray(json.dumps(meta)),**arrays)
             (data/"joint_d_average_kinematics.json").write_text(json.dumps(kin))
             seen=[]
@@ -440,6 +734,19 @@ class SelectedAdditionalGates(unittest.TestCase):
                 np.testing.assert_allclose(saved["lowe_t0_nominal_1.0_U5_values"],factor*arrays["lowe_t0_nominal_1.0_ratio"],atol=0,rtol=0)
                 np.testing.assert_allclose(saved["lowe_t0_nominal_1.0_U5_covariance"],factor[:,None]*cov*factor[None,:],atol=0,rtol=0)
                 self.assertLess(saved["lowe_t0_nominal_1.0_U5_values"][0],0)
+            # Consume these exact adapter outputs at the existing LT owner;
+            # fit/covariance/model arithmetic remains the real implementation.
+            lt_nodes=ast.parse((ROOT/"src/models/lt_2D_fit.py").read_text(encoding="utf-8")).body
+            lt_namespace=dict(np=np)
+            exec(compile(ast.Module(body=[n for n in lt_nodes if isinstance(n,ast.FunctionDef) and n.name=="selected_lt"],type_ignores=[]),"actual_selected_lt_owner","exec"),lt_namespace)
+            with mock.patch.dict(os.environ,{"LT_ANALYSIS_ESTIMATOR":"joint_d","LT_ANALYSIS_JOINT_D_PROFILE":profile},clear=False):
+                separated=lt_namespace["selected_lt"](src,"kaon",1,"4p4","2p74")
+            with np.load(separated,allow_pickle=False) as saved:
+                self.assertEqual(json.loads(str(saved["__metadata__"]))["profile"],profile)
+                self.assertEqual(saved["t0_signed_model_responses"].shape,(3,4))
+                self.assertTrue(np.isfinite(saved["t0_nominal_1.0_covariance"]).all())
+                self.assertTrue(np.any(abs(saved["t0_nominal_1.0_covariance"]-np.diag(np.diag(saved["t0_nominal_1.0_covariance"])))>0))
+            self.assertTrue((data/"xsects/x_sep.pl_Q44W274.dat").is_file())
             ordinary=np.loadtxt(data/"averages/aver.pl_Q44W274_48.dat")
             np.testing.assert_array_equal(ordinary[:,0],arrays["lowe_t0_nominal_1.0_ratio"])
             self.assertEqual(np.loadtxt(data/"averages/avek.Q44W274.dat")[0],2.74)

@@ -10262,6 +10262,77 @@
       "scientific_projection_sha256": "3dd55e74d2141046da25206e9a0894aa354db9238bfca82cb30a7077b3425143"
     }
   },
+  "sigma_simc": {
+    "archive_sha256": "7826ce6df34e06604380f2e030f70a316d1401b4b3688744ce7414ad1d18b2b9",
+    "settings": {
+      "center_highe": {
+        "bytes": 37419252,
+        "historical_normalization": {
+          "Ebeam_MeV": 10590.6631,
+          "Ncontribute": 200000,
+          "Ngen_requested": 200000,
+          "normfac": 47180900.0,
+          "recoil_MeV": 1192.64
+        },
+        "member": "center_highe/products/Prod_Coin_Q4p4W2p74center_highe_recon.root",
+        "sha256": "ca03c9c13a1fca0d7da215554abb42a58ea7c78684ec39199810d5ad15687e4f",
+        "weight_branch": "Weight"
+      },
+      "center_lowe": {
+        "bytes": 38777307,
+        "historical_normalization": {
+          "Ebeam_MeV": 8212.9336,
+          "Ncontribute": 200000,
+          "Ngen_requested": 200000,
+          "normfac": 26922900.0,
+          "recoil_MeV": 1192.64
+        },
+        "member": "center_lowe/products/Prod_Coin_Q4p4W2p74center_lowe_recon.root",
+        "sha256": "fa08260a64a01d97f20c2a07f2bb2f8ee425096b55007f2a75adbade1ed7ec76",
+        "weight_branch": "Weight"
+      },
+      "left_highe": {
+        "bytes": 36733794,
+        "historical_normalization": {
+          "Ebeam_MeV": 10590.6631,
+          "Ncontribute": 200000,
+          "Ngen_requested": 200000,
+          "normfac": 47739200.0,
+          "recoil_MeV": 1192.64
+        },
+        "member": "left_highe/products/Prod_Coin_Q4p4W2p74left_highe_recon.root",
+        "sha256": "866a248a69c5c3b8958b72700b3ad7c70fb621cd418add1db2a0cf2448ecc8da",
+        "weight_branch": "Weight"
+      },
+      "left_lowe": {
+        "bytes": 38540455,
+        "historical_normalization": {
+          "Ebeam_MeV": 8212.9336,
+          "Ncontribute": 200000,
+          "Ngen_requested": 200000,
+          "normfac": 26619000.0,
+          "recoil_MeV": 1192.64
+        },
+        "member": "left_lowe/products/Prod_Coin_Q4p4W2p74left_lowe_recon.root",
+        "sha256": "78b79977c94902cd533998dcb02ef8c9e2b66aa1ee50b03c49febed4473a2a71",
+        "weight_branch": "Weight"
+      },
+      "right_highe": {
+        "bytes": 37127451,
+        "historical_normalization": {
+          "Ebeam_MeV": 10590.6631,
+          "Ncontribute": 200000,
+          "Ngen_requested": 200000,
+          "normfac": 43132500.0,
+          "recoil_MeV": 1192.64
+        },
+        "member": "right_highe/products/Prod_Coin_Q4p4W2p74right_highe_recon.root",
+        "sha256": "60ea234ff23af227998679a72422cf7a46965eb61aca18c2424202770a084ec0",
+        "weight_branch": "Weight"
+      }
+    },
+    "source_head": "7f9ec3cb94d8574a8c5544d20ce0a4af711b4a3c"
+  },
   "t_edges": [
     0.4,
     0.58,

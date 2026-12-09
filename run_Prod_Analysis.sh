@@ -260,6 +260,29 @@ export_background_sample_paths() {
     report_external_sigma0_sources "${eps_token}"
 }
 
+# Keep the established merge owner for both the kaon population and its
+# physical-pion controls. Selected run membership must cover both populations.
+merge_production_inputs() {
+    python3 mergeRootFiles.py "$@" || return $?
+    if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" && "$7" == "kaon" ]]; then
+        python3 mergeRootFiles.py "$1" "$2" "$3" "${4//Kaon/Pion}" "${5/_kaon_/_pion_}" "$6" pion "${8/_kaon_/_pion_}" || return $?
+    fi
+}
+
+# Validate the actual producer result against the newly merged run inventory
+# before any charge summing or subtraction; ordinary callers keep the same IO.
+find_production_effective_charge() {
+    if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" != "joint_d" ]]; then
+        python3 findEffectiveCharge.py "$1" "$2" "$3" "$4"
+        return $?
+    fi
+    local charge_payload
+    charge_payload=$(python3 findEffectiveCharge.py "$1" "$2" "$3" "$4") || return $?
+    printf '%s\n' "${charge_payload}" | PYTHONPATH="${REPO_ROOT}/src/utility${PYTHONPATH:+:${PYTHONPATH}}" python3 -B -c \
+        'import sys; from background_config import bind_joint_d_effective_charge; bind_joint_d_effective_charge(sys.argv[1],sys.argv[2],sys.argv[3],sys.stdin.read())' "$5" "$2" "$3" || return $?
+    printf '%s\n' "${charge_payload}"
+}
+
 SKIM_OUTPUT_DIR="$(normalize_ltsep_dir "${SKIMPATH}")"
 mkdir -p "${SKIM_OUTPUT_DIR}"
 mkdir -p "${OUTPATH}"
@@ -303,6 +326,14 @@ while getopts 'hci:pad' flag; do
         exit 1 ;;
     esac
 done
+
+# Selected run membership must be observed at the combine owner and matched
+# to actual charge contributors. Reuse ordinary combine, including without -c.
+# Keep c_flag exclusive to the explicit option: it also selects argument slots.
+merge_requested="${c_flag:-false}"
+if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" && "${i_flag:-false}" != "true" && "${a_flag:-false}" != "true" ]]; then
+    merge_requested='true'
+fi
 
 # - `date` is a command that prints or sets the system date and time.
 # - `+%H` extracts the hour in 24-hour format.
@@ -441,7 +472,7 @@ do
 
     # When analysis flag is used then the analysis script (Analysed_Prod.py)
     # will create a new root file per run number which are combined using hadd
-    if [[ $c_flag = "true" ]]; then
+    if [[ $merge_requested = "true" ]]; then
 	
 	# Function that calls python script to grab run numbers
 	grab_runs () {
@@ -791,7 +822,7 @@ do
 	    echo "Combining right ${ParticleType} dummy..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Right_${ParticleType}_${OutDUMMYFilename}" "${dummy_right_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Right_${ParticleType}_${OutDUMMYFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Right_${ParticleType}_${OutDUMMYFilename}" "${dummy_right_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Right_${ParticleType}_${OutDUMMYFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Right_${ParticleType}_${OutDUMMYFilename}.root" ]; then
 		for i in "${dummy_right_tmp[@]}"
@@ -818,7 +849,7 @@ do
 	    echo "Combining right ${ParticleType} data..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Right_${ParticleType}_${OutDATAFilename}" "${data_right_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Right_${ParticleType}_${OutDATAFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Right_${ParticleType}_${OutDATAFilename}" "${data_right_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Right_${ParticleType}_${OutDATAFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Right_${ParticleType}_${OutDATAFilename}.root" ]; then
 		for i in "${data_right_tmp[@]}"
@@ -845,7 +876,7 @@ do
 	    echo "Combining left ${ParticleType} dummy..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Left_${ParticleType}_${OutDUMMYFilename}" "${dummy_left_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Left_${ParticleType}_${OutDUMMYFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Left_${ParticleType}_${OutDUMMYFilename}" "${dummy_left_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Left_${ParticleType}_${OutDUMMYFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Left_${ParticleType}_${OutDUMMYFilename}.root" ]; then
 		for i in "${dummy_left_tmp[@]}"
@@ -872,7 +903,7 @@ do
 	    echo "Combining left ${ParticleType} data..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Left_${ParticleType}_${OutDATAFilename}" "${data_left_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Left_${ParticleType}_${OutDATAFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Left_${ParticleType}_${OutDATAFilename}" "${data_left_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Left_${ParticleType}_${OutDATAFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Left_${ParticleType}_${OutDATAFilename}.root" ]; then
 		for i in "${data_left_tmp[@]}"
@@ -899,7 +930,7 @@ do
 	    echo "Combining center ${ParticleType} dummy..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Center_${ParticleType}_${OutDUMMYFilename}" "${dummy_center_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Center_${ParticleType}_${OutDUMMYFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Center_${ParticleType}_${OutDUMMYFilename}" "${dummy_center_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Center_${ParticleType}_${OutDUMMYFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Center_${ParticleType}_${OutDUMMYFilename}.root" ]; then
 		for i in "${dummy_center_tmp[@]}"
@@ -926,7 +957,7 @@ do
 	    echo "Combining center ${ParticleType} data..."
 	    echo
 	    cd "${LTANAPATH}/src/setup"
-	    python3 mergeRootFiles.py "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Center_${ParticleType}_${OutDATAFilename}" "${data_center_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Center_${ParticleType}_${OutDATAFilename}.err"
+	    merge_production_inputs "${SKIM_OUTPUT_DIR}/" "${OUTPATH}/" "_-1_Raw_Data" "${TreeNames}" "Center_${ParticleType}_${OutDATAFilename}" "${data_center_tmp[*]}" "${ParticleType}" "${LTANAPATH}/log/Center_${ParticleType}_${OutDATAFilename}.err" || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    echo
 	    if [ -f "${OUTPATH}/Center_${ParticleType}_${OutDATAFilename}.root" ]; then
 		for i in "${data_center_tmp[@]}"
@@ -1299,7 +1330,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_right_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge right..."
-	    PYRIGHTSTRING=$(python3 findEffectiveCharge.py ${EffData} "${data_right_tmp[*]}" ${ParticleType} ${KIN})
+	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${data_right_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Right_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1360,7 +1391,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_right_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge right..."
-	    PYRIGHTSTRING=$(python3 findEffectiveCharge.py ${EffData} "${dummy_right_tmp[*]}" ${ParticleType} ${KIN})
+	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_right_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Right_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1421,7 +1452,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_left_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge left..."
-	    PYLEFTSTRING=$(python3 findEffectiveCharge.py ${EffData} "${data_left_tmp[*]}" ${ParticleType} ${KIN})
+	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${data_left_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Left_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1482,7 +1513,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_left_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge left..."
-	    PYLEFTSTRING=$(python3 findEffectiveCharge.py ${EffData} "${dummy_left_tmp[*]}" ${ParticleType} ${KIN})
+	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_left_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Left_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1543,7 +1574,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_center_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge center..."
-	    PYCENTERSTRING=$(python3 findEffectiveCharge.py ${EffData} "${data_center_tmp[*]}" ${ParticleType} ${KIN})
+	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${data_center_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Center_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1604,7 +1635,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_center_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge center..."
-	    PYCENTERSTRING=$(python3 findEffectiveCharge.py ${EffData} "${dummy_center_tmp[*]}" ${ParticleType} ${KIN})
+	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${dummy_center_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Center_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()

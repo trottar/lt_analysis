@@ -15,7 +15,7 @@ except ImportError:
     import run_e8_4_fix5_canonical_five_plot_gate as isolated
 require=isolated.require
 sha256=isolated.sha256
-BASE="29c60d860749b0b3e1e3a82a5a9d5c6dcc15a961"
+BASE="a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb"
 PROFILE="testing/joint_d_production_bundle_profile.json"
 COMMAND=["./run_Prod_Analysis.sh","4p4","2p74"]
 MODELS=["nominal_1.0","W01","W11","L27"]
@@ -26,7 +26,7 @@ def private_inputs(path):
     allowed={"LT_ROSENBLUTH_MODE","LT_ANALYSIS_ESTIMATOR","LT_ANALYSIS_JOINT_D_PROFILE","LT_ANALYSIS_JOINT_D_DRAWS","LT_ANALYSIS_JOINT_D_SEED"}
     for phi,epsilon in SETTINGS:
         suffix=phi.upper()+"_"+("LOW" if epsilon=="lowe" else "HIGH")
-        allowed.update(("LT_JOINT_D_SIGMA_"+suffix+"_VALIDATION","LT_JOINT_D_COLLEAGUE_"+suffix+"_SELECTION"))
+        allowed.add("LT_BG_SIGMA0_"+suffix+"_ROOT")
     require(set(env)<=allowed and env.get("LT_ANALYSIS_ESTIMATOR")=="joint_d","private_environment_controls_invalid")
     require(bool(inputs),"original_input_bindings_missing")
     for name,digest in inputs.items():
@@ -34,7 +34,7 @@ def private_inputs(path):
         require(file.is_absolute() and file.is_file() and re.fullmatch(r"[0-9a-f]{64}",digest) and sha256(file)==digest,"original_input_hash_mismatch:"+name)
     for name,value in env.items():
         require(isinstance(value,str),"environment_value_not_string:"+name)
-        if name.endswith(("_VALIDATION","_SELECTION")):require(value in inputs,"external_receipt_not_input_bound:"+name)
+        if name.startswith("LT_BG_SIGMA0_"):require(value in inputs,"sigma_source_not_input_bound:"+name)
     return env,inputs
 
 def verify_selected_products(worktree,outdir,selection):

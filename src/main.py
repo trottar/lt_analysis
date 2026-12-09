@@ -503,8 +503,16 @@ print("-"*25)
 # Default starting values no need to change
 inpDict["Epsmin"] = 0.0
 inpDict["Epsmax"] = 1.0
+# The selected released polygon is an input to the existing cut machinery;
+# do not refit a native polygon and then demand an external equivalence receipt.
+from background_config import apply_joint_d_colleague_selection
+if selected_joint_d and inpDict["joint_d_selection"]["profile"] == "colleague_q4p4":
+    inpDict.update(apply_joint_d_colleague_selection(inpDict,"Center"))
+    diamond_settings = []
+else:
+    diamond_settings = phisetlist
 stage_start = perf_counter()
-for phiset in phisetlist:
+for phiset in diamond_settings:
     setting_start = perf_counter()
     # Call diamond cut script and append paramters to dictionary
     inpDict.update(DiamondPlot(ParticleType, Q2Val, inpDict["Q2min"], inpDict["Q2max"], WVal, inpDict["Wmin"], inpDict["Wmax"], phiset, tmin, tmax, inpDict))

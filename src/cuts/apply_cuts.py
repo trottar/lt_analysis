@@ -282,6 +282,12 @@ def set_val(inpDict):
     
     c0_dict = _build_c0_dict(ParticleType)
     c0_value = get_acceptance_c0_value(Q2, W, EPSSET, ParticleType)
+    from background_config import resolve_joint_d_selection, joint_d_colleague_configuration
+    selection=resolve_joint_d_selection(inpDict)
+    if selection["estimator"]=="joint_d" and selection["profile"]=="colleague_q4p4":
+        analysis=joint_d_colleague_configuration(inpDict,inpDict["phi_setting"])["scientific_configuration"]["analysis"]
+        c0_value=float(analysis["hms_sat_factor"])
+
 
     set_shift_context(
         phi_setting=inpDict.get("phi_setting"),

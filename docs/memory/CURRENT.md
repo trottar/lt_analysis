@@ -12,9 +12,9 @@ defaults and formal scientific admissions.
 
 ## Current Work Item
 
-**ACTIVE — independent actual-diff review of the local U3/U5 and ordinary-production implementation.** The
+**ACTIVE — independent actual-diff review of the December 9 cumulative correction.** The
 [December 8 contract](phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md)
-and its averages amendment own this local work. The
+with its averages and December 9 operational amendments owns this work. The
 [accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-7-operational-integration-and-work-accountability-correction)
 and [Joint D decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
 retain authority. Paper ratios remain DEFERRED for original KΛ denominators and
@@ -22,12 +22,17 @@ source/normalization binding; matched extracted yields come first.
 
 ## Verified State
 
-- December 8 local evidence: 128 draws/parent retain 1900/1920 U3 and
-  1897/1920 U5 fit availability; covariance, 60 producer/model states, 135/67
-  support, 54/53 combined cells and 15 exact default replays pass. Sixteen
-  integration tests pass. The old runtime-config test has four stale assertions
-  also failing at untouched HEAD. These are local checks, not runtime/scientific
-  admission; details and limits are in the December 8 phase checkpoint.
+- December 9 correction from `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`:
+  29 focused tests pass: exact owner argv under both profiles, explicit `-c`,
+  legacy dispatch, RF ordering and missing dummy charge rejection. Automatic
+  merge no longer changes argument slots. RF/charge repairs passed independent
+  focused review per user; Sigma and kernels remain preserved. ROOT/Fortran/farm
+  remain NOT VERIFIED.
+
+- December 8 retained local evidence: 1900/1920 U3 and 1897/1920 U5 fit
+  availability, 60 producer/model states, 135/67 support, 54/53 combined cells
+  and 15 exact default replays pass. Details, prior integration checks and
+  limits remain in the December 8 phase checkpoint; no runtime admission.
 - Tasks 1–4 are SOURCE REVIEWED in their bounded detached uncertainty scopes.
   See the [December 4 uncertainty record](phases/event-population-authority-2026-11-16.md#december-4-accepted-step-12-and-historical-step-13-evidence-gate).
   The user explicitly deferred Step 13. Its original profile-on five-setting
@@ -71,15 +76,12 @@ local copy is an evidence-access condition.
 
 ## Blockers
 
-The saved Sigma replay matches all 15 November pion selection records,
-including both polygons, defined coordinates and t/phi/MM edges. All five
-detached reconstructed trees passed available native branch, geometry and
-sidecar checks. Right/high alone has recorded native/derived parity and
-custody. Its original downstream owner did not resolve an analysis JSON.
-Left/high and Center/high still need full native and custody checks. The
-two low recoveries lack an admitted owner record. Their original failure
-and successful retry remain separate. Formal retained-product admission remains BLOCKED.
-The authorized detached calculations have a separate evidence scope. See the [closing evidence](phases/event-population-authority-2026-11-16.md#december-1-november-sigma-applicability-and-admission-checkpoint).
+Formal historical Sigma admission remains BLOCKED on the recorded native/raw
+custody and low-attempt owner gaps; original failures and retries stay separate.
+The [closing evidence](phases/event-population-authority-2026-11-16.md#december-1-november-sigma-applicability-and-admission-checkpoint)
+retains those conditions and the completed detached studies. The December 9
+correction consumes authenticated reconstructions with automatic current-input
+checks; historical admission is not a prerequisite for that operation.
 
 Formal Outcome B remains BLOCKED on independent Center/high t3 joint anchor
 means and covariance. [Outcome B evidence](investigations/full-t-acceptance-edge-check1-2026-11-05.md#november-11-outcome-b-sourceevidence-audit-and-publication-synchronization)
@@ -91,11 +93,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the complete actual diff and authenticated local
-U3/U5/ordinary-production implementation evidence. After source acceptance,
-user publication and pushed-state synchronization, check genuine runtime inputs
-at their affected Sigma and colleague-selection gates; the user alone executes
-the reviewed isolated ordinary-launcher owner. Preserve all scientific admissions.
+NEXT — Independently review the complete December 9 correction diff and targeted
+regression evidence. After acceptance, user publication and pushed-state synchronization,
+the user validates the ordinary launcher on the farm. Production checks retained Sigma
+and selected colleague inputs automatically and reports actual mismatches. Preserve
+all scientific admissions; no new historical audit or detached study is required.
 
 After implementation review, publication and runtime gates, the user runs
 with the colleague's cuts and kinematics. First compare matched extracted

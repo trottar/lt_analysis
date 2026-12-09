@@ -27,6 +27,59 @@ permission to postpone integration again. Reuse their completed kernels and
 repaired producers; this contract expressly owns the previously frozen caller,
 statistical, persistence and consumer interfaces needed for the requested run.
 
+## December 9 operational correction (user-authorized amendment)
+
+Correction baseline: `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`.
+Complete the existing ordinary launcher route; no replacement contract, detached
+study, Sigma regeneration, historical raw-file retrieval or new framework.
+Reuse the authenticated December 1 five-setting reconstructed Sigma products
+(archive SHA256 `7826ce6df34e06604380f2e030f70a316d1401b4b3688744ce7414ad1d18b2b9`).
+Bind exact retained reconstructed members by bytes at the existing Sigma loader,
+read native `Weight` once and validate required branches, finite coordinates/
+weights and current selected histogram/moment closure automatically. Historical
+raw/binary custody or downstream receipts on another grid are not prerequisites
+for consuming these genuine retained inputs. This does not rewrite historical
+owner failures/retries or claim historical admission/scientific acceptance.
+Use existing `LT_BG_SIGMA0_<SETTING>_<LOW|HIGH>_ROOT` configuration; no manual
+`LT_JOINT_D_SIGMA_*_VALIDATION` or `LT_JOINT_D_COLLEAGUE_*_SELECTION` files.
+
+Apply the released colleague selection through existing run-list/combine/cut
+machinery, rather than requiring native settings to equal it. Narrowly extend
+this allowlist to `src/setup/getRunNumbers.py`, `src/setup/mergeRootFiles.py`
+and `src/cuts/apply_cuts.py`: selected run membership must feed both merged input
+and existing effective-charge calculation; classify retained uncut kaon skims
+using released prompt/random/RF/PID cuts, and apply the released polygon,
+HGCer hole, shifts and saturation coefficient at existing cut owners. Preserve
+physical-pion control classification/normalization, proton subtraction and
+reconstruction. An absent retained uncut tree/selection field/run or mismatched
+Sigma bytes is an explicit affected-input failure, not permission to retrieve
+raw files or invent equivalence. Preserve reconstruction/luminosity comparisons
+as unverified until applicable evidence; do not require a new historical audit
+merely to execute production. The run still uses Joint D/W03/F120, the reviewed
+U3/U5 kernels/model responses, existing normalization and frozen iteration-zero
+experimental subtraction. Add targeted operational/extraction/default regressions;
+reuse the completed authenticated statistical study without rerunning it.
+This amendment supersedes the former external-declaration prerequisite below.
+
+### December 9 independent-review findings correction
+
+Continue in the same worktree/contract, with GPT-6.2 High requested for this
+bounded repair. Distinct prompt/random noRF trees retain all released non-RF
+cuts; only RF companion trees apply the released RF window. The existing proton
+owner must consume noRF events before RF restoration. Require a witness that
+receives a proton-cleaning weight and is subsequently RF-rejected.
+
+For selected Joint D, observe actual per-tree merged run inventories and bind
+them to the existing effective-charge producer's returned contributors and value
+columns for BOTH data and dummy. Missing/skipped contributors stop before charge
+summing/subtraction. Recheck the automatically generated binding at the existing
+prepass/subtraction caller. Preserve normalization formulas and ordinary defaults.
+All changes remain in already allowlisted launcher/configuration/combine/caller/
+test owners; no additional allowlist path is needed. Keep retained Sigma products,
+reviewed scientific kernels and iteration-zero subtraction. Return the cumulative
+diff from the correction baseline with focused positive/negative regressions;
+no regeneration, historical raw retrieval, commit, push or farm execution.
+
 ## Reuse and first missing invariants
 
 - `src/cuts/joint_d_fit.py` provides the simultaneous fit using existing

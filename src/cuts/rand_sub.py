@@ -2278,6 +2278,10 @@ def _process_rand_sub_tree(
 
 def _resolve_prepass_random_window_count(inp_dict, phi_setting):
     """Read the same timing-table random-window count used by ``rand_sub``."""
+    from background_config import resolve_joint_d_selection, joint_d_colleague_random_windows
+    selection=resolve_joint_d_selection(inp_dict)
+    if selection["estimator"]=="joint_d" and selection["profile"]=="colleague_q4p4":
+        return joint_d_colleague_random_windows(inp_dict,phi_setting,None)
     run_key = {
         "Right": "runNumRight",
         "Left": "runNumLeft",
@@ -2322,6 +2326,8 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
         set_val,
     )
 
+    from background_config import apply_joint_d_colleague_selection
+    inp_dict = apply_joint_d_colleague_selection(inp_dict, phi_setting)
     particle_type = inp_dict["ParticleType"]
     epsset = inp_dict["EPSSET"]
     set_val(inp_dict)
@@ -2335,6 +2341,10 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
 
         # The charge/normalization resolver is the existing owner of the
         # prompt/random/dummy physical coefficients.
+        from background_config import validate_joint_d_charge_binding
+        validate_joint_d_charge_binding(inp_dict,phi_setting,dict(
+            data=f"{OUTPATH}/{phi_setting}_{particle_type}_{inp_dict['InDATAFilename']}.root",
+            dummy=f"{OUTPATH}/{phi_setting}_{particle_type}_{inp_dict['InDUMMYFilename']}.root"))
         get_eff_charge({"phi_setting": phi_setting}, inp_dict, all_data=False)
         data_path = "{}/{}_{}_{}.root".format(
             OUTPATH, phi_setting, particle_type, inp_dict["InDATAFilename"]
@@ -2810,6 +2820,8 @@ def rand_sub(
     kaon_signal_shape_payload=None,
     kaon_sigma0_shape_payload=None,
 ):
+    from background_config import apply_joint_d_colleague_selection
+    inpDict = apply_joint_d_colleague_selection(inpDict, phi_setting)
     total_start = perf_counter()
     setup_start = perf_counter()
 
@@ -2942,6 +2954,10 @@ def rand_sub(
         histDict["joint_d_colleague_selection"] = validate_joint_d_colleague_inputs(
             inpDict, phi_setting, dict(data=rootFileData,dummy=rootFileDummy))
     InFile_DUMMY = open_root_file(rootFileDummy)
+    from background_config import validate_joint_d_charge_binding
+    if selected_joint_d:
+        histDict["joint_d_charge_contributors"] = validate_joint_d_charge_binding(
+            inpDict,phi_setting,dict(data=rootFileData,dummy=rootFileDummy))
 
     TBRANCH_DUMMY  = InFile_DUMMY.Get(prompt_tree_name)
     
@@ -3090,6 +3106,12 @@ def rand_sub(
     RandomWindows[1] = PromptPeak - (BunchSpacing/2) - CoinOffset - (nSkip*BunchSpacing)
     RandomWindows[2] = PromptPeak + (BunchSpacing/2) + CoinOffset + (nSkip*BunchSpacing)
     RandomWindows[3] = PromptPeak + (BunchSpacing/2) + CoinOffset + (nSkip*BunchSpacing) + ((nWindows/2)*BunchSpacing)
+
+    # Kaon classification uses the selected released timing widths. Physical
+    # pion controls retain their existing classifier and accidental scale.
+    pion_nWindows=nWindows
+    from background_config import joint_d_colleague_random_windows
+    nWindows=joint_d_colleague_random_windows(inpDict,phi_setting,nWindows)
 
     sys.path.append("normalize")
     from get_eff_charge import get_eff_charge
@@ -4918,7 +4940,7 @@ def rand_sub(
                         mm_max=mm_max,
                         norm_factor_data=norm_factor_data,
                         norm_factor_dummy=norm_factor_dummy,
-                        n_windows=nWindows,
+                        n_windows=pion_nWindows,
                         delta_edges=pion_hgcer_delta_edges,
                     )
                     histDict["_authoritative_pion_control_source_cache"] = pion_control_cache

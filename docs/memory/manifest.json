@@ -16,9 +16,9 @@
       "sha256": "7105c4d8c4bc823f0959588471214f8779399eb3b9c96e602147c9becc9bb507"
     },
     {
-      "bytes": 8180,
+      "bytes": 8182,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "2715b92de998a389b0a37005c282e20344ba34328e8db98534d6b825aff1f49f"
+      "sha256": "d90936a4a23a24d80b2ba51b8627ac577dce92e3853778148d24c246e733acac"
     },
     {
       "bytes": 11186,
@@ -1246,9 +1246,9 @@
       "sha256": "65fada9c1828d1505f94a2b183cbdacf8429f181b34cfd4db3b68f4b7db16fc0"
     },
     {
-      "bytes": 198820,
+      "bytes": 206010,
       "path": "docs/memory/phases/event-population-authority-2026-11-16.md",
-      "sha256": "a5ae996706261955bb8978154f5af9051874786c126f75a84232eb31789e7934"
+      "sha256": "44706c1f9ab85451ab0addeaff06dc83a04d1c03ed9010ece8df6e601e639968"
     },
     {
       "bytes": 23544,
@@ -1396,9 +1396,9 @@
       "sha256": "1b64e3b22c221ea278c8ee15bd7aec95e1b06d0040c6f14a2907335e9c4b8abd"
     },
     {
-      "bytes": 26106,
+      "bytes": 29757,
       "path": "docs/memory/phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md",
-      "sha256": "2a555d3dd6c4a42ba55f43239dd002ce132a13349a801908b3f719b251703af1"
+      "sha256": "9087feba00096aa1043705a06ad0df31bd24a90644635c47bf31003f6631a670"
     },
     {
       "bytes": 8160,

@@ -1991,7 +1991,7 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
     """Source-bound runtime inputs at the EXISTING post-proton parent owner.
 
     No archive reader or detached evidence identity can enter this route.
-    The original checker/source custody must be verified before a fit begins.
+    The retained genuine input and current selected population are checked before fitting.
     Formal scientific production admission remains a separate review decision.
     """
     import hashlib
@@ -2016,41 +2016,19 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
     context = hist.get("_joint_d_runtime_context")
     if not context:
         raise ValueError("Joint D runtime missing direct proton-stage event context")
-    # This is an original checker receipt, not a newly written success summary.
     epsilon = str(inp_dict["EPSSET"]).lower()
-    env = "LT_JOINT_D_SIGMA_{}_{}_VALIDATION".format(hist["phi_setting"].upper(),
-                "LOW" if epsilon in ("low","lowe") else "HIGH")
-    receipt_path = os.environ.get(env)
-    if not receipt_path:
-        raise ValueError("Joint D Sigma runtime custody unavailable: "+env)
-    with open(receipt_path,encoding="utf-8") as stream: receipt = json.load(stream)
-    downstream = receipt.get("native_support",{}).get("downstream",{})
-    if (not receipt.get("iter_weight_identity") or downstream.get("status") != "SOURCE VERIFIED"
-            or not downstream.get("bin_closure") or receipt.get("admission_evidence",{}).get("missing_custody_paths")):
-        raise ValueError("Joint D Sigma original checker/source/normalization custody unavailable")
+    sd = (sigma_payload or {}).get("diagnostics",{})
+    validation=sd.get("joint_d_sigma_validation",{})
+    source_hash = (sigma_payload or {}).get("joint_d_events",{}).get("source_sha256")
+    if (validation.get("schema") != "joint_d_sigma_runtime_input/v1"
+            or source_hash != validation.get("source_sha256")
+            or sd.get("fallback_used") or not sd.get("normalized")):
+        raise ValueError("Joint D Sigma current production input/weight validation unavailable")
     def file_hash(name):
         h=hashlib.sha256()
         with open(name,"rb") as stream:
             for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
         return h.hexdigest()
-    originals = {**receipt.get("source_products_sha256",{}),
-                 **receipt.get("retained_attempt_sources_sha256",{})}
-    if not originals or any(file_hash(name) != value for name,value in originals.items()):
-        raise ValueError("Joint D Sigma original checker source hash mismatch")
-    sd = (sigma_payload or {}).get("diagnostics",{})
-    source_hash = (sigma_payload or {}).get("joint_d_events",{}).get("source_sha256")
-    products = receipt.get("products",{})
-    consumer_name=str(receipt.get("stem", ""))+"_consumer.root"
-    if (source_hash != products.get(consumer_name) or sd.get("fallback_used") or not sd.get("normalized")):
-        raise ValueError("Joint D Sigma configured source not bound to checked product")
-    bound_context = downstream.get("context",{})
-    if not bound_context.get("source_sha256") or any(file_hash(name)!=value for name,value in bound_context["source_sha256"].items()):
-        raise ValueError("Joint D Sigma original downstream source/configuration identity mismatch")
-    if (str(bound_context.get("setting")).lower() != str(hist["phi_setting"]).lower()
-            or str(bound_context.get("epsilon")).removesuffix("e") != epsilon.removesuffix("e")):
-        raise ValueError("Joint D Sigma checker setting/epsilon mismatch")
-    np.testing.assert_allclose(bound_context.get("t_edges"),t_bins,rtol=0,atol=4e-16)
-    np.testing.assert_allclose(bound_context.get("phi_edges"),phi_edges,rtol=0,atol=4e-14)
     if len(parent_inputs) != 3:
         raise ValueError("Joint D direct runtime parent count mismatch")
     edges = np.array([parent_inputs[0]["H_pion_control"].GetXaxis().GetBinLowEdge(i)
@@ -2135,7 +2113,14 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
             mm_offset_data,vars(pion_component_fits))
         from pion_component_subtraction import joint_d_candidate_population
         raw_moments=joint_d_candidate_population(sg,phi_count=nphi)
-        _validate_joint_d_sigma_moment_binding(downstream,raw_moments,ti,nphi)
+        # The raw capture and production histogram must describe the same
+        # current selected population. Historical downstream bins are unrelated.
+        measured=weighted_histogram(sg,edges,np.ones(len(sg["w"])),"sigma_handoff_check")
+        support=sigma_payload["event_population_support"]["parents"][scope]
+        np.testing.assert_allclose(measured.values,support["values"],rtol=2e-13,atol=2e-15)
+        np.testing.assert_allclose(measured.variances,support["variances"],rtol=2e-13,atol=2e-15)
+        if len(sg["w"]) != support["count"]:
+            raise ValueError("Joint D Sigma current selected event count mismatch")
         operand=dict(binding=dict(mm_edges=edges,phi_edges=phi_edges,profile=selection["profile"],
             setting=str(hist["phi_setting"])+"_"+epsilon,t_index=ti,lambda_window=[1.102,1.156],
             lambda_tree_entries=lambda_payload["joint_d_events"]["tree_entries"],
@@ -2143,7 +2128,7 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
             lambda_ancestry_sha256=lambda_payload["joint_d_events"]["ancestry_sha256"],
             colleague_selection=hist.get("joint_d_colleague_selection"),
             coordinate_fingerprint=coordinate_contract["coordinate_fingerprint"],
-            source_fingerprints=sorted(set(source_hashes.values())),sigma_checker_sha256=file_hash(receipt_path),
+            source_fingerprints=sorted(set(source_hashes.values())),sigma_input_validation=validation,
             evidence_status="runtime_original_source_checked; formal production admission pending"),
             populations=dict(kaon_pre_pion=k,physical_pion=p,klambda_simc=lr),
             sigma_population=sg, raw_pion_populations=components,parameters=parameters,alignment=alignment,

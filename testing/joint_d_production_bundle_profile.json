@@ -79,7 +79,7 @@
     ]
   },
   "source_identity": {
-    "required_analysis_commit": "29c60d860749b0b3e1e3a82a5a9d5c6dcc15a961",
+    "required_analysis_commit": "a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb",
     "allowed_committed_files": [],
     "allowed_non_analysis_path_prefixes": [
       "docs/memory/"
