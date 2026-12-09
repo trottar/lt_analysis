@@ -69,6 +69,16 @@ def build_final_analysis_summary(
     manifest_path=None,
 ):
     current_inp_dict = current_inp_dict or {}
+    if "joint_d_selection" in current_inp_dict:
+        return dict(schema="joint_d_final_analysis_summary/v1",estimator="joint_d",
+            selection=deepcopy(current_inp_dict["joint_d_selection"]),
+            particle_type=manifest_payload.get("particle_type"),q2=manifest_payload.get("q2"),w=manifest_payload.get("w"),
+            low_epsilon_corrections=deepcopy(low_ledger_payload),high_epsilon_corrections=deepcopy(high_ledger_payload),
+            xsect_outputs=deepcopy(xsect_payload or {}),selected_products=["joint_d_combined_ratios.npz","joint_d_unseparated.npz","joint_d_separated.npz"],
+            uncertainty_scope="U5 primary conditional; U3 and U1 separate; W01/W11/L27 coherent signed responses; external systematics separate",
+            manifest_hash=_sha256_file(manifest_path) if manifest_path else None,
+            scientific_admission="NOT VERIFIED; owner success is not scientific acceptance",
+            iteration_count=current_inp_dict.get("iter_num",0),convergence_status=current_inp_dict.get("convergence_status","unknown"))
     summary = {
         "particle_type": manifest_payload.get("particle_type"),
         "q2": manifest_payload.get("q2"),
@@ -96,6 +106,8 @@ def build_final_analysis_summary(
 
 
 def _markdown_lines(summary):
+    if summary.get("estimator")=="joint_d":
+        return "# Selected Joint D analysis summary\n\n```json\n"+json.dumps(summary,sort_keys=True,indent=2)+"\n```\n"
     lines = [
         "# Final Analysis Summary",
         "",

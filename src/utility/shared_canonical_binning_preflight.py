@@ -48,7 +48,7 @@ def _load_capture(path, epsilon):
 def build_preflight_input(q2, w, particle_type):
     """Build the minimal canonical resolver contract from central config."""
     config = resolve_analysis_runtime_config(q2, w)
-    return {
+    result = {
         "ParticleType": str(particle_type),
         "Q2": str(q2),
         "W": str(w),
@@ -63,6 +63,10 @@ def build_preflight_input(q2, w, particle_type):
         "t_phi_support_min_events": int(config["t_phi_support_min_events"]),
         "analysis_runtime_config_hash": config["config_hash"],
     }
+
+    if "joint_d_selection" in config:
+        result["joint_d_selection"] = dict(config["joint_d_selection"])
+    return result
 
 
 def main(argv=None):

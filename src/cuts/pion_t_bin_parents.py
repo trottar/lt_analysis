@@ -502,6 +502,14 @@ def build_setting_t_bin_pion_parents(
         return _build_joint_d_candidate_parents(
             hist, inp_dict, t_bins=t_bins, parent_inputs=parent_inputs,
             coordinate_contract=coordinate_contract, request=candidate_request)
+    from background_config import resolve_joint_d_selection
+    selection = resolve_joint_d_selection(inp_dict)
+    if selection["estimator"] == "joint_d" and not inp_dict.get("bg_opt_prepass_mode"):
+        return _build_joint_d_runtime_parents(hist, inp_dict, t_bins=t_bins,
+            parent_inputs=parent_inputs, pion_payload=pion_component_shape_payload,
+            lambda_payload=kaon_signal_shape_payload, sigma_payload=kaon_sigma0_shape_payload,
+            parent_alignment=parent_pion_alignment, alignment_outpath=alignment_outpath,
+            mm_offset_data=mm_offset_data, coordinate_contract=coordinate_contract)
     if not _is_component_t_bin_production(inp_dict):
         return []
     phi_setting = hist.get("phi_setting")
@@ -1975,3 +1983,241 @@ __all__ = (
     "render_setting_t_bin_pion_parent_pages",
     "validate_frozen_t_bin_pion_parent_collection",
 )
+
+
+def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
+        pion_payload, lambda_payload, sigma_payload, parent_alignment,
+        alignment_outpath, mm_offset_data, coordinate_contract):
+    """Source-bound runtime inputs at the EXISTING post-proton parent owner.
+
+    No archive reader or detached evidence identity can enter this route.
+    The original checker/source custody must be verified before a fit begins.
+    Formal scientific production admission remains a separate review decision.
+    """
+    import hashlib
+    import json
+    import os
+    import numpy as np
+    import pion_component_fits
+    from background_config import resolve_joint_d_selection
+    from pion_component_subtraction import joint_d_candidate_digest
+    from joint_d_statistics import WeightedHistogram, weighted_histogram, MODELS
+    from proton_contamination_weights import (
+        _iter_prepared_records, get_kaon_proton_cleaning_event_payload)
+    selection = resolve_joint_d_selection(inp_dict)
+    if (inp_dict.get("bg_opt_prepass_mode") or inp_dict.get("d1a_kaon_sidis_support_enabled")
+            or (str(inp_dict.get("Q2")),str(inp_dict.get("W"))) != ("4p4","2p74")):
+        raise ValueError("Joint D runtime prepass/kinematics/D1.a unsupported")
+    nphi = 9 if selection["profile"] == "native" else 8
+    expected_t = np.linspace(.4,.9,4) if nphi == 9 else np.array([.4,.58,.75,.9])
+    np.testing.assert_allclose(t_bins,expected_t,rtol=0,atol=4e-16,
+                               err_msg="Joint D selected t geometry differs from frozen preflight")
+    phi_edges = np.linspace(-180.,180.,nphi+1)
+    context = hist.get("_joint_d_runtime_context")
+    if not context:
+        raise ValueError("Joint D runtime missing direct proton-stage event context")
+    # This is an original checker receipt, not a newly written success summary.
+    epsilon = str(inp_dict["EPSSET"]).lower()
+    env = "LT_JOINT_D_SIGMA_{}_{}_VALIDATION".format(hist["phi_setting"].upper(),
+                "LOW" if epsilon in ("low","lowe") else "HIGH")
+    receipt_path = os.environ.get(env)
+    if not receipt_path:
+        raise ValueError("Joint D Sigma runtime custody unavailable: "+env)
+    with open(receipt_path,encoding="utf-8") as stream: receipt = json.load(stream)
+    downstream = receipt.get("native_support",{}).get("downstream",{})
+    if (not receipt.get("iter_weight_identity") or downstream.get("status") != "SOURCE VERIFIED"
+            or not downstream.get("bin_closure") or receipt.get("admission_evidence",{}).get("missing_custody_paths")):
+        raise ValueError("Joint D Sigma original checker/source/normalization custody unavailable")
+    def file_hash(name):
+        h=hashlib.sha256()
+        with open(name,"rb") as stream:
+            for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+        return h.hexdigest()
+    originals = {**receipt.get("source_products_sha256",{}),
+                 **receipt.get("retained_attempt_sources_sha256",{})}
+    if not originals or any(file_hash(name) != value for name,value in originals.items()):
+        raise ValueError("Joint D Sigma original checker source hash mismatch")
+    sd = (sigma_payload or {}).get("diagnostics",{})
+    source_hash = (sigma_payload or {}).get("joint_d_events",{}).get("source_sha256")
+    products = receipt.get("products",{})
+    consumer_name=str(receipt.get("stem", ""))+"_consumer.root"
+    if (source_hash != products.get(consumer_name) or sd.get("fallback_used") or not sd.get("normalized")):
+        raise ValueError("Joint D Sigma configured source not bound to checked product")
+    bound_context = downstream.get("context",{})
+    if not bound_context.get("source_sha256") or any(file_hash(name)!=value for name,value in bound_context["source_sha256"].items()):
+        raise ValueError("Joint D Sigma original downstream source/configuration identity mismatch")
+    if (str(bound_context.get("setting")).lower() != str(hist["phi_setting"]).lower()
+            or str(bound_context.get("epsilon")).removesuffix("e") != epsilon.removesuffix("e")):
+        raise ValueError("Joint D Sigma checker setting/epsilon mismatch")
+    np.testing.assert_allclose(bound_context.get("t_edges"),t_bins,rtol=0,atol=4e-16)
+    np.testing.assert_allclose(bound_context.get("phi_edges"),phi_edges,rtol=0,atol=4e-14)
+    if len(parent_inputs) != 3:
+        raise ValueError("Joint D direct runtime parent count mismatch")
+    edges = np.array([parent_inputs[0]["H_pion_control"].GetXaxis().GetBinLowEdge(i)
+                      for i in range(1,102)])
+    np.testing.assert_allclose(edges,np.linspace(.7,1.3,101),rtol=0,atol=4e-16)
+    def slot(value, bins):
+        j=int(np.searchsorted(bins,float(value),side="right")-1)
+        if float(value)==float(bins[-1]): j=len(bins)-2
+        return j if 0 <= j < len(bins)-1 else -1
+    def pack(rows):
+        keys=("w","bins","phi","source","tree","entry","allcuts","Q2","W","t","epsilon","mm","phi_value")
+        d={key:np.asarray([r[key] for r in rows]) for key in keys}
+        for key in ("bins","phi","entry"): d[key]=d[key].astype(np.int64)
+        return d
+    source_hashes={}
+    def tree_source(tree):
+        file=tree.GetCurrentFile()
+        if file is None: raise ValueError("Joint D original event source file missing")
+        name=str(file.GetName())
+        if name not in source_hashes: source_hashes[name]=file_hash(name)
+        return source_hashes[name]
+    kaon=[[] for _ in range(3)]
+    for source,spec,entry,row in _iter_prepared_records(context["source_bundle"],require_nommcuts=True):
+        frozen=get_kaon_proton_cleaning_event_payload(context["cleaning_result"],source,entry,strict=True)
+        if not isinstance(frozen,dict): raise ValueError("Joint D original accepted proton-stage event weights unavailable")
+        if not frozen.get("rf_accept",True): continue
+        ti=slot(row["adj_t"],t_bins)
+        if float(row["adj_t"]) == float(t_bins[-1]): ti=2
+        if ti < 0: continue
+        phi=slot(float(row["phi_value"])*180./np.pi,phi_edges)
+        if float(row["phi_value"])*180./np.pi == 180.: phi=nphi-1
+        tree=spec["tree"]
+        if tree.GetEntry(entry) <= 0: raise ValueError("Joint D original kaon kinematic entry missing")
+        kaon[ti].append(dict(mm=float(row["adj_mm"]),phi_value=float(row["phi_value"])*180./np.pi,Q2=float(tree.Q2),W=float(tree.W),t=float(row["adj_t"]),epsilon=float(tree.epsilon),
+            w=float(spec["coefficient"])*float(frozen["final_cleaned_factor"]),
+            bins=int(np.searchsorted(edges,row["adj_mm"],side="right")),phi=phi,
+            source=tree_source(tree),tree=str(tree.GetName()),entry=entry,allcuts=bool(row["allcuts"])))
+    pion=[[] for _ in range(3)]
+    bundle=context["pion_bundle"]
+    trees={"prompt":bundle["prompt_tree"],"rand":bundle["rand_tree"],
+           "dummy":bundle["dummy_prompt_tree"],"dummy_rand":bundle["dummy_rand_tree"]}
+    for ti,direct in enumerate(parent_inputs):
+        for row in direct["pion_control_records"]:
+            if not row["nommcuts"]: continue
+            tree=trees[row["source_label"]]
+            if tree.GetEntry(int(row["entry_index"])) <= 0: raise ValueError("Joint D original pion kinematic entry missing")
+            pion[ti].append(dict(mm=float(row["adj_MM"]),phi_value=float(tree.ph_q)*180./np.pi,Q2=float(tree.Q2),W=float(tree.W),t=float(row["adj_t"]),epsilon=float(tree.epsilon),
+                w=float(row["coefficient"]),
+                bins=int(np.searchsorted(edges,row["adj_MM"],side="right")),
+                phi=-1 if row["phi_index"] is None else int(row["phi_index"]),
+                source=tree_source(tree),tree=str(row["source_tree_name"]),
+                entry=int(row["entry_index"]),allcuts=bool(row["allcuts"])))
+    def raw_population(payload, ti):
+        retained=(payload or {}).get("joint_d_events")
+        if not retained or not retained.get("source_sha256"):
+            raise ValueError("Joint D runtime original MC events/identity missing")
+        return pack([dict(mm=r["mm"],phi_value=r["phi"],Q2=r["Q2"],W=r["W"],t=r["t"],epsilon=r["epsilon"],
+            w=r["w"],bins=int(np.searchsorted(edges,r["mm"],side="right")),
+            phi=slot(r["phi"],phi_edges),source=retained["source_sha256"],tree=r["tree"],
+            entry=r["entry"],allcuts=True) for r in retained["events"] if slot(r["t"],t_bins)==ti])
+    def histogram_close(pop,h):
+        measured=weighted_histogram(pop,edges,np.ones(len(pop["w"])),"handoff_check")
+        np.testing.assert_allclose(measured.values,[h.GetBinContent(i) for i in range(102)],rtol=2e-13,atol=2e-15)
+        np.testing.assert_allclose(measured.variances,[h.GetBinError(i)**2 for i in range(102)],rtol=2e-13,atol=2e-15)
+    records=[]; operands=[]
+    for ti,direct in enumerate(parent_inputs):
+        contract=_parent_input_contract(direct,inp_dict=inp_dict,phi_setting=hist["phi_setting"],
+            t_index=ti,t_edges=list(t_bins[ti:ti+2]),coordinate_contract=coordinate_contract)
+        k,p=pack(kaon[ti]),pack(pion[ti])
+        histogram_close(k,contract["proton_histogram"]); histogram_close(p,contract["pion_control"])
+        components={name:raw_population(pion_payload["components"][name],ti)
+                    for name in ("pi_n","pi_delta","pi_sidis")}
+        lr=raw_population(lambda_payload,ti); sg=raw_population(sigma_payload,ti)
+        scope="t_bin{}".format(ti+1)
+        shapes=resolve_scope_component_shapes(pion_payload,analysis_scope=scope,t_bin_index=ti)
+        alignment,_,_,_=load_or_resolve_pion_component_alignment(alignment_outpath,
+            get_particle_subtraction_setting_key(inp_dict),hist["phi_setting"],inp_dict["EPSSET"],
+            "authoritative_particle_stage_t_bin",dict(t_bin=dict(index=ti,edges=list(t_bins[ti:ti+2]))),
+            contract["pion_control"],shapes,parent_alignment=parent_alignment,inp_dict=inp_dict,
+            common_setting_shift_gev=float(coordinate_contract["mm_shift"]))
+        parameters=_joint_d_runtime_fit_parameters(inp_dict,hist["phi_setting"],alignment,
+            mm_offset_data,vars(pion_component_fits))
+        from pion_component_subtraction import joint_d_candidate_population
+        raw_moments=joint_d_candidate_population(sg,phi_count=nphi)
+        _validate_joint_d_sigma_moment_binding(downstream,raw_moments,ti,nphi)
+        operand=dict(binding=dict(mm_edges=edges,phi_edges=phi_edges,profile=selection["profile"],
+            setting=str(hist["phi_setting"])+"_"+epsilon,t_index=ti,lambda_window=[1.102,1.156],
+            lambda_tree_entries=lambda_payload["joint_d_events"]["tree_entries"],
+            lambda_ancestry_fields=lambda_payload["joint_d_events"]["ancestry_fields"],
+            lambda_ancestry_sha256=lambda_payload["joint_d_events"]["ancestry_sha256"],
+            colleague_selection=hist.get("joint_d_colleague_selection"),
+            coordinate_fingerprint=coordinate_contract["coordinate_fingerprint"],
+            source_fingerprints=sorted(set(source_hashes.values())),sigma_checker_sha256=file_hash(receipt_path),
+            evidence_status="runtime_original_source_checked; formal production admission pending"),
+            populations=dict(kaon_pre_pion=k,physical_pion=p,klambda_simc=lr),
+            sigma_population=sg, raw_pion_populations=components,parameters=parameters,alignment=alignment,
+            sigma_raw=dict(values=raw_moments["signed"],variances=raw_moments["sumw2"],count=raw_moments["count"]))
+        operands.append(operand)
+        records.append(dict(t_index=ti,source_fingerprint=joint_d_candidate_digest(operand)))
+    hist["_joint_d_runtime_operands"]=tuple(operands)
+    hist["_joint_d_runtime_owners"]=vars(pion_component_fits)
+    hist["_joint_d_runtime_source_records"]=records
+    return tuple(records)
+
+
+def _joint_d_runtime_fit_parameters(inp_dict,phi_setting,alignment,mm_offset_data,owners):
+    """Existing source configuration owners, with no legacy fit/application.
+
+    Exposed separately so actual runtime configuration can be independently
+    compared with authenticated operands without ROOT IO or a fit adapter.
+    """
+    from joint_d_statistics import MODELS
+    import background_config as bg
+    def fit_configuration(target):
+        kw=dict(inp_dict=inp_dict,phi_setting=phi_setting)
+        config=bg.get_particle_subtraction_component_fit_window_config(target,**kw) or {}
+        windows=bg.resolve_particle_subtraction_component_fit_windows(target,mm_offset_data=mm_offset_data,**kw)
+        stages=bg.resolve_particle_subtraction_component_stage_amplitude_windows(target,mm_offset_data=mm_offset_data,**kw)
+        for name,value in (alignment.get("components") or {}).items():
+            windows[name]=value["effective_windows"]
+            if name in stages: stages[name]=value["effective_windows"]
+        names=("pi_n","pi_delta","pi_sidis","k_sigma0_signal") if target=="pion_control" else ("pi_n","pi_delta","pi_sidis","k_sigma0_signal","k_lambda_signal")
+        return dict(fit_min=float(inp_dict.get("bg_opt_mm_plot_min",bg.BG_OPT_MM_PLOT_MIN)),
+            fit_max=float(inp_dict.get("bg_opt_mm_plot_max",bg.BG_OPT_MM_PLOT_MAX)),
+            anchor_windows=windows,fit_order=tuple(name for name in (config.get("fit_order") or (("pi_n","pi_delta","pi_sidis") if target=="pion_control" else ("pi_n","pi_sidis","pi_delta"))) if name in ("pi_n","pi_delta","pi_sidis")),
+            stage_amplitude_windows=stages,
+            stage_amplitude_modes=bg.resolve_particle_subtraction_component_stage_amplitude_modes(target,**kw),
+            exclude_windows=bg.resolve_particle_subtraction_component_fit_excluded_windows(target,mm_offset_data=mm_offset_data,**kw),
+            n_passes=config.get("staged_fit_passes",1),
+            prior_scales=bg.resolve_particle_subtraction_component_prior_scales(target,component_names=names,**kw),
+            fit_mode=bg.resolve_particle_subtraction_component_fit_mode(target,**kw)),config
+    pion_config,control=fit_configuration("pion_control")
+    kaon_config,kaon_control=fit_configuration("kaon_nosub")
+    base_protected=owners["_resolve_pi_delta_signal_protected_fit_config"](kaon_control)
+    gauge=owners["_resolve_lambda_gauge_window"](base_protected,inp_dict,phi_setting)
+    if not gauge.get("available"): raise ValueError("Joint D authoritative Lambda gauge window unavailable")
+    parameters={}
+    for model in MODELS:
+        pc=dict(base_protected)
+        pc.update(fit_window=[1.1,1.3],lambda_gauge_min_relative_uncertainty=.05,
+            lambda_gauge_poor_relative_uncertainty=.35,lambda_gauge_min_retention_fraction=.9,
+            lambda_gauge_constraint_mode="gaussian")
+        if model=="W01": pc["fit_window"]=[1.1,1.282]
+        if model=="W11": pc["fit_window"]=[1.112,1.3]
+        if model=="L27": pc["lambda_gauge_constraint_mode"]="fixed"
+        parameters[model]=dict(pion_config=pion_config,kaon_config=kaon_config,
+            control_config=dict(joint_refinement_amplitude_floor=float(control.get("joint_refinement_amplitude_floor",1e-3) or 1e-3)),
+            protected_config=pc,gauge_window=gauge["window"])
+    return parameters
+
+
+def _validate_joint_d_sigma_moment_binding(downstream,moments,t_index,phi_count):
+    """Actual checked selection must close to runtime raw Sigma moments.
+
+    File/setting/grid identity alone cannot establish a matching HGCer polygon
+    or selected event population. Omitted checker bins are structural zeros.
+    """
+    import numpy as np
+    scopes=downstream.get("broad_spectra",{}).get("total")
+    if not isinstance(scopes,dict): raise ValueError("Joint D Sigma original selected-support moments missing")
+    for j in range(phi_count+1):
+        scope="t_bin{}/{}".format(t_index+1,"phi_bin"+str(j+1) if j<phi_count else "outside_phi")
+        recorded=scopes.get(scope,{})
+        for field,key in (("count","count"),("signed","sum_Weight"),("sumw2","sumw2_Weight")):
+            expected=np.array([recorded.get(str(i),{}).get(key,0.) for i in range(moments[field].shape[1])])
+            measured=np.asarray(moments[field][j])
+            if field=="count":
+                if not np.array_equal(measured,expected): raise ValueError("Joint D Sigma checker/runtime selection count mismatch: "+scope)
+            elif not np.allclose(measured,expected,rtol=1e-12,atol=4*np.finfo(float).eps*max(float(np.max(abs(expected))),np.finfo(float).tiny)):
+                raise ValueError("Joint D Sigma checker/runtime signed moment mismatch: "+scope+":"+field)

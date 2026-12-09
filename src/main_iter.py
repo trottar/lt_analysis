@@ -352,7 +352,7 @@ for support_dir in [os.path.join(prev_iter_dir, "root"), prev_iter_dir]:
     if not os.path.isdir(support_dir):
         continue
     for filename in os.listdir(support_dir):
-        if filename.startswith(support_prefix) and filename.endswith(".npz"):
+        if (filename.startswith(support_prefix) or (manifest_payload_prev.get("joint_d_selection") and filename.startswith("joint_d_"))) and filename.endswith(".npz"):
             support_npz_paths_prev.append(os.path.join(support_dir, filename))
 if not support_npz_paths_prev:
     raise FileNotFoundError("No xsect-support NPZ files were found in {}".format(prev_iter_dir))
@@ -362,7 +362,15 @@ with open(prev_iter_json, 'r') as f:
     prev_iter_combineDict = json.load(f)
 
 inpDict = prev_iter_combineDict["inpDict"]
+from background_config import resolve_joint_d_selection
+if ("joint_d_selection" in inpDict or resolve_joint_d_selection()["estimator"]=="joint_d"):
+    if inpDict.get("joint_d_selection")!=resolve_joint_d_selection():
+        raise ValueError("selected iteration requires matching explicit estimator/profile/draw configuration")
+
 histlist = prev_iter_combineDict["histlist"]
+if "joint_d_selection" in inpDict:
+    from frozen_manifest import bind_joint_d_cached_payloads
+    bind_joint_d_cached_payloads(manifest_payload_prev,histlist,prev_iter_dir)
 
 # Carry forward newer shift metadata safely when reading older cached iterations.
 inpDict.setdefault("mm_shift_summary", {})
@@ -517,7 +525,8 @@ print(f"{chr(sum(range(ord(min(str(not()))))))}"*25)
 print(f"{chr(sum(range(ord(min(str(not()))))))}"*25)
 
 stage_start = perf_counter()
-check_bins(histlist, inpDict)
+if resolve_joint_d_selection(inpDict)["estimator"] != "joint_d":
+    check_bins(histlist, inpDict)
 record_stage_time("Step 4 bin finding/check total", stage_start)
 print("\n")
 print(f"{chr(sum(range(ord(min(str(not()))))))}"*25)
@@ -737,7 +746,8 @@ from data_vs_simc import plot_data_vs_simc
 
 # Variable defines string of cuts applied during analysis
 stage_start = perf_counter()
-cut_summary_lst = plot_data_vs_simc(t_bins, phi_bins, histlist, phisetlist, inpDict)
+cut_summary_lst = ("Joint D selected; experimental populations/realizations remain frozen."
+    if resolve_joint_d_selection(inpDict)["estimator"] == "joint_d" else plot_data_vs_simc(t_bins, phi_bins, histlist, phisetlist, inpDict))
 record_stage_time("Step 5 data_vs_simc plots", stage_start)
 
 if DEBUG:
@@ -804,33 +814,34 @@ stage_start = perf_counter()
 aveDict.update(grab_ave_data(histlist, inpDict))
 record_stage_time("Step 6 averages", stage_start)
 
-sys.path.append("plotting")
-from binned import plot_binned
+if resolve_joint_d_selection(inpDict)["estimator"] != "joint_d":
+    sys.path.append("plotting")
+    from binned import plot_binned
 
-stage_start = perf_counter()
-plot_binned(t_bins, phi_bins, histlist, phisetlist, inpDict, yieldDict, ratioDict, aveDict)
-record_stage_time("Step 6 plot_binned", stage_start)
-#notify_email(email_address="trotta@cua.edu")
+    stage_start = perf_counter()
+    plot_binned(t_bins, phi_bins, histlist, phisetlist, inpDict, yieldDict, ratioDict, aveDict)
+    record_stage_time("Step 6 plot_binned", stage_start)
+    #notify_email(email_address="trotta@cua.edu")
 
-if DEBUG:
-    # Show plot pdf for each setting
+    if DEBUG:
+        # Show plot pdf for each setting
+        for hist in histlist:
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
     for hist in histlist:
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
-for hist in histlist:
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
 
-if DEBUG:
-    # Show plot pdf for each setting
+    if DEBUG:
+        # Show plot pdf for each setting
+        for hist in histlist:
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
     for hist in histlist:
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
-for hist in histlist:        
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
 
-if DEBUG:
-    show_pdf_with_evince(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
-output_file_lst.append(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))    
+    if DEBUG:
+        show_pdf_with_evince(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
+    output_file_lst.append(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
 
 # Save histograms to root file
 stage_start = perf_counter()

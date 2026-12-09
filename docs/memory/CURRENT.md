@@ -5,27 +5,29 @@ memory_schema: 3
 
 ## Active Objective
 
-Run the existing analysis (`run_Analysis.sh`, tracked as
-`run_Prod_Analysis.sh`) tonight, December 7, 2026, with explicitly selected
-Joint D/W03/F120 and approved statistical uncertainties. One bounded
-implementation task must complete U3/U5 and operational integration through
-the existing extraction. Apply the required review, publication and runtime
-gates. Keep ordinary defaults and formal scientific admission boundaries.
+Run the existing analysis (`run_Prod_Analysis.sh`) with explicitly selected
+Joint D/W03/F120 and approved U3/U5 through existing extraction. Complete the
+bounded integration, review, publication and runtime gates, preserving ordinary
+defaults and formal scientific admissions.
 
 ## Current Work Item
 
-**ACTIVE — independent review of the combined memory diff.** The
-[December 7 accountability record](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-7-operational-integration-and-work-accountability-correction)
-records the correction. Published candidate producer repairs retain their
-detached scope. Ordinary launcher integration, U3/U5 and runtime admission
-remain unverified. The
-[December 3 decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
-owns model selection. Task 6 retains its descriptive scope. Standalone
-paper ratios are DEFERRED pending original paper KΛ SIMC denominators and
-source/normalization binding. The extracted-yield comparison comes first.
+**ACTIVE — independent actual-diff review of the local U3/U5 and ordinary-production implementation.** The
+[December 8 contract](phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md)
+and its averages amendment own this local work. The
+[accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-7-operational-integration-and-work-accountability-correction)
+and [Joint D decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
+retain authority. Paper ratios remain DEFERRED for original KΛ denominators and
+source/normalization binding; matched extracted yields come first.
 
 ## Verified State
 
+- December 8 local evidence: 128 draws/parent retain 1900/1920 U3 and
+  1897/1920 U5 fit availability; covariance, 60 producer/model states, 135/67
+  support, 54/53 combined cells and 15 exact default replays pass. Sixteen
+  integration tests pass. The old runtime-config test has four stale assertions
+  also failing at untouched HEAD. These are local checks, not runtime/scientific
+  admission; details and limits are in the December 8 phase checkpoint.
 - Tasks 1–4 are SOURCE REVIEWED in their bounded detached uncertainty scopes.
   See the [December 4 uncertainty record](phases/event-population-authority-2026-11-16.md#december-4-accepted-step-12-and-historical-step-13-evidence-gate).
   The user explicitly deferred Step 13. Its original profile-on five-setting
@@ -43,12 +45,10 @@ source/normalization binding. The extracted-yield comparison comes first.
   reconstructed 876,643. Both low settings originally returned 22 and
   succeeded on JOB-local TROOT::LoadMacro retries. Preserve both records.
   The ordinary published reconstruction entry has not passed that gate.
-- The detached Sigma reference replay has 198,507 broad-cut entries, 1,925 in
-  the Lambda window, 15 parents and 135 native cells. Its 0.92–1.10% leakage is
-  a fraction of visible Sigma weight. In all five settings t1 exceeds t3.
-  Center/high t3 is 0.640 ± 0.074% and Center/low t3 is 0.415 ± 0.038%
-  (conditional). Two Left/high nonpositive-MM rows contribute only to
-  underflow. There is no demonstrated need for another anomaly cut.
+- The detached Sigma reference replay retains its reviewed conditional
+  15-parent/135-cell scope, signed flow support and no demonstrated need for
+  another anomaly cut. Detailed populations, leakage fractions and t3 means
+  remain in the canonical December 1 phase record; formal admission is separate.
 - The [Nov11 pion acquisition](evidence/regenerated-pion-h10-projection-runtime-closure-2026-11-11.md)
   remains CLOSED / RUNTIME VALIDATED within its acquisition scope. All 15
   October pion-channel histogram comparisons and 150 Stage 3 baseline
@@ -91,12 +91,11 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Complete approved U3/U5 uncertainty propagation and ordinary
-launcher integration in one bounded source task after this memory review and
-applicable synchronization. Reuse the published fitter, parent-t subtraction,
-genuine Sigma subtraction, isolated Lambda yields, U1, three model responses
-and reviewed repairs. Joint D requests must execute the selected path through
-existing extraction or expose the first failed requirement.
+NEXT — Independently review the complete actual diff and authenticated local
+U3/U5/ordinary-production implementation evidence. After source acceptance,
+user publication and pushed-state synchronization, check genuine runtime inputs
+at their affected Sigma and colleague-selection gates; the user alone executes
+the reviewed isolated ordinary-launcher owner. Preserve all scientific admissions.
 
 After implementation review, publication and runtime gates, the user runs
 with the colleague's cuts and kinematics. First compare matched extracted

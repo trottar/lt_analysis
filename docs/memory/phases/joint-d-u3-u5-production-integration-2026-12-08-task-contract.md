@@ -64,10 +64,25 @@ Existing owners, only for the selected mode/interfaces described here:
   `src/utility/frozen_manifest.py`, `src/utility/correction_ledger.py`,
   `src/utility/write_final_analysis_summary.py`, `src/utility/utility.py`;
 - `src/binning/find_bins.py`, `src/binning/calculate_yield.py`,
-  `src/binning/calculate_ratio.py`, `src/binning/xsect_support.py`;
+  `src/binning/calculate_ratio.py`, `src/binning/xsect_support.py`,
+  `src/binning/ave_per_bin.py`;
 - `src/average_kinematics.py`, `src/average_ratios.py`, `src/check_ratios.py`,
   `src/calc_xsect.py`, `src/average_ratios.f`, `src/calc_xsect.f`;
 - `src/models/lt_2D_fit.py`, `src/models/xfit_in_t.py`, `src/models/xfit_fit_finder.py`.
+
+December 8 user-approved allowlist amendment: `src/binning/ave_per_bin.py`
+is an existing downstream owner called by main after yields. Permit only a
+minimal explicitly selected Joint D branch that computes the established
+kinematic averages from the same authoritative selected event populations,
+final signed coefficients and support as the Joint D yield path. It must not
+require legacy parent objects, refit/reapply legacy subtraction, invoke legacy
+fallback/clipping, or silently substitute unweighted/legacy averages. Reuse the
+existing averaging definitions and normalization; preserve unselected behavior.
+Retain event/weight/profile identity and undefined signed-moment support. Add
+focused integration/default regressions demonstrating main reaches the selected
+averages path without legacy subtraction and that required average outputs feed
+the existing physics_lists/extraction consumers. No other allowlist expansion,
+new task/contract, change of estimator, cuts or physics model is authorized.
 
 Bounded additions if needed: `src/cuts/joint_d_statistics.py` for the pure shared
 resampling/covariance implementation; `input/kaon/joint_d_q4p4_colleague_profile.json`

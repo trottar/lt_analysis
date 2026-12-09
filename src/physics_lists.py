@@ -39,6 +39,10 @@ from utility import write_to_file, replace_line
 
 def create_lists(aveDict, yieldDict, histlist, inpDict, phisetlist, output_file_lst):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"] == "joint_d":
+        return _create_joint_d_selected_lists(aveDict,yieldDict,histlist,inpDict,phisetlist,output_file_lst)
+
     ################################################################################################################################################
 
     kinematics = inpDict["kinematics"] 
@@ -668,3 +672,47 @@ def create_lists(aveDict, yieldDict, histlist, inpDict, phisetlist, output_file_
                 write_to_file(f_yield,check_line)
                                                                     
     ################################################################################################################################################
+
+
+def _create_joint_d_selected_lists(ave_dict,yield_dict,histlist,inp,settings,outputs):
+    """Full-precision keyed input to the EXISTING selected extraction consumers."""
+    import json
+    from pathlib import Path
+    from frozen_manifest import load_joint_d_iteration_zero
+    directory=Path(inp["LTANAPATH"])/"src"/inp["ParticleType"]
+    for hist in histlist:
+        receipt=hist.get("joint_d_payload_receipt")
+        if not receipt: raise ValueError("Joint D selected physics-list payload missing")
+        metadata,arrays=load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],
+            selection_fingerprint=receipt["selection_fingerprint"])
+        family=hist.get("joint_d_selected_kinematic_models")
+        if not family or set(family)!=set(metadata["models"]):
+            raise ValueError("Joint D selected averages/model family missing")
+        averages={}
+        for model,by_type in family.items():
+            averages[model]=[]
+            for ti in range(len(hist["t_bins"])-1):
+                row={}
+                for name in ("Q2","W","t","epsilon"):
+                    value=by_type[name][(ti,0)]
+                    if value["selection_fingerprint"]!=metadata["selection_fingerprint"]:
+                        raise ValueError("Joint D selected average/population binding mismatch")
+                    row[name]=dict(value)
+                averages[model].append(row)
+        epsilon=str(inp["EPSSET"]).lower().removesuffix("e")+"e"
+        state=dict(schema="joint_d_selected_setting/v1",estimator="joint_d",Q2=inp["Q2"],W=inp["W"],
+            polarity=float(inp["POL"]),setting=hist["phi_setting"],epsilon=epsilon,EPSVAL=float(inp["EPSVAL"]),
+            beam=float(inp["EbeamVal"+hist["phi_setting"]][0]),
+            theta=(-1. if hist["phi_setting"]=="Right" else 1.)*abs(float(inp["pThetaValCenter"][0])-float(inp["pThetaVal"+hist["phi_setting"]][0])),
+            profile=metadata["profile"],payload_receipt=receipt,models=metadata["models"],averages=averages,
+            reference_state=hist.get("joint_d_current_reference_receipt"),
+            t_edges=list(map(float,hist["t_bins"])),phi_edges=list(map(float,hist["phi_bins"])),
+            production_admitted=False)
+        path=directory/("joint_d_setting_Q{}W{}_{}_{}.json".format(inp["Q2"],inp["W"],hist["phi_setting"],epsilon))
+        path.write_text(json.dumps(state,sort_keys=True,indent=2,allow_nan=False)+"\n")
+        if hist.get("joint_d_current_reference_receipt"):
+            current=hist["joint_d_current_reference_receipt"]["path"]
+            if current not in outputs: outputs.append(current)
+        for name in (path.relative_to(Path(inp["LTANAPATH"])/"src").as_posix(),receipt["path"]):
+            if name not in outputs: outputs.append(name)
+    return None

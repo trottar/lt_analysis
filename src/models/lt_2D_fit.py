@@ -11,6 +11,86 @@
 # Copyright (c) trottar
 #
 import numpy as np
+import os,sys
+from pathlib import Path
+#DEFAULT_ROSENBLUTH_FIT_MODE = "cauchy"
+DEFAULT_ROSENBLUTH_FIT_MODE = "traditional"
+ROSENBLUTH_MODE_ALIASES = {
+    "cauchy": "cauchy",
+    "hard": "cauchy",
+    "bounded": "cauchy",
+    "physical": "cauchy",
+    "traditional": "traditional",
+    "standard": "traditional",
+    "plain": "traditional",
+}
+
+# Selected scientific fitting is NumPy/SciPy; ROOT below retains its legacy
+# plotting/graph role only for the unselected path.
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]/"utility"),str(Path(__file__).resolve().parents[1]/"cuts")]
+from background_config import resolve_joint_d_selection
+def selected_lt(source_dir,pid,pol,q2,w,*,mode="traditional"):
+    """Existing LT owner selected residual/covariance route; all models coherent."""
+    from joint_d_statistics import MODELS, StatisticsUnavailable, fit_lt_covariance
+    import json
+    from pathlib import Path
+    directory=Path(source_dir)/pid
+    with np.load(directory/"joint_d_unseparated.npz",allow_pickle=False) as saved:
+        metadata=json.loads(str(saved["__metadata__"]));a={key:saved[key].copy() for key in saved.files if key!="__metadata__"}
+    from background_config import resolve_joint_d_selection
+    active=resolve_joint_d_selection()
+    if metadata.get("selection") is not None and metadata["selection"]!=active:
+        raise StatisticsUnavailable("selected extraction/frozen runtime configuration mismatch")
+    nt=len(metadata["t_edges"])-1
+    outputs={};ordinary=[]
+    averages=json.loads((directory/"joint_d_average_kinematics.json").read_text())
+    for ti in range(nt):
+        family={}
+        for model in MODELS:
+            phi=[];eps=[];data=[];blocks3=[];blocks5=[]
+            for epsilon in ("lowe","highe"):
+                prefix=f"{epsilon}_t{ti}_{model}"
+                ids=np.flatnonzero(a[prefix+"_valid"])
+                phi.extend(a[prefix+"_phi"][ids]);eps.extend(a[prefix+"_epsilon"][ids]);data.extend(a[prefix+"_U5_values"][ids])
+                blocks3.append(a[prefix+"_U3_covariance"][np.ix_(ids,ids)])
+                blocks5.append(a[prefix+"_U5_covariance"][np.ix_(ids,ids)])
+            def block_cov(blocks):
+                from scipy.linalg import block_diag
+                return block_diag(*blocks)
+            fit=fit_lt_covariance(phi,eps,data,block_cov(blocks5),mode=mode)
+            fit["covariance_U3"]=fit["influence"]@block_cov(blocks3)@fit["influence"].T
+            family[model]=fit
+            for name in ("coefficients","covariance","covariance_U3","active_bounds"):
+                outputs[f"t{ti}_{model}_{name}"]=fit[name]
+        nominal=family["nominal_1.0"]
+        responses=np.stack([family[m]["coefficients"]-nominal["coefficients"] for m in MODELS[1:]])
+        outputs[f"t{ti}_signed_model_responses"]=responses
+        outputs[f"t{ti}_model_minus"]=np.maximum(0.,-responses.min(axis=0))
+        outputs[f"t{ti}_model_plus"]=np.maximum(0.,responses.max(axis=0))
+        c=nominal["coefficients"];sd=np.sqrt(np.diag(nominal["covariance"]))
+        row=averages["nominal_1.0"][ti]
+        ordinary.append([c[1],sd[1],c[0],sd[0],c[2],sd[2],c[3],sd[3],nominal["chi2"]/nominal["ndof"],
+            sum(metadata["t_edges"][ti:ti+2])/2,row["W"],row["Q2"],row["theta_cm_deg"]])
+    metadata.update(schema="joint_d_separated/v1",parameterization=mode,
+        covariance_scope="conditional within-parent/source support; independent-stratum inference; unknown physical cross terms unavailable",
+        external_systematics="separate including legacy 3.6 percent point-to-point; no envelope nuisance covariance")
+    target=directory/"joint_d_separated.npz"
+    with target.open("wb") as stream: np.savez_compressed(stream,__metadata__=np.asarray(json.dumps(metadata,sort_keys=True)),**outputs)
+    polarity="pl" if float(pol)>0 else "mn"
+    np.savetxt(directory/"xsects"/f"x_sep.{polarity}_Q{str(q2).replace('p','').replace('.','')}W{str(w).replace('p','').replace('.','')}.dat",ordinary,fmt="%.17g")
+    return target
+
+
+
+if resolve_joint_d_selection()["estimator"]=="joint_d":
+    requested=(sys.argv[7] if len(sys.argv)>7 and sys.argv[7].strip() else
+               os.environ.get("LT_ROSENBLUTH_MODE",DEFAULT_ROSENBLUTH_FIT_MODE))
+    selected_mode=ROSENBLUTH_MODE_ALIASES.get(str(requested).strip().lower())
+    if selected_mode is None: raise ValueError("unsupported selected Rosenbluth parameterization")
+    if selected_mode!=resolve_joint_d_selection()["rosenbluth_mode"]:
+        raise ValueError("selected Rosenbluth argument conflicts with frozen runtime selection")
+    selected_lt(Path(__file__).resolve().parents[1],sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],mode=selected_mode)
+    raise SystemExit(0)
 import ROOT
 from ROOT import TGraphErrors, TF1, TF2, TGraph2DErrors, TCanvas
 from ROOT import TString, TNtuple, TMinuit
@@ -77,17 +157,6 @@ else:
     mtar = 0.9395654133 # GeV/c^2, mass of the target (neutron)
 w_set = float(W.replace("p",".")) # W value
 
-#DEFAULT_ROSENBLUTH_FIT_MODE = "cauchy"
-DEFAULT_ROSENBLUTH_FIT_MODE = "traditional"
-ROSENBLUTH_MODE_ALIASES = {
-    "cauchy": "cauchy",
-    "hard": "cauchy",
-    "bounded": "cauchy",
-    "physical": "cauchy",
-    "traditional": "traditional",
-    "standard": "traditional",
-    "plain": "traditional",
-}
 
 rosenbluth_mode = os.environ.get("LT_ROSENBLUTH_MODE", DEFAULT_ROSENBLUTH_FIT_MODE)
 if len(sys.argv) >= 8 and str(sys.argv[7]).strip():

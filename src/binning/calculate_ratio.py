@@ -102,6 +102,28 @@ def calculate_ratio(kin_type, phiset, yieldDict):
 
 def find_ratio(histlist, inpDict, yieldDict):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"]=="joint_d":
+        from joint_d_statistics import common_covariance
+        result={"t_bins":histlist[0]["t_bins"],"phi_bins":histlist[0]["phi_bins"]}
+        for hist in histlist:
+            selected=hist.get("_joint_d_selected_yields")
+            if not selected: raise ValueError("selected source-aware ratio payload missing")
+            a=selected["arrays"];groups={}
+            for ti in range(len(hist["t_bins"])-1):
+                data=a[f"t{ti}_nominal_1.0_yield"][:-1];mc=a[f"t{ti}_original_reference"][:-1]
+                good=np.isfinite(data)&np.isfinite(mc)&(mc>0)
+                ids=np.flatnonzero(good)
+                if not len(ids): continue
+                draws=a[f"t{ti}_U5_data_reference_draws"][:,ids]
+                ratio_draws=np.divide(draws[:,:,0],draws[:,:,1],out=np.full(draws.shape[:2],np.nan),where=draws[:,:,1]>0)
+                covariance=common_covariance(ratio_draws,[int(j) for j in ids])
+                for k,j in enumerate(ids):
+                    groups[(ti,int(j))]={"ratio":float(data[j]/mc[j]),"ratio_err":float(np.sqrt(covariance["covariance"][k,k])),
+                        "estimator":"joint_d","uncertainty_scope":"joint U5 numerator/denominator realizations once"}
+            result[hist["phi_setting"]]={"ratio":groups}
+        return {"binned":result}
+
     for hist in histlist:
         t_bins = hist["t_bins"]
         phi_bins = hist["phi_bins"]

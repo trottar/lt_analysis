@@ -164,6 +164,28 @@ def _get_saved_2d_support_arrays(saved_support, file_key, setting_key):
 
 
 def write_xsect_support(histlist, inpDict, output_file_lst=None):
+
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"]=="joint_d":
+        import json,hashlib
+        from frozen_manifest import load_joint_d_iteration_zero
+        receipts={}
+        for hist in histlist:
+            receipt=hist.get("joint_d_payload_receipt")
+            if not receipt: raise ValueError("selected support payload receipt missing")
+            load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],
+                selection_fingerprint=receipt["selection_fingerprint"])
+            receipts[hist["phi_setting"]]=receipt
+            if output_file_lst is not None and receipt["path"] not in output_file_lst:
+                output_file_lst.append(receipt["path"])
+        inpDict["joint_d_payloads"]=receipts
+        path=os.path.join(OUTPATH,"joint_d_support_Q{}W{}_{}_iter{}.json".format(
+            inpDict["Q2"],inpDict["W"],inpDict["EPSSET"],inpDict.get("iter_num",0)))
+        with open(path,"w",encoding="utf-8") as stream:
+            json.dump(dict(schema="joint_d_selected_support/v1",payloads=receipts,
+                estimator="joint_d",production_admitted=False),stream,indent=2,sort_keys=True)
+        if output_file_lst is not None and path not in output_file_lst: output_file_lst.append(path)
+        return path
     particle_type = inpDict["ParticleType"]
     q2 = inpDict["Q2"]
     w = inpDict["W"]

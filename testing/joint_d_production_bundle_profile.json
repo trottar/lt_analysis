@@ -1,0 +1,88 @@
+{
+  "schema_version": "pion_hgcer_validation_bundle_profile/v4",
+  "validation_profile": "joint_d_production/v1",
+  "collection_mode": "generic_artifacts",
+  "settings": [
+    {
+      "phi": "Left",
+      "epsilon": "lowe"
+    },
+    {
+      "phi": "Left",
+      "epsilon": "highe"
+    },
+    {
+      "phi": "Center",
+      "epsilon": "lowe"
+    },
+    {
+      "phi": "Center",
+      "epsilon": "highe"
+    },
+    {
+      "phi": "Right",
+      "epsilon": "highe"
+    }
+  ],
+  "artifacts": {
+    "global": [
+      {
+        "key": "combined",
+        "basename_template": "joint_d_combined_ratios.npz",
+        "kind": "file",
+        "required": true
+      },
+      {
+        "key": "kinematics",
+        "basename_template": "joint_d_average_kinematics.json",
+        "kind": "json",
+        "required": true
+      },
+      {
+        "key": "unseparated",
+        "basename_template": "joint_d_unseparated.npz",
+        "kind": "file",
+        "required": true
+      },
+      {
+        "key": "separated",
+        "basename_template": "joint_d_separated.npz",
+        "kind": "file",
+        "required": true
+      },
+      {
+        "key": "owner",
+        "basename_template": "joint_d_owner_checks.json",
+        "kind": "json",
+        "required": true
+      },
+      {
+        "key": "log",
+        "basename_template": "joint_d_analysis.log",
+        "kind": "file",
+        "required": true
+      }
+    ],
+    "settings": [
+      {
+        "key": "setting",
+        "basename_template": "joint_d_setting_Q4p4W2p74_{phi}_{epsilon}.json",
+        "kind": "json",
+        "required": true
+      },
+      {
+        "key": "iteration_zero",
+        "basename_template": "joint_d_payload_{phi}_{epsilon}.npz",
+        "kind": "file",
+        "required": true
+      }
+    ]
+  },
+  "source_identity": {
+    "required_analysis_commit": "29c60d860749b0b3e1e3a82a5a9d5c6dcc15a961",
+    "allowed_committed_files": [],
+    "allowed_non_analysis_path_prefixes": [
+      "docs/memory/"
+    ]
+  }
+}

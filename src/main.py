@@ -259,6 +259,10 @@ ANATYPE=lt.ANATYPE
 OUTPATH=lt.OUTPATH
 CACHEPATH=lt.CACHEPATH
 
+selected_joint_d = "joint_d_selection" in analysis_runtime_config
+if "joint_d_selection" in analysis_runtime_config:
+    inpDict["joint_d_selection"] = deepcopy(analysis_runtime_config["joint_d_selection"])
+
 inpDict["LTANAPATH"] = LTANAPATH
 inpDict["OUTPATH"] = OUTPATH
 inpDict["background_samples"] = build_background_sample_manifest(LTANAPATH, Q2, W, EPSSET)
@@ -548,6 +552,8 @@ from shift_prep import shift_prep
 for phiset in phisetlist:
     setting_start = perf_counter()
     prep_result = shift_prep(phiset, inpDict)
+    from background_config import joint_d_profile_shifts
+    prep_result = joint_d_profile_shifts(prep_result,inpDict,phiset)
     if prep_result.get("mm_shift") is None:
         print("Skipping {} setting during shift_prep...".format(phiset))
         record_stage_time("MM/t shift {}".format(phiset), setting_start)
@@ -1067,7 +1073,7 @@ print(f"{chr(sum(range(ord(min(str(not()))))))}"*25)
 print(f"{chr(sum(range(ord(min(str(not()))))))}"*25)
 	
 stage_start = perf_counter()
-if EPSSET == "low":
+if EPSSET == "low" and not selected_joint_d:
     low_opt_start = perf_counter()
     histlist, bg_opt_summary = optimize_low_epsilon_configuration(histlist, inpDict)
     record_stage_time("Step 4 low-e BG optimization", low_opt_start)
@@ -1165,7 +1171,7 @@ for hist in histlist:
     hist["t_bins"] = t_bins
     hist["phi_bins"] = phi_bins
 
-if EPSSET == "high":
+if EPSSET == "high" and not selected_joint_d:
     high_opt_start = perf_counter()
     histlist, bg_opt_summary = optimize_high_epsilon_configuration(histlist, inpDict)
     record_stage_time("Step 4 high-e BG optimization", high_opt_start)
@@ -1230,8 +1236,17 @@ if EPSSET == "high":
         if not (high_t_match and high_phi_match):
             raise RuntimeError("high-epsilon BG optimization attempted to replace canonical t/phi edges")
 
+if selected_joint_d:
+    bg_opt_summary = dict(estimator="joint_d",status="not_applicable",active_profile="no_empirical_residual",
+        reason="Joint D selected; no legacy empirical optimization or quality switching")
+    inpDict["bg_optimization_summary"] = bg_opt_summary
+    bg_opt_path = OUTPATH+"/{}_{}_bg_opt_{}.json".format(ParticleType,OutFilename,EPSSET)
+    with open(bg_opt_path,"w") as stream: json.dump(bg_opt_summary,stream,sort_keys=True)
+    output_file_lst.append(bg_opt_path)
+
 bin_check_start = perf_counter()
-check_bins(histlist, inpDict)
+if not selected_joint_d:
+    check_bins(histlist, inpDict)
 record_stage_time("Step 4 bin checker", bin_check_start)
 
 record_stage_time("Step 4 bin finding/check total", stage_start)
@@ -1271,7 +1286,8 @@ from data_vs_simc import plot_data_vs_simc
 
 # Variable defines string of cuts applied during analysis
 stage_start = perf_counter()
-cut_summary_lst = plot_data_vs_simc(t_bins, phi_bins, histlist, phisetlist, inpDict)
+cut_summary_lst = ("Joint D selected; authoritative signed populations and covariance are in the frozen selected payload."
+    if selected_joint_d else plot_data_vs_simc(t_bins, phi_bins, histlist, phisetlist, inpDict))
 record_stage_time("Step 5 data_vs_simc plots", stage_start)
 
 if DEBUG:
@@ -1332,6 +1348,8 @@ stage_start = perf_counter()
 for hist in histlist:
     if str(hist.get("ParticleType", ParticleType)).strip().lower() != "kaon":
         continue
+    if selected_joint_d:
+        continue
     finalization = finalize_full_background_subtraction_e8_2(hist)
     print(
         "[E.8.2] post-yield procedure finalization setting={} status={} reason={}".format(
@@ -1378,6 +1396,9 @@ debug_checkpoint(
     hist_count=len(histlist),
 )
 write_xsect_support(histlist, inpDict, output_file_lst)
+if "joint_d_selection" in inpDict:
+    write_zeroth_iteration_input_bundle(OUTPATH,ParticleType,Q2,W,EPSSET,sys.argv,inpDict,
+                                      active_profile=inpDict.get("bg_active_profile"))
 record_stage_time("Step 6 xsect support", stage_start)
 #sys.exit(2)
 
@@ -1409,37 +1430,38 @@ for alignment_artifact in inpDict.get("pion_component_alignment_artifacts", []):
     if alignment_artifact not in output_file_lst:
         output_file_lst.append(alignment_artifact)
 
-sys.path.append("plotting")
-from binned import plot_binned
+if not selected_joint_d:
+    sys.path.append("plotting")
+    from binned import plot_binned
 
-stage_start = perf_counter()
-debug_checkpoint(
-    "Step 6 plot_binned start",
-    phi_settings=",".join(hist["phi_setting"] for hist in histlist),
-)
-plot_binned(t_bins, phi_bins, histlist, phisetlist, inpDict, yieldDict, ratioDict, aveDict)
-record_stage_time("Step 6 plot_binned", stage_start)
-#notify_email(email_address="trotta@cua.edu")
+    stage_start = perf_counter()
+    debug_checkpoint(
+        "Step 6 plot_binned start",
+        phi_settings=",".join(hist["phi_setting"] for hist in histlist),
+    )
+    plot_binned(t_bins, phi_bins, histlist, phisetlist, inpDict, yieldDict, ratioDict, aveDict)
+    record_stage_time("Step 6 plot_binned", stage_start)
+    #notify_email(email_address="trotta@cua.edu")
 
-if DEBUG:
-    # Show plot pdf for each setting
+    if DEBUG:
+        # Show plot pdf for each setting
+        for hist in histlist:
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
     for hist in histlist:
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
-for hist in histlist:
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_averages_data_".format(hist["phi_setting"], ParticleType)))
 
-if DEBUG:
-    # Show plot pdf for each setting
+    if DEBUG:
+        # Show plot pdf for each setting
+        for hist in histlist:
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
     for hist in histlist:
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
-for hist in histlist:        
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_data_".format(hist["phi_setting"], ParticleType)))
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_yield_simc_".format(hist["phi_setting"], ParticleType)))
 
-if DEBUG:
-    show_pdf_with_evince(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
-output_file_lst.append(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
+    if DEBUG:
+        show_pdf_with_evince(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
+    output_file_lst.append(outputpdf.replace("{}_".format(ParticleType),"{}_binned_".format(ParticleType)))
 
 # Save histograms to root file
 # Check that root file doesnt already exist    
@@ -1728,28 +1750,39 @@ if EPSSET == "high":
         manifest_payload,
         active_profile=inpDict.get("bg_active_profile"),
     )
+    if selected_joint_d:
+        for settings in manifest_payload["joint_d_payloads"].values():
+            for receipt in settings.values():
+                if receipt["path"] not in output_file_lst: output_file_lst.append(receipt["path"])
+        for name in ("joint_d_combined_ratios.npz","joint_d_average_kinematics.json","joint_d_unseparated.npz","joint_d_separated.npz"):
+            output_file_lst.append(ParticleType+"/"+name)
+        for filename in os.listdir(os.path.join(LTANAPATH,"src",ParticleType)):
+            if filename.startswith("joint_d_setting_Q") and filename.endswith(".json"):
+                output_file_lst.append(ParticleType+"/"+filename)
     for artifact in manifest_paths:
         if artifact not in output_file_lst:
             output_file_lst.append(artifact)
 
-    epsilon_compare_payload = load_ledgers_and_compare(
-        low_ledger_path,
-        high_ledger_path,
-        outpath=OUTPATH,
-        particle_type=ParticleType,
-        q2=Q2,
-        w=W,
-        active_profile=inpDict.get("bg_active_profile"),
-    )
-    validate_epsilon_compare(epsilon_compare_payload)
-    for artifact in (
-        analysis_artifact_paths["epsilon_compare_json"],
-        analysis_artifact_paths["epsilon_compare_csv"],
-        analysis_artifact_paths["epsilon_compare_json_profile"],
-        analysis_artifact_paths["epsilon_compare_csv_profile"],
-    ):
-        if artifact not in output_file_lst:
-            output_file_lst.append(artifact)
+    epsilon_compare_payload = None
+    if not selected_joint_d:
+        epsilon_compare_payload = load_ledgers_and_compare(
+            low_ledger_path,
+            high_ledger_path,
+            outpath=OUTPATH,
+            particle_type=ParticleType,
+            q2=Q2,
+            w=W,
+            active_profile=inpDict.get("bg_active_profile"),
+        )
+        validate_epsilon_compare(epsilon_compare_payload)
+        for artifact in (
+            analysis_artifact_paths["epsilon_compare_json"],
+            analysis_artifact_paths["epsilon_compare_csv"],
+            analysis_artifact_paths["epsilon_compare_json_profile"],
+            analysis_artifact_paths["epsilon_compare_csv_profile"],
+        ):
+            if artifact not in output_file_lst:
+                output_file_lst.append(artifact)
 
     systematics_payload = None
     if os.path.exists(analysis_artifact_paths["systematics_json"]):

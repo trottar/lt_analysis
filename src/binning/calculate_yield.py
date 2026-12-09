@@ -4100,6 +4100,10 @@ def calculate_yield_data(kin_type, hist, t_bins, phi_bins, inpDict, *, candidate
 
     if candidate_request is not None:
         return _calculate_joint_d_candidate_yields(hist, t_bins, phi_bins, inpDict, candidate_request)
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"] == "joint_d" and not inpDict.get("bg_opt_prepass_mode"):
+        return _calculate_joint_d_runtime_yields(kin_type,hist,t_bins,phi_bins,inpDict)
+
 
     tree_data, tree_dummy = hist["InFile_DATA"], hist["InFile_DUMMY"]
     normfac_data, normfac_dummy = hist["normfac_data"], hist["normfac_dummy"]
@@ -4704,6 +4708,10 @@ def _build_f6_3_simc_provenance(hist, support, t_bins, phi_bins, inpDict):
 
 def calculate_yield_simc(kin_type, hist, t_bins, phi_bins, inpDict, iteration):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"]=="joint_d":
+        return _joint_d_selected_reference(kin_type,hist,t_bins,phi_bins,inpDict,iteration)
+
     tree_simc, normfac_simc = hist["InFile_SIMC"], hist["normfac_simc"]
     phi_setting = hist["phi_setting"]
 
@@ -4817,6 +4825,27 @@ def find_yield_simc(histlist, inpDict, iteration=False):
 
 def grab_yield_data(histlist, phisetlist, inpDict):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"]=="joint_d":
+        from frozen_manifest import load_joint_d_iteration_zero
+        result={"t_bins":histlist[0]["t_bins"],"phi_bins":histlist[0]["phi_bins"]}
+        for hist in histlist:
+            receipt=hist.get("joint_d_payload_receipt")
+            if not receipt: raise ValueError("selected iteration-zero payload receipt missing; refit forbidden")
+            meta,a=load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],selection_fingerprint=receipt["selection_fingerprint"])
+            groups={}
+            for ti in range(len(hist["t_bins"])-1):
+                for j in range(len(hist["phi_bins"])-1):
+                    value=a[f"t{ti}_nominal_1.0_yield"][j]
+                    draws=a[f"t{ti}_U5_data_reference_draws"][:,j,0]
+                    good=np.isfinite(draws)
+                    if not np.isfinite(value) or good.sum()<2: continue
+                    groups[(ti,j)]={"yield":float(value),"yield_err":float(np.std(draws[good],ddof=1)),
+                        "estimator":"joint_d","retained":bool(a[f"t{ti}_mask"][j])}
+            hist["_joint_d_selected_yields"]=dict(metadata=meta,arrays=a)
+            result[hist["phi_setting"]]={"yield":groups}
+        return {"binned_DATA":result}
+
     OutFilename = inpDict["OutFilename"]
     
     Ws = inpDict["W"]
@@ -4926,3 +4955,235 @@ def grab_yield_data(histlist, phisetlist, inpDict):
         yieldDict[hist["phi_setting"]]["yield"] = groups
         
     return {"binned_DATA" : yieldDict}
+
+
+def _calculate_joint_d_runtime_yields(kin_type,hist,t_bins,phi_bins,inp_dict):
+    """Apply selected central refits and paired U3/U5 exactly once at iteration zero.
+
+    Returns the ordinary keyed yield interface with U5 as conditional statistical
+    SD, while retaining U1, U3, model vectors and joint MC realizations separately.
+    """
+    import hashlib
+    import json
+    from pathlib import Path
+    from copy import deepcopy
+    from background_config import resolve_joint_d_selection
+    from joint_d_statistics import (MODELS,refit_parent,parent_ensembles,window_vector,
+        common_covariance,StatisticsUnavailable)
+    from pion_component_subtraction import joint_d_candidate_digest
+    from frozen_manifest import write_joint_d_iteration_zero
+    selection=resolve_joint_d_selection(inp_dict)
+    operands=hist.get("_joint_d_runtime_operands")
+    owners=hist.get("_joint_d_runtime_owners")
+    if not isinstance(operands,tuple) or len(operands)!=3 or owners is None:
+        raise ValueError("Joint D runtime parent/source binding unavailable")
+    if hist.get("_joint_d_selected_yields") is not None:
+        raise ValueError("Joint D physical population cannot be applied twice")
+    nphi=len(phi_bins)-1
+    arrays={}; parents=[]; groups={}; source_ids=[];parent_seeds=[]
+    for ti,original in enumerate(operands):
+        operand=deepcopy(original)
+        np.testing.assert_array_equal(operand["binding"]["phi_edges"],phi_bins)
+        norm=float(hist["normfac_simc"])
+        if not np.isfinite(norm) or norm<=0:
+            raise ValueError("Joint D original Lambda normalization unavailable")
+        # Existing normalization owner supplies normfac/Ncontribute; applied once.
+        operand["populations"]["klambda_simc"]["w"] *= norm
+        pop={**operand["populations"],**operand["raw_pion_populations"]}
+        order=tuple(pop)
+        one={key:np.ones(len(value["w"]),dtype=np.int64) for key,value in pop.items()}
+        raw=operand["sigma_raw"]
+        sigma=(np.asarray(raw["values"]).sum(axis=0),np.asarray(raw["variances"]).sum(axis=0))
+        models={m:refit_parent(operand,one,sigma,owners,model=m) for m in MODELS}
+        edges=np.asarray(operand["binding"]["mm_edges"])
+        centres=(edges[:-1]+edges[1:])/2
+        window=np.flatnonzero((centres>=1.102-1e-12)&(centres<1.156-1e-12))+1
+        if not models["nominal_1.0"]["available"]:
+            raise StatisticsUnavailable("Joint D nominal parent unavailable: "+models["nominal_1.0"]["reason"])
+        data=models["nominal_1.0"]["spectra"]
+        central=window_vector(models["nominal_1.0"],window)
+        # Retain the SAME final signed event coefficients for the established
+        # downstream kinematic means. No legacy fit/application is repeated.
+        roles=("kaon_pre_pion","physical_pion","sigma_population")
+        kin={name:[] for name in ("Q2","W","t","epsilon","weight","phi","source","tree","entry","role","base_weight","mm_bin")}
+        for role in roles:
+            population=(operand["sigma_population"] if role=="sigma_population" else operand["populations"][role])
+            use=np.isin(population["bins"],window)
+            slots=np.flatnonzero(use)
+            weights=np.asarray(population["w"],float)[use].copy()
+            if role=="physical_pion": weights *= -data["W"][population["bins"][use]]
+            if role=="sigma_population":
+                weights *= -models["nominal_1.0"]["fit"]["kaon_coefficients"][4]/sigma[0][1:-1].sum()
+            for name in ("Q2","W","t","epsilon","phi","source","tree","entry"):
+                if name not in population: raise ValueError("Joint D selected average missing original field: "+name)
+                kin[name].extend(population[name][use].tolist())
+            kin["weight"].extend(weights.tolist());kin["role"].extend([role]*len(slots))
+            kin["base_weight"].extend(population["w"][use].tolist())
+            kin["mm_bin"].extend(population["bins"][use].tolist())
+        kin={name:np.asarray(values) for name,values in kin.items()}
+        for name,value in kin.items(): arrays[f"t{ti}_kinematic_{name}"]=value
+        for model,result in models.items():
+            model_weight=kin["base_weight"].copy()
+            if result["available"]:
+                pion_role=kin["role"]=="physical_pion"
+                sigma_role=kin["role"]=="sigma_population"
+                model_weight[pion_role] *= -result["spectra"]["W"][kin["mm_bin"][pion_role].astype(int)]
+                model_weight[sigma_role] *= -result["fit"]["kaon_coefficients"][4]/sigma[0][1:-1].sum()
+            else: model_weight[:]=np.nan
+            arrays[f"t{ti}_kinematic_weight_{model}"]=model_weight
+        finite=np.isfinite(kin["weight"])
+        closed=np.bincount(np.where((kin["phi"][finite]>=0)&(kin["phi"][finite]<nphi),
+            kin["phi"][finite],nphi).astype(int),weights=kin["weight"][finite],minlength=nphi+1)
+        good=np.isfinite(central)
+        np.testing.assert_allclose(closed[good],central[good],rtol=2e-13,atol=2e-15,
+                                   err_msg="Joint D kinematic/yield final signed-population closure")
+        # Adopted four criteria, with original counts distinct from signed yield.
+        k=operand["populations"]["kaon_pre_pion"]
+        total=np.bincount(np.where((k["phi"]>=0)&(k["phi"]<nphi),k["phi"],nphi),minlength=nphi+1)
+        signal=(np.asarray(k["allcuts"],bool)&(k["bins"]>=np.searchsorted(edges,1.114,side="right"))
+                &(k["bins"]<np.searchsorted(edges,1.126,side="right")))
+        count=np.bincount(np.where((k["phi"][signal]>=0)&(k["phi"][signal]<nphi),k["phi"][signal],nphi),minlength=nphi+1)
+        sums=[]
+        for low,high in ((1.102,1.114),(1.114,1.126),(1.126,1.138)):
+            bins=np.flatnonzero((centres>=low-1e-12)&(centres<high-1e-12))+1
+            sums.append(np.sum(data["Liso"][:,bins],axis=1))
+        mask=(total>=30)&(count>=20)&(sums[1]>=sums[0])&(sums[1]>=sums[2])
+        mask[-1]=False
+        # Scientific/draw identity excludes observed checker/custody paths and
+        # receipt serialization. Actual receipt bytes stay separately bound.
+        scientific_binding={key:value for key,value in operand["binding"].items()
+            if key not in ("sigma_checker_sha256","colleague_selection")}
+        alignment=operand["alignment"]
+        scientific_alignment=dict(resolved_config=alignment["resolved_config"],components={name:{key:value for key,value in item.items() if key in ("total_shift_gev","effective_windows")} for name,item in alignment["components"].items()})
+        fingerprint=joint_d_candidate_digest(dict(selection=selection,binding=scientific_binding,
+            populations=pop,parameters=operand["parameters"],sigma_raw=raw,alignment=scientific_alignment))
+        for role,population in {**pop,"sigma_population":operand["sigma_population"]}.items():
+            for field,value in population.items(): arrays[f"t{ti}_population_{role}_{field}"]=np.asarray(value)
+        for field,value in raw.items(): arrays[f"t{ti}_sigma_raw_{field}"]=np.asarray(value)
+        seed=int.from_bytes(hashlib.sha256((str(selection["seed"])+fingerprint).encode()).digest()[:8],"little")
+        parent_seeds.append(seed)
+        rng=np.random.default_rng(seed); srng=np.random.default_rng(seed^0x5A17D0)
+        draws={mode:np.full((selection["draws"],nphi+1,2),np.nan) for mode in ("U3","U5")}
+        reasons={mode:[] for mode in draws}
+        lambda_multiplicities=np.zeros((selection["draws"],len(pop["klambda_simc"]["w"])),dtype=np.int64)
+        for item in parent_ensembles(operand,owners,order=order,sizes={},rng=rng,sigma_rng=srng,
+                                    draws=selection["draws"],schedule="runtime_shared_original_event"):
+            mode,j,result=item["ensemble"],item["draw"],item["result"]
+            reasons[mode].append(result["reason"])
+            if mode=="U5": lambda_multiplicities[j]=item["multiplicity"]["klambda_simc"]
+            if result["available"]:
+                draws[mode][j,:,0]=window_vector(result,window)
+                draws[mode][j,:,1]=window_vector(result,window,"Lref")
+        covariances={}
+        for mode in draws:
+            valid=np.isfinite(draws[mode]).all(axis=0).all(axis=1)
+            available=np.flatnonzero(np.isfinite(central))
+            vector=draws[mode][:,available,0]
+            covariances[mode]=common_covariance(vector,[int(j) for j in available])
+            arrays[f"t{ti}_{mode}_data_reference_draws"]=draws[mode]
+            arrays[f"t{ti}_{mode}_draw_valid"]=np.isfinite(draws[mode]).all(axis=2)
+            arrays[f"t{ti}_{mode}_reason"]=np.asarray(reasons[mode],dtype=str)
+        for model,result in models.items():
+            arrays[f"t{ti}_{model}_yield"]=(window_vector(result,window) if result["available"]
+                                                  else np.full(nphi+1,np.nan))
+        arrays[f"t{ti}_lambda_multiplicities"]=lambda_multiplicities
+        for field in ("w","bins","phi","source","tree","entry","Q2","W","t","epsilon","mm","phi_value"):
+            arrays[f"t{ti}_lambda_original_{field}"]=pop["klambda_simc"][field]
+        arrays[f"t{ti}_lambda_initial_normalization"]=np.asarray(norm)
+        arrays[f"t{ti}_lambda_tree_entries"]=np.asarray(operand["binding"]["lambda_tree_entries"])
+        arrays[f"t{ti}_mask"]=mask
+        arrays[f"t{ti}_U1_variance"]=np.sum(data["Vcount"][:,window],axis=1)
+        arrays[f"t{ti}_original_reference"]=np.sum(data["Lref"][:,window],axis=1)
+        for mode in draws:
+            arrays[f"t{ti}_{mode}_covariance"]=covariances[mode]["covariance"]
+            arrays[f"t{ti}_{mode}_common_draws"]=covariances[mode]["common"]
+        for j in range(nphi):
+            # The primary SD is computed on this cell's joint valid realizations.
+            # A consumer requiring several cells recomputes common vector support.
+            good=np.isfinite(draws["U5"][:,j]).all(axis=1)
+            if not np.isfinite(central[j]) or good.sum()<2: continue
+            groups[(ti,j)]={kin_type:float(central[j]),kin_type+"_err":float(np.std(draws["U5"][good,j,0],ddof=1)),
+                "estimator":"joint_d","retained":bool(mask[j]),"payload_parent":fingerprint}
+        parents.append(dict(t_index=ti,operand=operand,models=models,draws=draws,
+            mask=mask,fingerprint=fingerprint,covariances=covariances,window=window))
+        source_ids.append(fingerprint)
+    keys=[(ti,j,float((phi_bins[j]+phi_bins[j+1])/2)) for ti in range(3) for j in range(nphi)]
+    metadata=dict(estimator="joint_d",models=list(MODELS),profile=selection["profile"],selection=selection,keys=keys,
+        parent_bindings=[row["binding"] for row in operands],parent_parameters=[row["parameters"] for row in operands],
+        parent_alignment=[row["alignment"] for row in operands],
+        mm_edges=edges.tolist(),lambda_window=[1.102,1.156],units=dict(mm="GeV",phi="degree",t="GeV^2",yield_normalization="existing normalization owners applied once"),
+        source_fingerprints=source_ids,selection_fingerprint=joint_d_candidate_digest(dict(selection=selection,keys=keys,source=source_ids)),
+        uncertainty_scope="U5 primary conditional; U1 comparator and U3 separate; external systematics unavailable",
+        draw_schedule=dict(kind="runtime_shared_original_event",numpy=np.__version__,bit_generator="PCG64",seed=selection["seed"],parent_derived_seeds=parent_seeds,draws=selection["draws"]),
+        sigma_scope="conditional effective-Poisson parent-MM; fixed child composition",
+        production_admitted=False)
+    filename="joint_d_{}_Q{}W{}_{}_{}.npz".format(hist["phi_setting"],inp_dict["Q2"],inp_dict["W"],
+        inp_dict["EPSSET"],Path(str(inp_dict["OutFilename"])).name)
+    path=Path(inp_dict["OUTPATH"])/filename
+    digest=write_joint_d_iteration_zero(path,metadata,arrays)
+    hist["joint_d_payload_receipt"]=dict(path=str(path),sha256=digest,
+        selection_fingerprint=metadata["selection_fingerprint"])
+    hist["_joint_d_selected_yields"]=dict(metadata=metadata,arrays=arrays,
+        receipt=dict(path=str(path),sha256=digest,selection_fingerprint=metadata["selection_fingerprint"]))
+    hist.pop("_joint_d_runtime_owners",None)
+    hist.pop("_joint_d_runtime_context",None)
+    return groups
+
+
+def _joint_d_selected_reference(kin_type,hist,t_bins,phi_bins,inp_dict,iteration):
+    """Evolve only Lambda MC using the original multiplicities; data stay frozen."""
+    import hashlib
+    from pathlib import Path
+    from frozen_manifest import load_joint_d_iteration_zero
+    receipt=hist.get("joint_d_payload_receipt")
+    if not receipt: raise ValueError("Joint D selected reference payload missing")
+    meta,a=load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],
+        selection_fingerprint=receipt["selection_fingerprint"])
+    nphi=len(phi_bins)-1;groups={};current={}
+    tree=hist["InFile_SIMC"].Get("h10") if iteration else None
+    if iteration:
+        from frozen_manifest import lambda_ancestry
+        binding=meta["parent_bindings"][0]
+        if tree is None or lambda_ancestry(tree,binding["lambda_ancestry_fields"])!=binding["lambda_ancestry_sha256"]:
+            raise ValueError("selected original Lambda immutable tree/selection ancestry changed")
+    for ti in range(len(t_bins)-1):
+        initial=a[f"t{ti}_lambda_original_w"]
+        weights=initial.copy()
+        if iteration:
+            if tree is None or int(tree.GetEntries())!=int(a[f"t{ti}_lambda_tree_entries"]):
+                raise ValueError("selected original Lambda tree ancestry/size changed")
+            entries=a[f"t{ti}_lambda_original_entry"]
+            if float(hist["normfac_simc"])!=float(a[f"t{ti}_lambda_initial_normalization"]):
+                raise ValueError("selected Lambda normalization changed during iteration")
+            for i,entry in enumerate(entries):
+                if tree.GetEntry(int(entry))<=0: raise ValueError("selected original Lambda entry unavailable in iteration")
+                for name,value in (("Q2",tree.Q2),("W",tree.W),("t",-tree.t),("epsilon",tree.epsilon),("mm",tree.missmass),("phi_value",float(tree.phipq)*180./np.pi)):
+                    if float(value)!=float(a[f"t{ti}_lambda_original_{name}"][i]):
+                        raise ValueError("selected original Lambda ancestry/kinematics changed: "+name)
+                weights[i]=float(tree.iter_weight)*float(hist["normfac_simc"])
+        bins=a[f"t{ti}_lambda_original_bins"].astype(int)
+        phi=a[f"t{ti}_lambda_original_phi"].astype(int)
+        use=(bins>=68)&(bins<=76)
+        phi=np.where((phi>=0)&(phi<nphi),phi,nphi)
+        reference=np.bincount(phi[use],weights=weights[use],minlength=nphi+1)
+        m=a[f"t{ti}_lambda_multiplicities"]
+        reference_draws=np.stack([np.bincount(phi[use],weights=weights[use]*draw[use],minlength=nphi+1) for draw in m])
+        for mode in ("U3","U5"):
+            realized=a[f"t{ti}_{mode}_data_reference_draws"].copy()
+            realized[:,:,1]=reference if mode=="U3" else reference_draws
+            current[f"t{ti}_{mode}_data_reference_draws"]=realized
+            a[f"t{ti}_{mode}_data_reference_draws"]=realized
+        current[f"t{ti}_current_lambda_weights"]=weights
+        current[f"t{ti}_original_reference"]=reference
+        a[f"t{ti}_original_reference"]=reference
+        for j in range(nphi):
+            if not np.isfinite(reference[j]) or reference[j]<=0: continue
+            groups[(ti,j)]={kin_type:float(reference[j]),kin_type+"_err":float(np.std(reference_draws[:,j],ddof=1)),
+                "estimator":"joint_d","shared_original_multiplicity":True}
+    if iteration:
+        path=Path(inp_dict["OUTPATH"])/("joint_d_reference_{}_{}_iter{}.npz".format(hist["phi_setting"],inp_dict["EPSSET"],inp_dict.get("iter_num",1)))
+        with path.open("xb") as stream: np.savez_compressed(stream,
+            __selection_fingerprint__=np.asarray(meta["selection_fingerprint"]),**current)
+        hist["joint_d_current_reference_receipt"]=dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    hist["_joint_d_selected_yields"]=dict(metadata=meta,arrays=a)
+    return groups

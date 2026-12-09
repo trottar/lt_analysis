@@ -218,6 +218,20 @@ def _summarize_setting(hist, processed_dict, mm_min, mm_max):
 
 
 def build_correction_ledger(histlist, inp_dict, bg_summary=None):
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inp_dict)["estimator"] == "joint_d":
+        from frozen_manifest import load_joint_d_iteration_zero
+        import numpy as np
+        settings=[]
+        for hist in histlist:
+            r=hist["joint_d_payload_receipt"]
+            meta,a=load_joint_d_iteration_zero(r["path"],expected_sha256=r["sha256"],selection_fingerprint=r["selection_fingerprint"])
+            totals={model:float(sum(np.sum(a[f"t{ti}_{model}_yield"][:-1][a[f"t{ti}_mask"][:-1]]) for ti in range(len(hist["t_bins"])-1))) for model in meta["models"]}
+            if not all(np.isfinite(v) for v in totals.values()): raise ValueError("selected ledger incomplete model support")
+            settings.append(dict(phi_setting=hist["phi_setting"],payload_receipt=r,selected_signed_model_yields=totals))
+        return dict(schema="joint_d_correction_ledger/v1",estimator="joint_d",settings=settings,
+            active_profile="no_empirical_residual",combined_totals={"selected_signed_model_yields":{model:sum(row["selected_signed_model_yields"][model] for row in settings) for model in meta["models"]}},
+            uncertainty_scope=meta["uncertainty_scope"],legacy_stages="not applicable; no legacy subtraction applied")
     mm_min = float(inp_dict["mm_min"])
     mm_max = float(inp_dict["mm_max"])
     setting_entries = []
@@ -283,6 +297,9 @@ def build_correction_ledger(histlist, inp_dict, bg_summary=None):
 
 
 def _ledger_rows(payload):
+    if payload.get("estimator")=="joint_d":
+        return [dict(row_kind="joint_d_selected",phi_setting=row["phi_setting"],
+            resolved_profile_json=json.dumps(dict(selected_signed_model_yields=row["selected_signed_model_yields"],payload_receipt=row["payload_receipt"]),sort_keys=True)) for row in payload["settings"]]
     rows = []
     resolved_profile_json = json.dumps(payload.get("resolved_optimizer_settings", {}), sort_keys=True)
     for setting_entry in payload.get("settings", []):

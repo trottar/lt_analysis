@@ -68,7 +68,7 @@ def joint_d_candidate_digest(value):
     return _canonical_json_hash(ready(value))
 
 
-def joint_d_candidate_population(population, *, require_tree=True):
+def joint_d_candidate_population(population, *, require_tree=True, phi_count=9):
     """Exact native event aggregation, retaining original source/tree/entry keys.
 
     Multiplicity is a shared Poisson draw, so Sumw2 uses m*w*w, not (m*w)**2.
@@ -86,7 +86,9 @@ def joint_d_candidate_population(population, *, require_tree=True):
             or not np.isfinite(phi).all() or (bins != bins.astype(int)).any()
             or (phi != phi.astype(int)).any() or ((bins < 0) | (bins > 101)).any()):
         raise ValueError("candidate invalid native event coordinate/weight")
-    phi = np.where((phi >= 0) & (phi < 9), phi, 9).astype(int)
+    if phi_count not in (8, 9):
+        raise ValueError("unsupported Joint D phi geometry")
+    phi = np.where((phi >= 0) & (phi < phi_count), phi, phi_count).astype(int)
     mult = np.asarray(population.get("multiplicity", np.ones(n)), float)
     if mult.shape != (n,) or not np.isfinite(mult).all() or (mult < 0).any():
         raise ValueError("candidate invalid event multiplicity")
@@ -96,7 +98,7 @@ def joint_d_candidate_population(population, *, require_tree=True):
         raise ValueError("candidate duplicate physical application within role")
     index = phi*102+bins.astype(int)
     def moment(weights):
-        return np.bincount(index, weights=weights, minlength=1020).reshape(10, 102)
+        return np.bincount(index, weights=weights, minlength=(phi_count+1)*102).reshape(phi_count+1, 102)
     return dict(events=arrays, multiplicity=mult, index=index, keys=keys,
                 signed=moment(w*mult), sumw2=moment(w*w*mult),
                 positive=moment(np.maximum(w, 0)*mult), negative=moment(np.minimum(w, 0)*mult),
@@ -114,7 +116,8 @@ def apply_joint_d_candidate_parent(parent, populations):
         raise ValueError("candidate parent ownership/admission mismatch")
     if joint_d_candidate_digest(populations) != parent["population_fingerprint"]:
         raise ValueError("candidate stale population fingerprint")
-    moments = {role: joint_d_candidate_population(populations[role], require_tree=role != "klambda_simc")
+    phi_count = np.asarray(parent["sigma_raw"]["values"]).shape[0]-1
+    moments = {role: joint_d_candidate_population(populations[role], require_tree=role != "klambda_simc", phi_count=phi_count)
                for role in ("kaon_pre_pion", "physical_pion", "klambda_simc")}
     k, p, lr = (moments[role]["signed"] for role in moments)
     raw = parent["sigma_raw"]
@@ -162,7 +165,7 @@ def apply_joint_d_candidate_parent(parent, populations):
                     overlap += 1
                 else:
                     grouped[key] = (slot, multiplicity, [coefficient])
-        variance = np.zeros((10, 102))
+        variance = np.zeros((phi_count+1, 102))
         for slot, multiplicity, coefficients in grouped.values():
             variance.flat[slot] += multiplicity*math.fsum(coefficients)**2
         variance[unsupported] = np.nan
@@ -434,6 +437,19 @@ def validate_frozen_t_bin_pion_parent_collection(hist, inp_dict, t_bins):
     """
     if not isinstance(hist, dict):
         raise RuntimeError("missing_authoritative_t_bin_pion_parent_collection")
+    if (inp_dict.get("joint_d_selection",{}).get("estimator")=="joint_d"
+            or hist.get("_joint_d_runtime_source_records") is not None):
+        from background_config import resolve_joint_d_selection
+        if resolve_joint_d_selection(inp_dict)["estimator"] != "joint_d" or inp_dict.get("bg_opt_prepass_mode"):
+            raise RuntimeError("Joint D direct parents require matching explicit selected configuration")
+        parents = hist.get("_joint_d_runtime_source_records")
+        operands = hist.get("_joint_d_runtime_operands")
+        if not parents or not operands or len(parents) != len(t_bins)-1 or len(operands) != len(parents):
+            raise RuntimeError("Joint D selected direct parent collection unavailable")
+        for record,operand in zip(parents,operands):
+            if record["source_fingerprint"] != joint_d_candidate_digest(operand):
+                raise RuntimeError("Joint D selected parent source/configuration drift")
+        return parents
     phi_setting = hist.get("phi_setting")
     parents = hist.get("_pion_t_bin_parent_results")
     if not isinstance(parents, (list, tuple)):

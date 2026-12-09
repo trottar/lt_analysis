@@ -2363,6 +2363,8 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
             if particle_type in ("kaon", "pion")
             else None
         )
+        from background_config import joint_d_hgcer_cut
+        hole_cut = joint_d_hgcer_cut(inp_dict, phi_setting, hole_cut)
         hole_contains = hole_cut.IsInside if hole_cut is not None else None
     else:
         hole_contains = source_bundle.get("hole_contains")
@@ -2929,9 +2931,16 @@ def rand_sub(
     if ParticleType in ("kaon", "pion"):
         from hgcer_hole import apply_HGCer_hole_cut
         hgcer_cutg = apply_HGCer_hole_cut(Q2, W, EPSSET, phi_setting)
+        from background_config import joint_d_hgcer_cut
+        hgcer_cutg = joint_d_hgcer_cut(inpDict, phi_setting, hgcer_cutg)
 
     ################################################################################################################################################
 
+    from background_config import resolve_joint_d_selection, validate_joint_d_colleague_inputs
+    selected_joint_d = resolve_joint_d_selection(inpDict)["estimator"] == "joint_d"
+    if selected_joint_d and resolve_joint_d_selection(inpDict)["profile"] == "colleague_q4p4":
+        histDict["joint_d_colleague_selection"] = validate_joint_d_colleague_inputs(
+            inpDict, phi_setting, dict(data=rootFileData,dummy=rootFileDummy))
     InFile_DUMMY = open_root_file(rootFileDummy)
 
     TBRANCH_DUMMY  = InFile_DUMMY.Get(prompt_tree_name)
@@ -5150,117 +5159,122 @@ def rand_sub(
                         (coordinate_contract or {}).get("mm_shift", 0.0)
                     ),
                 )
-            component_fit_result = build_particle_subtraction_component_result(
-                component_pion_control_input,
-                component_fit_kaon_input,
-                scope_shapes,
-                inpDict,
-                analysis_scope="setting-wide",
-                kaon_signal_shape=setting_kaon_signal_shape,
-                kaon_sigma0_shape=resolve_scope_single_shape(
-                    kaon_sigma0_shape_payload,
-                    analysis_scope="setting-wide",
-                ),
-                kaon_sigma0_source_diagnostics=(
-                    (kaon_sigma0_shape_payload or {}).get("diagnostics") or {}
-                ),
-                mm_offset_data=MM_offset_DATA,
-                phi_setting=phi_setting,
-                context="{}_{}_setting".format(phi_setting, EPSSET),
-                pion_component_alignment=setting_alignment,
-                kaon_experimental_support=(proton_cleaning_application or {}).get(
-                    "kaon_sidis_experimental_support"
-                ),
-                alignment_bin_key=alignment_bin_key,
-            )
-            setting_wide_diagnostic_only = (
-                resolve_pion_subtraction_scope(inpDict) == "t_bin"
-            )
-            component_fit_result["diagnostic_only"] = setting_wide_diagnostic_only
-            component_fit_result["application_authoritative"] = not setting_wide_diagnostic_only
-            component_fit_result["input_selection"] = component_input_metadata["input_selection"]
-            component_fit_result["source_target_state"] = component_input_metadata["source_target_state"]
-            alignment_payload = component_fit_result.get("pion_component_alignment")
-            if isinstance(alignment_payload, dict):
-                alignment_payload["persistence_status"] = alignment_status
-                alignment_payload["persistence_rejection_reasons"] = list(alignment_reasons)
-                alignment_payload["artifact_paths"] = list(alignment_paths)
-                for path in alignment_paths:
-                    if path not in inpDict.setdefault("pion_component_alignment_artifacts", []):
-                        inpDict["pion_component_alignment_artifacts"].append(path)
-            if setting_wide_diagnostic_only:
-                # In t-bin production this fit remains a comparison diagnostic.
-                # It must never alter a later child pion weight or spectrum.
+            if selected_joint_d:
+                component_fit_result = dict(pion_component_alignment=setting_alignment,diagnostic_only=True)
                 component_subtraction_payload = None
-                if bool(inpDict.get("emit_setting_wide_pion_diagnostic", True)):
-                    setting_parent_input = {
-                        "H_proton_cleaned_final_rf_cut": active_component_targets.get("h_mm"),
-                        "H_proton_cleaned_final_rf": active_component_targets.get("h_mm_nosub"),
-                        "H_pion_control": (pion_control_cache or {}).get("H_pion_control_global"),
-                        "pion_control_records": (pion_control_cache or {}).get("records"),
-                        **component_input_metadata,
-                    }
-                    setting_scope = "pion_setting_wide_diagnostic"
-                    proposal = _build_authoritative_parent_mm_diagnostic_proposal(
-                        component_fit_result,
-                        setting_parent_input,
-                        inp_dict=inpDict,
-                        scope=setting_scope,
-                    )
-                    setting_evaluation = evaluate_particle_subtraction_component_fit_result(
-                        component_fit_result, inpDict
-                    )
-                    component_diagnostic_payload, setting_final_status = (
-                        resolve_parent_diagnostic_final_application(
-                            proposal,
-                            setting_evaluation,
-                            fallback_context=lambda: _build_authoritative_parent_single_scale_final(
+                component_diagnostic_payload = None
+            else:
+                component_fit_result = build_particle_subtraction_component_result(
+                    component_pion_control_input,
+                    component_fit_kaon_input,
+                    scope_shapes,
+                    inpDict,
+                    analysis_scope="setting-wide",
+                    kaon_signal_shape=setting_kaon_signal_shape,
+                    kaon_sigma0_shape=resolve_scope_single_shape(
+                        kaon_sigma0_shape_payload,
+                        analysis_scope="setting-wide",
+                    ),
+                    kaon_sigma0_source_diagnostics=(
+                        (kaon_sigma0_shape_payload or {}).get("diagnostics") or {}
+                    ),
+                    mm_offset_data=MM_offset_DATA,
+                    phi_setting=phi_setting,
+                    context="{}_{}_setting".format(phi_setting, EPSSET),
+                    pion_component_alignment=setting_alignment,
+                    kaon_experimental_support=(proton_cleaning_application or {}).get(
+                        "kaon_sidis_experimental_support"
+                    ),
+                    alignment_bin_key=alignment_bin_key,
+                )
+                setting_wide_diagnostic_only = (
+                    resolve_pion_subtraction_scope(inpDict) == "t_bin"
+                )
+                component_fit_result["diagnostic_only"] = setting_wide_diagnostic_only
+                component_fit_result["application_authoritative"] = not setting_wide_diagnostic_only
+                component_fit_result["input_selection"] = component_input_metadata["input_selection"]
+                component_fit_result["source_target_state"] = component_input_metadata["source_target_state"]
+                alignment_payload = component_fit_result.get("pion_component_alignment")
+                if isinstance(alignment_payload, dict):
+                    alignment_payload["persistence_status"] = alignment_status
+                    alignment_payload["persistence_rejection_reasons"] = list(alignment_reasons)
+                    alignment_payload["artifact_paths"] = list(alignment_paths)
+                    for path in alignment_paths:
+                        if path not in inpDict.setdefault("pion_component_alignment_artifacts", []):
+                            inpDict["pion_component_alignment_artifacts"].append(path)
+                if setting_wide_diagnostic_only:
+                    # In t-bin production this fit remains a comparison diagnostic.
+                    # It must never alter a later child pion weight or spectrum.
+                    component_subtraction_payload = None
+                    if bool(inpDict.get("emit_setting_wide_pion_diagnostic", True)):
+                        setting_parent_input = {
+                            "H_proton_cleaned_final_rf_cut": active_component_targets.get("h_mm"),
+                            "H_proton_cleaned_final_rf": active_component_targets.get("h_mm_nosub"),
+                            "H_pion_control": (pion_control_cache or {}).get("H_pion_control_global"),
+                            "pion_control_records": (pion_control_cache or {}).get("records"),
+                            **component_input_metadata,
+                        }
+                        setting_scope = "pion_setting_wide_diagnostic"
+                        proposal = _build_authoritative_parent_mm_diagnostic_proposal(
+                            component_fit_result,
+                            setting_parent_input,
+                            inp_dict=inpDict,
+                            scope=setting_scope,
+                        )
+                        setting_evaluation = evaluate_particle_subtraction_component_fit_result(
+                            component_fit_result, inpDict
+                        )
+                        component_diagnostic_payload, setting_final_status = (
+                            resolve_parent_diagnostic_final_application(
                                 proposal,
                                 setting_evaluation,
-                                setting_parent_input,
-                                inp_dict=inpDict,
-                                phi_setting=phi_setting,
-                                mm_offset_data=MM_offset_DATA,
-                                scope=setting_scope,
-                            ),
+                                fallback_context=lambda: _build_authoritative_parent_single_scale_final(
+                                    proposal,
+                                    setting_evaluation,
+                                    setting_parent_input,
+                                    inp_dict=inpDict,
+                                    phi_setting=phi_setting,
+                                    mm_offset_data=MM_offset_DATA,
+                                    scope=setting_scope,
+                                ),
+                            )
                         )
+                        if component_diagnostic_payload is None:
+                            component_diagnostic_payload = proposal
+                        component_diagnostic_payload["setting_wide_final_status"] = setting_final_status
+                        component_diagnostic_payload["setting_wide_label"] = (
+                            "SETTING-WIDE DIAGNOSTIC FIT - NON-AUTHORITATIVE"
+                        )
+                else:
+                    component_subtraction_payload = _apply_component_pion_subtraction_setting(
+                        component_fit_result,
+                        sub_tree_bundle,
+                        phi_setting,
+                        inpDict,
+                        ParticleType,
+                        MM_offset_DATA,
+                        hole_contains,
+                        evaluate_data_event,
+                        get_shifted_t,
+                        mm_min,
+                        mm_max,
+                        norm_factor_data,
+                        norm_factor_dummy,
+                        nWindows,
+                        active_component_targets,
                     )
-                    if component_diagnostic_payload is None:
-                        component_diagnostic_payload = proposal
-                    component_diagnostic_payload["setting_wide_final_status"] = setting_final_status
-                    component_diagnostic_payload["setting_wide_label"] = (
-                        "SETTING-WIDE DIAGNOSTIC FIT - NON-AUTHORITATIVE"
-                    )
-            else:
-                component_subtraction_payload = _apply_component_pion_subtraction_setting(
-                    component_fit_result,
-                    sub_tree_bundle,
-                    phi_setting,
-                    inpDict,
-                    ParticleType,
-                    MM_offset_DATA,
-                    hole_contains,
-                    evaluate_data_event,
-                    get_shifted_t,
-                    mm_min,
-                    mm_max,
-                    norm_factor_data,
-                    norm_factor_dummy,
-                    nWindows,
-                    active_component_targets,
+                histDict["_particle_subtraction_component_fit_setting"] = component_fit_result
+                histDict["particle_subtraction_component_fit_setting"] = (
+                    serialize_particle_subtraction_component_result(component_fit_result)
                 )
-            histDict["_particle_subtraction_component_fit_setting"] = component_fit_result
-            histDict["particle_subtraction_component_fit_setting"] = (
-                serialize_particle_subtraction_component_result(component_fit_result)
-            )
-            histDict["_particle_subtraction_component_payload_setting"] = component_subtraction_payload
-            histDict["particle_subtraction_component_payload_setting"] = summarize_particle_subtraction_component_payload(
-                component_subtraction_payload
-            )
-            histDict["_particle_subtraction_component_diagnostic_payload_setting"] = component_diagnostic_payload
-            histDict["particle_subtraction_component_diagnostic_payload_setting"] = (
-                summarize_particle_subtraction_component_payload(component_diagnostic_payload)
-            )
+                histDict["_particle_subtraction_component_payload_setting"] = component_subtraction_payload
+                histDict["particle_subtraction_component_payload_setting"] = summarize_particle_subtraction_component_payload(
+                    component_subtraction_payload
+                )
+                histDict["_particle_subtraction_component_diagnostic_payload_setting"] = component_diagnostic_payload
+                histDict["particle_subtraction_component_diagnostic_payload_setting"] = (
+                    summarize_particle_subtraction_component_payload(component_diagnostic_payload)
+                )
             if (
                 resolve_pion_subtraction_scope(inpDict) == "t_bin"
                 and str(ParticleType).strip().lower() == "kaon"
@@ -5393,6 +5407,11 @@ def rand_sub(
                         "production_evaluation": production_evaluation,
                     }
 
+                from background_config import resolve_joint_d_selection
+                if resolve_joint_d_selection(inpDict)["estimator"] == "joint_d":
+                    histDict["_joint_d_runtime_context"] = dict(
+                        source_bundle=proton_cleaning_tree_bundle,
+                        cleaning_result=proton_cleaning_result, pion_bundle=sub_tree_bundle)
                 build_setting_t_bin_pion_parents(
                     histDict,
                     inpDict,
@@ -5407,6 +5426,16 @@ def rand_sub(
                     coordinate_contract=coordinate_contract,
                     diagnostic_application_builder=_build_parent_diagnostic_application,
                 )
+                if selected_joint_d:
+                    # Stop here: subsequent legacy subtraction/diagnostic plots
+                    # have no selected meaning. The existing normalization,
+                    # SIMC, yield, averages and list owners consume these inputs.
+                    histDict.update(InFile_DATA=InFile_DATA,InFile_DUMMY=InFile_DUMMY,
+                        pid_text=pid_text,runNums=runNums.split(' '),nWindows=nWindows,
+                        NumEvts_MM_DATA=H_MM_DATA.Integral(),NumEvts_MM_DUMMY=H_MM_DUMMY.Integral(),
+                        t_bins=frozen_t_bins,phi_bins=frozen_phi_bins,
+                        estimator="joint_d",legacy_diagnostic_products="not produced for selected estimator")
+                    return histDict
                 # Detached template-shape experiment. Environment opt-in is
                 # inherited by the existing launcher; default path does nothing.
                 if os.environ.get("LT_ANALYSIS_PION_T_TEMPLATE_COMPARISON") == "1":

@@ -247,8 +247,14 @@ class LocalTests(unittest.TestCase):
             old = subprocess.check_output(["git", "show", "870cdbdcc7724cc7fa0182be5f59eae03117a454:"+path]).decode()
             old_node = next(n for n in ast.parse(old).body if isinstance(n, ast.FunctionDef) and n.name == name)
             new_node = next(n for n in ast.parse((REPO/path).read_text()).body if isinstance(n, ast.FunctionDef) and n.name == name)
-            new_node.body = [n for n in new_node.body if not (isinstance(n, ast.If)
-                and ast.unparse(n.test) == "candidate_request is not None")]
+            def selected_dispatch(n):
+                if isinstance(n, ast.If):
+                    text = ast.unparse(n.test)
+                    return text == "candidate_request is not None" or "resolve_joint_d_selection" in text or "selection['estimator']" in text
+                return ((isinstance(n, ast.ImportFrom) and any(a.name == "resolve_joint_d_selection" for a in n.names))
+                    or (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                        and isinstance(n.value.func, ast.Name) and n.value.func.id == "resolve_joint_d_selection"))
+            new_node.body = [n for n in new_node.body if not selected_dispatch(n)]
             i = [a.arg for a in new_node.args.kwonlyargs].index("candidate_request")
             new_node.args.kwonlyargs.pop(i); new_node.args.kw_defaults.pop(i)
             self.assertEqual(ast.dump(new_node), ast.dump(old_node))

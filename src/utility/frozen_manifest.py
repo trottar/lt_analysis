@@ -356,6 +356,14 @@ def build_frozen_manifest_payload(
             "high": _json_ready(high_bg_summary),
         },
     }
+    if "joint_d_selection" in current_inp_dict:
+        payload["joint_d_selection"] = deepcopy(current_inp_dict["joint_d_selection"])
+        payload["joint_d_source_hashes"]={name:_sha256_file(os.path.join(repo_root,name)) for name in JOINT_D_SOURCE_TARGETS}
+        payload["joint_d_payloads"] = {
+            "low":deepcopy((low_bundle_entry or {}).get("inp_dict",{}).get("joint_d_payloads",{})),
+            "high":deepcopy(current_inp_dict.get("joint_d_payloads",{}))}
+        if not all(payload["joint_d_payloads"].values()):
+            raise ValueError("selected frozen manifest requires both epsilon payload bindings")
     return payload
 
 
@@ -593,6 +601,9 @@ def load_or_reconstruct_frozen_manifest(base_dir, particle_type, q2, w):
         manifest_path = find_frozen_manifest_path(base_dir, particle_type, q2, w)
         return manifest_path, load_frozen_manifest(manifest_path), False
     except FileNotFoundError:
+        from background_config import resolve_joint_d_selection
+        if resolve_joint_d_selection()["estimator"]=="joint_d":
+            raise ValueError("selected iteration manifest missing; legacy scalar reconstruction/refit forbidden")
         manifest_payload = reconstruct_frozen_manifest_from_cache(base_dir, particle_type, q2, w)
         manifest_dir = os.path.join(base_dir, "json")
         if not os.path.isdir(manifest_dir):
@@ -730,6 +741,21 @@ def validate_iteration_inputs_against_manifest(
     strict_hash_paths=None,
     warn_only_hash_paths=None,
 ):
+    from background_config import resolve_joint_d_selection
+    selected=resolve_joint_d_selection()
+    frozen=manifest.get("joint_d_selection")
+    if frozen is not None or selected["estimator"]=="joint_d":
+        if frozen!=selected or not manifest.get("joint_d_payloads"):
+            raise ValueError("selected iteration estimator/profile/source payload mismatch")
+        source_hashes=manifest.get("joint_d_source_hashes",{})
+        if set(source_hashes)!=set(JOINT_D_SOURCE_TARGETS): raise ValueError("selected immutable scientific source inventory missing")
+        for name,digest in source_hashes.items():
+            if _sha256_file(os.path.join(repo_root,name))!=digest:
+                raise ValueError("selected immutable scientific source changed: "+name)
+        for epsilon,records in manifest["joint_d_payloads"].items():
+            for setting,receipt in records.items():
+                load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],
+                    selection_fingerprint=receipt["selection_fingerprint"])
     required_paths = required_paths or []
     for path in required_paths:
         if not os.path.exists(path):
@@ -784,3 +810,194 @@ def validate_iteration_inputs_against_manifest(
         "manifest_hashes": hash_validation.get("manifest_hashes", {}),
         "warnings": list(current_inp_dict.get("manifest_validation_warnings", [])),
     }
+
+
+def write_joint_d_iteration_zero(path, metadata, arrays):
+    """Persist selected operands losslessly, binding source/selection and order.
+
+    No JSON conversion of floating arrays, rounded scalar reconstruction or
+    implicit refit. Nonfinite scientific values retain explicit validity arrays.
+    """
+    from pathlib import Path
+    path = Path(path)
+    required = ("selection_fingerprint", "source_fingerprints", "keys", "profile",
+                "estimator", "models", "uncertainty_scope", "draw_schedule")
+    if any(not metadata.get(key) for key in required):
+        raise ValueError("selected iteration-zero metadata missing required binding")
+    if metadata["estimator"] != "joint_d" or metadata["models"] != ["nominal_1.0", "W01", "W11", "L27"]:
+        raise ValueError("selected iteration-zero estimator/models mismatch")
+    if path.exists():
+        raise ValueError("refusing to replace frozen Joint D iteration-zero payload")
+    values = {str(k): np.asarray(v) for k,v in arrays.items()}
+    if any(v.dtype.hasobject for v in values.values()):
+        raise ValueError("object dtype forbidden in selected payload")
+    binding = dict(schema="joint_d_iteration_zero/v1", iteration=0, metadata=_json_ready(metadata),
+        arrays={key: dict(dtype=v.dtype.str, shape=list(v.shape),
+                         sha256=hashlib.sha256(v.tobytes()).hexdigest()) for key,v in values.items()})
+    encoded = json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    with path.open("xb") as handle:
+        np.savez_compressed(handle, __binding__=np.asarray(encoded), **values)
+    return _sha256_file(path)
+
+
+def load_joint_d_iteration_zero(path, *, expected_sha256, selection_fingerprint):
+    """Verify the actual immutable payload; missing/stale state cannot refit."""
+    if not expected_sha256 or _sha256_file(path) != expected_sha256:
+        raise ValueError("Joint D iteration-zero outer identity mismatch")
+    with np.load(path, allow_pickle=False) as saved:
+        binding = json.loads(str(saved["__binding__"]))
+        arrays = {key: saved[key].copy() for key in saved.files if key != "__binding__"}
+    if (binding.get("schema") != "joint_d_iteration_zero/v1" or binding.get("iteration") != 0
+            or binding["metadata"].get("selection_fingerprint") != selection_fingerprint
+            or set(arrays) != set(binding["arrays"])):
+        raise ValueError("Joint D iteration-zero binding mismatch")
+    for key,v in arrays.items():
+        info = binding["arrays"][key]
+        if (v.dtype.str != info["dtype"] or list(v.shape) != info["shape"]
+                or hashlib.sha256(v.tobytes()).hexdigest() != info["sha256"]):
+            raise ValueError("Joint D iteration-zero operand mismatch: "+key)
+    return binding["metadata"], arrays
+
+
+def bind_joint_d_cached_payloads(manifest, histlist, cache_dir):
+    """Relocate custody only to exact hash-verified retained cache bytes.
+
+    Scientific identities and immutable array payloads are never rewritten.
+    No glob/search or reconstruction from scalar errors/refits is permitted.
+    """
+    from pathlib import Path
+    for records in manifest.get("joint_d_payloads",{}).values():
+        for receipt in records.values():
+            current=Path(receipt["path"])
+            cached=Path(cache_dir)/"root"/current.name
+            if not current.is_file():
+                load_joint_d_iteration_zero(cached,expected_sha256=receipt["sha256"],selection_fingerprint=receipt["selection_fingerprint"])
+                receipt["path"]=str(cached)
+            else:
+                load_joint_d_iteration_zero(current,expected_sha256=receipt["sha256"],selection_fingerprint=receipt["selection_fingerprint"])
+    for hist in histlist:
+        receipt=hist.get("joint_d_payload_receipt")
+        matches=[r for values in manifest.get("joint_d_payloads",{}).values() for r in values.values()
+                 if receipt and r["sha256"]==receipt["sha256"] and r["selection_fingerprint"]==receipt["selection_fingerprint"]]
+        if len(matches)!=1: raise ValueError("selected cached setting payload binding missing/ambiguous")
+        hist["joint_d_payload_receipt"]=dict(matches[0])
+
+
+# Closed selected scientific source projection; generated iteration parameters
+# and observed worktree/custody paths are intentionally absent.
+JOINT_D_SOURCE_TARGETS=(
+    "src/cuts/joint_d_statistics.py","src/cuts/joint_d_fit.py","src/cuts/pion_component_fits.py",
+    "src/cuts/pion_component_subtraction.py","src/cuts/pion_t_bin_parents.py","src/cuts/rand_sub.py",
+    "src/binning/calculate_yield.py","src/binning/ave_per_bin.py","src/binning/calculate_ratio.py",
+    "src/physics_lists.py","src/utility/background_config.py","src/utility/frozen_manifest.py",
+    "src/utility/pion_component_shapes.py","src/utility/shared_canonical_binning_preflight.py",
+    "src/average_ratios.py","src/average_kinematics.py","src/calc_xsect.py","src/calc_xsect.f",
+    "src/models/lt_2D_fit.py","src/models/xmodel_kaon_pl.f","src/models/lt_kaon_pl.py",
+    "input/kaon/joint_d_q4p4_colleague_profile.json")
+
+
+def selected_setting_states(source_dir,pid,q2,w):
+    """Read exact five source-bound settings; no legacy/scalar reconstruction."""
+    from joint_d_statistics import MODELS, StatisticsUnavailable
+    import json
+    from pathlib import Path
+    from frozen_manifest import load_joint_d_iteration_zero
+    q=str(q2).replace(".","p"); ww=str(w).replace(".","p")
+    records=[]
+    for eps,settings in (("lowe",("Left","Center")),("highe",("Left","Center","Right"))):
+        for setting in settings:
+            path=Path(source_dir)/pid/(f"joint_d_setting_Q{q}W{ww}_{setting}_{eps}.json")
+            if not path.is_file(): raise StatisticsUnavailable("selected setting producer output missing: "+str(path))
+            state=json.loads(path.read_text())
+            if (state.get("schema")!="joint_d_selected_setting/v1" or state.get("estimator")!="joint_d"
+                    or state.get("Q2")!=q or state.get("W")!=ww or state.get("setting")!=setting
+                    or state.get("epsilon")!=eps or state.get("models")!=list(MODELS)):
+                raise StatisticsUnavailable("selected source/profile/model setting identity mismatch")
+            receipt=state["payload_receipt"]
+            metadata,arrays=load_joint_d_iteration_zero(receipt["path"],expected_sha256=receipt["sha256"],
+                selection_fingerprint=receipt["selection_fingerprint"])
+            if metadata["profile"]!=state["profile"]:
+                raise StatisticsUnavailable("selected setting/payload profile mismatch")
+            from background_config import resolve_joint_d_selection
+            active=resolve_joint_d_selection()
+            if active["estimator"]=="joint_d" and metadata.get("selection")!=active:
+                raise StatisticsUnavailable("selected payload/current runtime configuration mismatch")
+            profile=state["profile"]
+            if profile not in ("native","colleague_q4p4"):
+                raise StatisticsUnavailable("unknown selected profile")
+            nphi=9 if profile=="native" else 8
+            expected_t=np.linspace(.4,.9,4) if profile=="native" else np.array([.4,.58,.75,.9])
+            if (not np.array_equal(state["phi_edges"],np.linspace(-180.,180.,nphi+1))
+                    or not np.allclose(state["t_edges"],expected_t,rtol=0,atol=4e-16)):
+                raise StatisticsUnavailable("selected declared profile/grid mismatch")
+            expected_keys=[[ti,j,float(-180.+(j+.5)*360/nphi)] for ti in range(3) for j in range(nphi)]
+            if metadata["keys"]!=expected_keys:
+                raise StatisticsUnavailable("selected payload physical key/grid mismatch")
+            for ti in range(3):
+                mask=arrays[f"t{ti}_mask"]
+                if mask.dtype!=np.dtype(bool) or mask.shape!=(nphi+1,) or mask[-1]:
+                    raise StatisticsUnavailable("selected retained mask/grid mismatch")
+                for model in MODELS:
+                    if f"t{ti}_{model}_yield" not in arrays or arrays[f"t{ti}_{model}_yield"].shape!=(nphi+1,):
+                        raise StatisticsUnavailable("selected complete model vector unavailable")
+            if state.get("reference_state"):
+                ref=state["reference_state"]
+                if not ref.get("sha256"): raise StatisticsUnavailable("current reference identity missing")
+                import hashlib
+                if hashlib.sha256(Path(ref["path"]).read_bytes()).hexdigest()!=ref["sha256"]:
+                    raise StatisticsUnavailable("current reference identity mismatch")
+                with np.load(ref["path"],allow_pickle=False) as saved:
+                    if str(saved["__selection_fingerprint__"])!=metadata["selection_fingerprint"]:
+                        raise StatisticsUnavailable("current Lambda reference belongs to another frozen selection")
+                    expected={"__selection_fingerprint__"}|{f"t{ti}_{suffix}" for ti in range(3) for suffix in ("current_lambda_weights","original_reference","U3_data_reference_draws","U5_data_reference_draws")}
+                    if set(saved.files)!=expected:
+                        raise StatisticsUnavailable("current Lambda reference field inventory mismatch")
+                    for ti in range(3):
+                        weights=saved[f"t{ti}_current_lambda_weights"]
+                        if weights.shape!=arrays[f"t{ti}_lambda_original_w"].shape or not np.isfinite(weights).all():
+                            raise StatisticsUnavailable("current Lambda weight population/shape mismatch")
+                        slots=arrays[f"t{ti}_lambda_original_phi"].astype(int)
+                        slots=np.where((slots>=0)&(slots<nphi),slots,nphi)
+                        bins=arrays[f"t{ti}_lambda_original_bins"]
+                        use=(bins>=68)&(bins<=76)
+                        central=np.bincount(slots[use],weights=weights[use],minlength=nphi+1)
+                        realized=np.stack([np.bincount(slots[use],weights=weights[use]*draw[use],minlength=nphi+1) for draw in arrays[f"t{ti}_lambda_multiplicities"]])
+                        if not np.array_equal(saved[f"t{ti}_original_reference"],central):
+                            raise StatisticsUnavailable("current Lambda central reference not from original population")
+                        for mode,reference in (("U3",central),("U5",realized)):
+                            key=f"t{ti}_{mode}_data_reference_draws"
+                            if (not np.array_equal(saved[key][:,:,0],arrays[key][:,:,0],equal_nan=True)
+                                    or not np.array_equal(saved[key][:,:,1],np.broadcast_to(reference,arrays[key][:,:,1].shape),equal_nan=True)):
+                                raise StatisticsUnavailable("current reference changed frozen data or shared MC multiplicities")
+                        for suffix in ("original_reference","U3_data_reference_draws","U5_data_reference_draws"):
+                            key=f"t{ti}_{suffix}";arrays[key]=saved[key].copy()
+            records.append((state,metadata,arrays))
+    if len({s[0]["profile"] for s in records})!=1:
+        raise StatisticsUnavailable("cannot combine native and colleague profiles")
+    for state,metadata,arrays in records[1:]:
+        if state["t_edges"]!=records[0][0]["t_edges"] or state["phi_edges"]!=records[0][0]["phi_edges"]:
+            raise StatisticsUnavailable("selected setting native geometry mismatch")
+    return records
+
+
+
+def lambda_ancestry(tree, fields):
+    """Exact immutable source coordinates/selection operands over ALL entries.
+
+    Entry order and tree name are bound. Iteration may change iter_weight only;
+    no accepted/rejected population can silently change its scientific inputs.
+    ROOT/tree access is IO; the same function supports local IO fixtures.
+    """
+    from joint_d_statistics import StatisticsUnavailable
+    import hashlib
+    import json
+    fields=tuple(fields)
+    if not fields or len(fields)!=len(set(fields)) or "iter_weight" in fields:
+        raise StatisticsUnavailable("invalid immutable Lambda ancestry fields")
+    count=int(tree.GetEntries())
+    digest=hashlib.sha256(json.dumps([str(tree.GetName()),count,list(fields)],separators=(",",":")).encode())
+    for entry in range(count):
+        if tree.GetEntry(entry)<=0: raise StatisticsUnavailable("original Lambda ancestry entry unreadable")
+        values=np.asarray([float(getattr(tree,name)) for name in fields],dtype="<f8")
+        digest.update(values.tobytes())
+    return digest.hexdigest()

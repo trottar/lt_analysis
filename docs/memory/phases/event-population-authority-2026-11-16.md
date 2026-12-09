@@ -2960,3 +2960,100 @@ mathematics, all admission gates and earlier 879/99/15 receipt scope are frozen.
 No U3/U5/statistical-resampling implementation, publication or farm execution
 is authorized or claimed. The corrected cumulative actual diff and repair-only
 diff go to independent ChatGPT review with reproduction, parity and health receipts.
+
+
+## December 8 bounded U3/U5 and ordinary-production implementation
+
+DEVELOPMENT COMPLETE, FARM VALIDATION PENDING. The existing December 8
+production-integration contract and user-approved ave_per_bin amendment own this
+uncommitted source change. Scientific base remains 0e0efb3; the designated
+implementation worktree opened at 29c60d8. Independent actual-diff review remains
+NEXT, before user publication, pushed-state synchronization and user farm work.
+No earlier scientific admission or roadmap milestone is promoted.
+
+SOURCE VERIFIED: the default-off selector is LT_ANALYSIS_ESTIMATOR=joint_d,
+with LT_ANALYSIS_JOINT_D_PROFILE=native or colleague_q4p4; optional draw/seed
+controls default to 128 and 202612040701. Existing LT_ROSENBLUTH_MODE is frozen
+with the selection (traditional default; existing aliases/Cauchy constraints).
+Unsupported controls/kinematics fail before launcher mutations. Main reaches
+existing parent/fitter, signed application/yields, authoritative signed averages,
+physics_lists, sum-before-ratio combination, existing Fortran xmodel adapter,
+full-covariance constrained LT and frozen iteration consumers. No legacy
+subtraction, clipping, denominator floor or goodness-of-fit switching is selected.
+Unselected configuration values/hashes and scientific defaults are preserved.
+
+One multiplicity follows original source/tree/entry through refits and shared
+Lambda template/reference uses; Sumw2 uses m*w^2. U5 is primary CONDITIONAL,
+U3 remains separate and U1 is a comparator. Sigma retains parent-MM effective-
+Poisson moments with fixed child composition, not complete event-composition
+covariance. Cross-stratum combination is explicitly conditional independent
+empirical inference, checks available original-event overlap and leaves unknown
+physical cross terms unavailable. W01/W11/L27 remain coherent signed responses;
+external uncertainties and the legacy 3.6 percent component remain separate.
+
+Lossless iteration-zero payloads retain event/template operands, original keys,
+configuration/alignment, masks, models, realizations and validity. Iteration
+verifies scientific source hashes and immutable Lambda ancestry, freezes data,
+and permits only existing Lambda weights to evolve with original multiplicities.
+Consumer overlays recompute denominators and reject changed frozen data. Cached
+custody may relocate only to exact retained bytes; no scalar reconstruction/refit.
+
+Authenticated local evidence: all 128 draws per parent/ensemble match independent
+release arrays at 2e-10 + 2e-10*abs(reference), with 1900/1920 U3 and 1897/1920 U5
+parent-fit availability. These are not universal full-MM application counts.
+Common-support covariance, the occupied-zero and genuinely positive small-
+denominator witnesses, all 60 producer/model states, native 135/67 support and
+complete/retained sums remain preserved. Native ratio support is 54/53 cells,
+39 single/14 double contributors; the absent low-t3 retained cell is physical
+phi=0 degrees (native index 4). Fifteen exact default replays pass. Sixteen
+integration tests exercise actual changed calculations with explicit IO fixtures;
+missing historical MC fields in those fixtures are synthetic, never recovered
+provenance. Pure covariance/extraction tests pass. The actual generic collector
+is tested for both successful containers and missing-product failure.
+
+The controlled archive is authenticated at SHA256
+71e1cdd329aeabf5755d9ec872eb202218f75127fdacc05b3f28062b284641d3;
+its earlier local custody gap is resolved. The original colleague outer archive
+and all five configuration members are reauthenticated. The selected profile
+binds original 3x8 geometry, MM/t shifts and 360-point HGCer polygons, retains
+released 77 as reference only, and rejects nonmatching existing run/diamond/MM,
+timing/PID/RF/polygon/source declarations. Classified native skims cannot recover
+rejected upstream events. Exact matching upstream evidence remains required;
+no new upstream reconstruction or diamond expansion is authorized.
+
+Runtime affected gates remain NOT VERIFIED: original Sigma source/attempt and
+same-selection checker receipts must bind actual consumer bytes, source/config
+hashes and count/signed/Sumw2 moments. Colleague execution additionally requires
+genuine upstream selected-population proof bound to retained owner records and
+actual classified files. Current external membership/timing/PID equivalence is
+not established by local filenames or a success boolean. Formal Sigma admission,
+Outcome B, diamond and Method A/B boundaries remain unchanged.
+
+Local numerical interpreter is Windows Python 3.12.10, NumPy 2.3.0 and SciPy
+1.16.1; Linux/WSL Python lacks NumPy. Sigma generation tests run in Linux/WSL:
+42 tests pass with two explicit configured-input skips. Protected-fit ROOT cases
+remain explicitly skipped. Python 3.9 grammar is not Python 3.9 execution.
+Gfortran/ROOT/PyROOT, compiled Fortran factors, full main, rendered procedures,
+real farm integration and physical acceptance remain NOT VERIFIED. The older
+runtime-config test has four pre-existing stale bin-count assertions, reproduced
+at untouched HEAD; it is not repaired by changing preserved defaults.
+
+The reusable checked owner invokes the existing launcher only in a newly owned
+isolated worktree, reusing the reviewed ltsep overlay and caller probes, verifying
+source/input/output bindings and original checkout/package preservation, then
+using the existing generic collector. It has not been run on the farm. The review
+bundle contains the actual diff/full additions, raw before/after files, archive
+hashes, regression logs/receipts, source/index preservation and manifest/health.
+No commit, push, remote-ref update or farm execution was performed.
+
+
+Preservation audit: all 1,133 retained original-checkout files, its index and
+HEAD match the earlier routing-diagnosis inventory. An earlier Windows Sigma
+fixture inherited Git routing variables and inserted an unintended worktree
+configuration entry; only that entry was removed, with before/after bytes
+retained. No reset/stash/clean/merge, index or ref mutation was used. The older
+full ref hash does not match today's inventory, which includes later application-
+managed turn-diff refs; exact historical full-ref preservation is NOT VERIFIED.
+All refs immediately before/after the narrow configuration repair are identical.
+Final tests use allowlisted read-only source queries in the designated worktree,
+with original-checkout Git environment routing removed.

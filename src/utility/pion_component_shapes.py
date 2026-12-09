@@ -238,7 +238,7 @@ def _clone_binned_shape_map(binned_shapes):
 def _clone_component_payload(payload):
     if not isinstance(payload, dict):
         return payload
-    return {
+    result = {
         "setting_shape": _clone_detached_hist(payload.get("setting_shape")),
         "setting_shape_full": _clone_detached_hist(payload.get("setting_shape_full")),
         "binned_shapes": _clone_binned_shape_map(payload.get("binned_shapes") or {}),
@@ -247,6 +247,9 @@ def _clone_component_payload(payload):
         "event_population_support": deepcopy(payload.get("event_population_support") or {}),
         "diagnostics": deepcopy(payload.get("diagnostics") or {}),
     }
+    if "joint_d_events" in payload:
+        result["joint_d_events"] = deepcopy(payload["joint_d_events"])
+    return result
 
 
 def _freeze_bin_edges_for_cache(edges):
@@ -483,6 +486,15 @@ def load_pion_simc_component_shape(
     mm_plot_max = float(inpDict.get("bg_opt_mm_plot_max", BG_OPT_MM_PLOT_MAX))
     mm_plot_nbins = int(inpDict.get("bg_opt_mm_plot_nbins", BG_OPT_MM_PLOT_NBINS))
     source_provenance = deepcopy(source_provenance or {})
+    from background_config import resolve_joint_d_selection
+    capture_joint_d = (resolve_joint_d_selection(inpDict)["estimator"] == "joint_d"
+                       and not inpDict.get("bg_opt_prepass_mode"))
+    joint_d_events = []
+    if capture_joint_d:
+        # Separate selected cache identity; prepass and legacy caches cannot
+        # supply a payload which discarded the original MC identities.
+        cache_identity = {"ordinary": cache_identity, "joint_d_capture": 1}
+
     failure_reasons = dict(failure_reasons or {})
     required_branch_names = tuple(required_branch_names or ())
     if t_bins is not None:
@@ -495,6 +507,8 @@ def load_pion_simc_component_shape(
     if (root_filename and os.path.isfile(root_filename)
             and str(particle_type).strip().lower() == "kaon" and hole_cut is None):
         hole_cut = apply_HGCer_hole_cut(inpDict["Q2"], inpDict["W"], inpDict["EPSSET"], phi_setting)
+    from background_config import joint_d_hgcer_cut
+    hole_cut = joint_d_hgcer_cut(inpDict, phi_setting, hole_cut)
     hole_identity = _event_population_hgcer_identity(hole_cut, particle_type)
     population_identity = {
         "schema": 2, "population_definition": 3,
@@ -737,6 +751,11 @@ def load_pion_simc_component_shape(
 
     t_bin_edges = None if t_bins is None else np.asarray(t_bins, dtype=float)
     phi_bin_edges = None if phi_bins is None else np.asarray(phi_bins, dtype=float)
+    ancestry_fields=tuple(dict.fromkeys(_KAON_SIMC_REQUIRED_BRANCHES+("phipq","epsilon")))
+    ancestry_digest=None
+    if capture_joint_d:
+        from frozen_manifest import lambda_ancestry
+        ancestry_digest=lambda_ancestry(tree_simc,ancestry_fields)
     n_events_seen = 0
     n_events_passed = 0
     n_events_passed_mm_window = 0
@@ -770,6 +789,11 @@ def load_pion_simc_component_shape(
 
         if nommcuts:
             n_events_passed += 1
+            if capture_joint_d:
+                joint_d_events.append(dict(entry=n_events_seen-1, mm=float(adj_missmass),
+                    t=float(adj_t), phi=float(evt.phipq)*(180./math.pi), w=weight,
+                    Q2=float(evt.Q2), W=float(evt.W), epsilon=float(evt.epsilon),
+                    tree=str(tree_name)))
             _fill_event_population(setting_shape_full, setting_moments, adj_missmass, weight)
             t_index = find_bin_index(adj_t, t_bin_edges) if t_bin_edges is not None else None
             if t_index is not None:
@@ -903,6 +927,18 @@ def load_pion_simc_component_shape(
         "event_population_support": event_support,
         "diagnostics": diagnostics,
     }
+    if capture_joint_d:
+        import hashlib
+        digest = hashlib.sha256()
+        with open(resolved_filename if "resolved_filename" in locals() else root_filename, "rb") as source:
+            for chunk in iter(lambda: source.read(1024*1024), b""):
+                digest.update(chunk)
+        if _get_root_file_cache_token(root_filename) != population_identity["source"]:
+            raise ValueError("Joint D MC source changed during capture")
+        payload["joint_d_events"] = dict(source_sha256=digest.hexdigest(),
+            component=component_name, tree=str(tree_name), tree_entries=tree_entries, events=joint_d_events,
+            ancestry_fields=list(ancestry_fields),ancestry_sha256=ancestry_digest,
+            normalization="raw_iter_weight_once", population_identity=population_identity)
     if cache_key is not None:
         _SIMC_COMPONENT_SHAPE_CACHE[cache_key] = _clone_component_payload(payload)
     return _clone_component_payload(payload) if cache_key is not None else payload

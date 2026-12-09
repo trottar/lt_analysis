@@ -445,7 +445,7 @@ def _json_ready(value):
 
 def _canonical_binning_semantic_config(inp_dict, t_binning_config):
     """Return only stable choices that change the canonical t proposal."""
-    return {
+    result = {
         "requested_num_t_bins": int(inp_dict["NumtBins"]),
         "tmin": float(inp_dict["tmin"]),
         "tmax": float(inp_dict["tmax"]),
@@ -463,6 +463,13 @@ def _canonical_binning_semantic_config(inp_dict, t_binning_config):
         "algorithm_identifier": "find_bins_adjust_t_bins",
         "algorithm_version": 1,
     }
+
+    from background_config import resolve_joint_d_selection
+    selection = resolve_joint_d_selection(inp_dict)
+    if selection["estimator"] == "joint_d":
+        result["joint_d_profile"] = selection["profile"]
+        result["algorithm_identifier"] = "joint_d_declared_profile_with_paired_raw_support"
+    return result
 
 
 def _canonical_binning_config_hash(semantic_config):
@@ -583,7 +590,7 @@ def _canonical_phi_binning_semantic_config(inp_dict, t_binning_config):
     """Stable choices that determine the shared canonical phi proposal."""
     requested = int(inp_dict["NumPhiBins"])
     configured_minimum = int(inp_dict.get("min_phi_bins", MIN_PHI_BINS))
-    return {
+    result = {
         "requested_num_phi_bins": requested,
         "phi_min_deg": float(PHI_BIN_MIN_DEG),
         "phi_max_deg": float(PHI_BIN_MAX_DEG),
@@ -598,6 +605,13 @@ def _canonical_phi_binning_semantic_config(inp_dict, t_binning_config):
         "algorithm_identifier": "find_bins_t_phi_raw_support",
         "algorithm_version": 2,
     }
+
+    from background_config import resolve_joint_d_selection
+    selection = resolve_joint_d_selection(inp_dict)
+    if selection["estimator"] == "joint_d":
+        result["joint_d_profile"] = selection["profile"]
+        result["algorithm_identifier"] = "joint_d_declared_profile_with_paired_raw_support"
+    return result
 
 
 def _read_text_interval_edges(interval_path):
@@ -1207,14 +1221,20 @@ def resolve_shared_canonical_phi_preflight(
     proposal_values = low_t_values.copy()
     proposal_values[np.argmin(proposal_values)] = float(inp_dict["tmin"])
     proposal_values[np.argmax(proposal_values)] = float(inp_dict["tmax"])
-    t_edges, _ = _find_t_bins_from_prepass(
-        proposal_values,
-        low_weights,
-        requested_t,
-        str(t_binning.get("canonical_bin_support_metric", "raw_event_count")),
-        t_binning.get("canonical_bin_support_threshold", T_BIN_MIN_EVENTS),
-        quiet=quiet,
-    )
+    from background_config import resolve_joint_d_selection
+    selection = resolve_joint_d_selection(inp_dict)
+    if selection["estimator"] == "joint_d":
+        t_edges = (np.linspace(.4,.9,4) if selection["profile"] == "native"
+                   else np.array([.4,.58,.75,.9]))
+    else:
+        t_edges, _ = _find_t_bins_from_prepass(
+            proposal_values,
+            low_weights,
+            requested_t,
+            str(t_binning.get("canonical_bin_support_metric", "raw_event_count")),
+            t_binning.get("canonical_bin_support_threshold", T_BIN_MIN_EVENTS),
+            quiet=quiet,
+        )
     policy = str(inp_dict.get("t_phi_support_policy", "all_cells"))
     threshold = int(inp_dict.get("t_phi_support_min_events", PHI_BIN_MIN_EVENTS))
     all_records = low_records + high_records
@@ -1243,15 +1263,22 @@ def resolve_shared_canonical_phi_preflight(
     phi_degrees = np.asarray(
         [record["phi_value"] * (180.0 / math.pi) for record in all_records], dtype=float
     )
-    phi_edges, phi_counts, phi_resolution = _find_phi_bins(
-        phi_degrees,
-        requested_phi,
-        quiet=quiet,
-        return_diagnostics=True,
-        auto_rebin_phi=bool(inp_dict.get("auto_rebin_phi", True)),
-        min_phi_bins=inp_dict.get("min_phi_bins", MIN_PHI_BINS),
-        support_evaluator=_shared_support,
-    )
+    if selection["estimator"] == "joint_d":
+        phi_edges = np.linspace(-180.,180.,10 if selection["profile"] == "native" else 9)
+        support_state = _shared_support(phi_edges)
+        phi_counts = np.histogram(phi_degrees,bins=phi_edges)[0]
+        phi_resolution = dict(phi_bin_reduction_applied=False,phi_bin_reduction_reason=None,
+            phi_bin_reduction_iterations=0,final_phi_event_counts=phi_counts.tolist(),support=support_state)
+    else:
+        phi_edges, phi_counts, phi_resolution = _find_phi_bins(
+            phi_degrees,
+            requested_phi,
+            quiet=quiet,
+            return_diagnostics=True,
+            auto_rebin_phi=bool(inp_dict.get("auto_rebin_phi", True)),
+            min_phi_bins=inp_dict.get("min_phi_bins", MIN_PHI_BINS),
+            support_evaluator=_shared_support,
+        )
     support = _support_summaries(low_t_values, low_weights, t_edges)
     paths = _interval_paths(inp_dict)
     semantic_config = _canonical_binning_semantic_config(inp_dict, t_binning)

@@ -4,6 +4,9 @@
 # getPathDict.py calling os.getlogin() on worker nodes.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SCRIPT_DIR}"
+# Validate inherited selected controls before any mutable launcher operation.
+PYTHONPATH="${REPO_ROOT}/src/utility${PYTHONPATH:+:${PYTHONPATH}}" python3 -B -c \
+    'import sys; from background_config import resolve_joint_d_selection, validate_joint_d_launch_arguments; resolve_joint_d_selection(); validate_joint_d_launch_arguments(sys.argv[1:])' "$@" || exit 1
 if [[ -n "${LT_ANALYSIS_PION_HIGH_EPSILON_COMPARISON:-}" ]]; then
     if [[ "${LT_ANALYSIS_PION_HIGH_EPSILON_COMPARISON}" != "1" || "$#" != 3 || "$1" != "-d" || "$2" != "4p4" || "$3" != "2p74" ]]; then
         echo "ERROR: high-epsilon comparison requires the private owner and exact -d 4p4 2p74 invocation." >&2

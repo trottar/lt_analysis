@@ -86,6 +86,20 @@ c     Calculate unseparated cross-sections. Now settings are for the piplus data
       real p,e
       
       character(len=100) :: fn_t_bins
+      character*32 selected_mode,selected_model
+      logical joint_selected
+
+      call get_environment_variable('LT_ANALYSIS_ESTIMATOR',
+     *     selected_mode)
+      joint_selected=trim(selected_mode).eq.'joint_d'
+      if(joint_selected) then
+         call get_environment_variable('LT_JOINT_D_MODEL',
+     *        selected_model)
+         if(trim(selected_model).ne.'nominal_1.0'.and.
+     *      trim(selected_model).ne.'W01'.and.
+     *      trim(selected_model).ne.'W11'.and.
+     *      trim(selected_model).ne.'L27') stop 2
+      endif
 
 !     Construct the file path using a format string
       write(fn_t_bins, '(a, a, i2.2, a, i3.3, a)') trim(pid),
@@ -172,6 +186,8 @@ c     construct kinematics data file name.
       print*,'       xunsep_fn=',xunsep_fn
 c      pause
       
+      if(joint_selected) xunsep_fn=trim(xunsep_fn)//
+     *     '.joint_d_'//trim(selected_model)
       open(61,file=xunsep_fn,status='replace')
       
       mod_fn='models/xmodel_' // trim(pid) // '_' // trim(pol) // '.f'
@@ -207,6 +223,9 @@ c      pause
          do ip=1,nphi
 
             phi=(ip-0.5)*2.*3.14159/nphi
+            if(joint_selected) phi=
+     *         (-180.+(ip-0.5)*360./nphi)*acos(-1.)/180.
+
 
 *            if (phi.le.0.0) then
 *               phi=phi+2.*3.14159
@@ -245,6 +264,7 @@ c angle check
 *     Cross section error is same percent as ratio
             dx_real=x_mod*dr                        
 
+      if(.not.joint_selected) then
 *     Check for NaN values or zero values           
             if (isnan(x_real) .or. x_real <= 1e-6)
      >         x_real = 0.0
@@ -260,8 +280,16 @@ c angle check
             if (isnan(w)) w = 0.0
             if (isnan(q2)) q2 = 0.0            
             
-            write(61,40) x_real,dx_real,x_mod,eps_mod,
+      endif
+
+            if(joint_selected) then
+               write(61,'(9(ES25.17,1X))')
+     *           x_real,dx_real,x_mod,eps_mod,th_mod*180./3.14159,
+     *           -180.+(ip-0.5)*360./nphi,tm,w,q2
+            else
+               write(61,40) x_real,dx_real,x_mod,eps_mod,
      *           th_mod*180./3.14159,phi*180./3.14159,tm,w,q2
+            endif
  40         format(3G15.5,f8.5,2f7.2,4f8.5)
 
             print *,"--------------"            

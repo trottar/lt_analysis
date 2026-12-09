@@ -15,6 +15,9 @@
 # getPathDict.py calling os.getlogin() on worker nodes.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${SCRIPT_DIR}"
+# Validate inherited selected controls before any mutable launcher operation.
+PYTHONPATH="${REPO_ROOT}/src/utility${PYTHONPATH:+:${PYTHONPATH}}" python3 -B -c \
+    'import sys; from background_config import resolve_joint_d_selection, validate_joint_d_launch_arguments; resolve_joint_d_selection(); validate_joint_d_launch_arguments(sys.argv[1:])' "$@" || exit 1
 LTSEP_FIELDS_SCRIPT="${REPO_ROOT}/farm_env/print_ltsep_path_fields.py"
 if [[ ! -f "${LTSEP_FIELDS_SCRIPT}" ]]; then
     REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -180,6 +183,15 @@ Q2=${Q2//p/.}
 W=${W//p/.}
 
 cd "${LTANAPATH}/src/"
+if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then
+    python3 average_kinematics.py "${ParticleType}" "${POL}" "${Q2}" "${W}" "${LOEPS}" "${HIEPS}" || exit 1
+    python3 average_ratios.py "${ParticleType}" "${POL}" "${Q2}" "${W}" "${LOEPS}" "${HIEPS}" || exit 1
+    gfortran -o calc_xsect calc_xsect.f || exit 1
+    python3 calc_xsect.py "${ParticleType}" "${POL}" "${Q2}" "${W}" "${LOEPS}" "${HIEPS}" || exit 1
+    cd "${LTANAPATH}/src/models/" || exit 1
+    python3 lt_2D_fit.py "${ParticleType}" "${POL}" "${Q2//./p}" "${W//./p}" "${LOEPS}" "${HIEPS}" || exit 1
+    exit 0
+fi
 echo
 echo "Compiling average_kinematics.f..."
 eval "gfortran -o average_kinematics average_kinematics.f"

@@ -242,6 +242,164 @@ ANALYSIS_TEST_SETTING_KEYS = frozenset({("0p5", "2p40")})
 ANALYSIS_RUNTIME_CONFIG_SENTINEL = "__CONFIG__"
 
 
+def resolve_joint_d_selection(inp_dict=None, *, environ=None):
+    """Default-off selector; inherited by the ordinary launcher and consumers.
+
+    LT_ANALYSIS_ESTIMATOR=joint_d selects the simultaneous estimator.
+    LT_ANALYSIS_JOINT_D_PROFILE is native or colleague_q4p4. Missing optional
+    controls preserve legacy config hashes and argv behavior exactly.
+    """
+    env = os.environ if environ is None else environ
+    supplied = (inp_dict or {}).get("joint_d_selection")
+    if supplied is None:
+        estimator = env.get("LT_ANALYSIS_ESTIMATOR", "legacy")
+        profile = env.get("LT_ANALYSIS_JOINT_D_PROFILE", "native")
+        draws = env.get("LT_ANALYSIS_JOINT_D_DRAWS", "128")
+        seed = env.get("LT_ANALYSIS_JOINT_D_SEED", "202612040701")
+    else:
+        estimator = supplied.get("estimator")
+        profile = supplied.get("profile")
+        draws = supplied.get("draws")
+        seed = supplied.get("seed")
+    if estimator not in ("legacy", "joint_d") or profile not in ("native", "colleague_q4p4"):
+        raise ValueError("unsupported Joint D estimator/profile selection")
+    try:
+        count, stream = int(draws), int(seed)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("invalid Joint D draw count/seed") from exc
+    if str(count) != str(draws) or str(stream) != str(seed) or count < 2 or stream < 0:
+        raise ValueError("invalid Joint D draw count/seed")
+    if estimator == "legacy" and profile != "native":
+        raise ValueError("colleague profile requires explicitly selected Joint D")
+    if estimator == "legacy" and supplied is None and any(
+            key in env for key in ("LT_ANALYSIS_JOINT_D_DRAWS", "LT_ANALYSIS_JOINT_D_SEED")):
+        raise ValueError("Joint D controls require explicitly selected estimator")
+    result=dict(estimator=estimator, profile=profile, draws=count, seed=stream)
+    if estimator=="joint_d":
+        aliases={"traditional":"traditional","standard":"traditional","plain":"traditional",
+                 "cauchy":"cauchy","hard":"cauchy","bounded":"cauchy","physical":"cauchy"}
+        requested=(supplied or {}).get("rosenbluth_mode",env.get("LT_ROSENBLUTH_MODE","traditional"))
+        mode=aliases.get(str(requested).strip().lower())
+        if mode is None: raise ValueError("unsupported selected Rosenbluth parameterization")
+        result["rosenbluth_mode"]=mode
+    return result
+
+
+
+def validate_joint_d_launch_arguments(arguments, *, environ=None):
+    """Selected unsupported kinematics stop before launcher clean/link writes."""
+    selection=resolve_joint_d_selection(environ=environ)
+    if selection["estimator"]=="joint_d":
+        positional=[str(value) for value in arguments if not str(value).startswith("-")]
+        if positional[:2]!=["4p4","2p74"]:
+            raise ValueError("Joint D launcher requires explicit Q4p4 W2p74 before destructive setup")
+    return selection
+
+
+def joint_d_colleague_configuration(inp_dict, phi_setting):
+    """Authenticated scientific projection; no private custody paths in source."""
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2]/"input/kaon/joint_d_q4p4_colleague_profile.json"
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    epsilon = str(inp_dict["EPSSET"]).lower().removesuffix("e")+"e"
+    key = str(phi_setting).lower()+"_"+epsilon
+    row = profile["settings"].get(key)
+    if profile.get("schema") != "joint_d_q4p4_colleague_profile/v1" or row is None:
+        raise ValueError("Joint D colleague configuration/setting unavailable: "+key)
+    scientific = row["scientific_configuration"]
+    if scientific["analysis"]["mm_cut"]!=profile["common_mm_configuration"]["mm_cut"]:
+        raise ValueError("Joint D colleague/common-MM configuration mismatch")
+    encoded = json.dumps(scientific,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    if hashlib.sha256(encoded).hexdigest() != row["scientific_projection_sha256"]:
+        raise ValueError("Joint D colleague scientific projection hash mismatch")
+    if (profile["t_edges"] != [.4,.58,.75,.9] or profile["phi_edges"] != list(range(-180,181,45))
+            or len(scientific["analysis"]["hgcer_hole"]) != 360):
+        raise ValueError("Joint D colleague grid/polygon mismatch")
+    return row
+
+
+def joint_d_profile_shifts(preparation, inp_dict, phi_setting):
+    """Bind the existing coordinate owner to the released selected shifts."""
+    selection=resolve_joint_d_selection(inp_dict)
+    if selection["estimator"]!="joint_d" or selection["profile"]!="colleague_q4p4":
+        return preparation
+    if not isinstance(preparation,dict) or preparation.get("mm_shift") is None:
+        return preparation
+    row=joint_d_colleague_configuration(inp_dict,phi_setting)
+    result=deepcopy(preparation)
+    for name in ("mm_shift","t_shift"):
+        result[name]=dict(shift=float(row["scientific_configuration"]["analysis"][name]),
+            source="authenticated_colleague_configuration",
+            scientific_projection_sha256=row["scientific_projection_sha256"],
+            native_shift_preparation="separate diagnostic; not selected coordinate authority")
+    return result
+
+
+def joint_d_hgcer_cut(inp_dict, phi_setting, ordinary_cut):
+    """Same outside-hole sense/coordinates, exact released selected polygon."""
+    selection=resolve_joint_d_selection(inp_dict)
+    if selection["estimator"] != "joint_d" or selection["profile"] != "colleague_q4p4":
+        return ordinary_cut
+    row=joint_d_colleague_configuration(inp_dict,phi_setting)
+    from ROOT import TCutG
+    vertices=row["scientific_configuration"]["analysis"]["hgcer_hole"]
+    cut=TCutG("joint_d_colleague_"+str(phi_setting)+str(inp_dict["EPSSET"]),len(vertices))
+    for index,(x,y) in enumerate(vertices): cut.SetPoint(index,float(x),float(y))
+    return cut
+
+
+def validate_joint_d_colleague_inputs(inp_dict, phi_setting, sources):
+    """Bind external upstream-selection proof to actual classified input bytes.
+
+    These receipts cannot recover rejected events. Missing proof stops only the
+    colleague operation; native/detached admissions are not promoted by it.
+    """
+    row=joint_d_colleague_configuration(inp_dict,phi_setting)
+    role="{}_{}".format(str(phi_setting).upper(),str(inp_dict["EPSSET"]).upper().removesuffix("E"))
+    variable="LT_JOINT_D_COLLEAGUE_"+role+"_SELECTION"
+    name=os.environ.get(variable)
+    if not name: raise ValueError("Joint D colleague upstream selection evidence unavailable: "+variable)
+    from pathlib import Path
+    evidence=json.loads(Path(name).read_text(encoding="utf-8"))
+    active_runs=(inp_dict.get("runNum"+str(phi_setting)) or "").split()
+    if sorted(map(int,active_runs))!=sorted(row["scientific_configuration"]["data_runs"]):
+        raise ValueError("Joint D colleague actual data run membership differs from released configuration")
+    declared=row["scientific_configuration"]["analysis"]
+    actual_polygon=sorted(tuple(map(float,point)) for point in inp_dict.get("poly_points",[]))
+    original_polygon=sorted(tuple(map(float,point)) for point in declared["diamond_vertices"])
+    if inp_dict.get("cut_mode")!="poly" or actual_polygon!=original_polygon:
+        raise ValueError("Joint D colleague existing diamond/preselected population differs; common upstream evidence required")
+    if [float(inp_dict.get("mm_min",float("nan"))),float(inp_dict.get("mm_max",float("nan")))]!=declared["mm_cut"]:
+        raise ValueError("Joint D colleague declared MM selection differs")
+    expected=dict(schema="joint_d_colleague_upstream_selection/v1",
+        scientific_projection_sha256=row["scientific_projection_sha256"],
+        scientific_configuration=row["scientific_configuration"],
+        raw_mm_field="MM",raw_t_expression="-MandelT",
+        hgcer_coordinates=["P_hgcer_xAtCer","P_hgcer_yAtCer"],
+        hgcer_sense="outside",hgcer_endpoint_rule="ROOT.TCutG.IsInside",
+        rejected_event_recoverability="original upstream population retained")
+    for key,value in expected.items():
+        if evidence.get(key)!=value: raise ValueError("Joint D colleague upstream selection mismatch: "+key)
+    if set(evidence.get("classified_sources",{}))!=set(sources):
+        raise ValueError("Joint D colleague upstream classified source inventory mismatch")
+    for key,name in sources.items():
+        h=hashlib.sha256()
+        with open(name,"rb") as stream:
+            for block in iter(lambda:stream.read(1024*1024),b""): h.update(block)
+        if evidence["classified_sources"][key]!=h.hexdigest():
+            raise ValueError("Joint D colleague upstream source hash mismatch: "+key)
+    # Evidence owner and retained source/configuration records are mandatory,
+    # and bound by bytes; a caller-supplied success boolean is insufficient.
+    records=evidence.get("owner_records",{})
+    if not records: raise ValueError("Joint D colleague original upstream owner records missing")
+    for name,digest in records.items():
+        if hashlib.sha256(Path(name).read_bytes()).hexdigest()!=digest:
+            raise ValueError("Joint D colleague upstream owner record hash mismatch")
+    return dict(evidence_sha256=hashlib.sha256(Path(os.environ[variable]).read_bytes()).hexdigest(),
+                scientific_projection_sha256=row["scientific_projection_sha256"],
+                status="source-bound external selection declaration; scientific comparability review pending")
+
+
 def resolve_analysis_runtime_config(q2, w, *, allow_test_setting=True):
     """Return the single authoritative runtime configuration for ``Q2,W``.
 
@@ -264,6 +422,14 @@ def resolve_analysis_runtime_config(q2, w, *, allow_test_setting=True):
                 key[0], key[1]
             )
         )
+    selection = resolve_joint_d_selection()
+    if selection["estimator"] == "joint_d":
+        if key != ("4p4", "2p74"):
+            raise ValueError("Joint D runtime profile only supports Q4p4W2p74")
+        resolved["joint_d_selection"] = selection
+        resolved["auto_rebin_phi"] = False
+        if selection["profile"] == "colleague_q4p4":
+            resolved["num_phi_bins"] = 8
     resolved.update({"Q2": key[0], "W": key[1], "source": source})
     serialized = json.dumps(resolved, sort_keys=True, separators=(",", ":"), allow_nan=False)
     resolved["config_hash"] = hashlib.sha256(serialized.encode("utf-8")).hexdigest()

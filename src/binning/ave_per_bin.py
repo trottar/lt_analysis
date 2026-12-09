@@ -1883,6 +1883,10 @@ def bin_data(
     
 def calculate_ave_data(kinematic_types, hist, t_bins, phi_bins, inpDict):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"] == "joint_d":
+        return _joint_d_selected_kinematic_averages(kinematic_types,hist,t_bins,phi_bins,inpDict)
+
     tree_data, tree_dummy = hist["InFile_DATA"], hist["InFile_DUMMY"]
     nWindows, phi_setting = hist["nWindows"], hist["phi_setting"]
 
@@ -2341,6 +2345,10 @@ def ave_per_bin_simc(histlist, inpDict, iteration=False):
 
 def grab_ave_data(histlist, inpDict):
 
+    from background_config import resolve_joint_d_selection
+    if resolve_joint_d_selection(inpDict)["estimator"]=="joint_d":
+        return ave_per_bin_data(histlist,inpDict)
+
     OutFilename = inpDict["OutFilename"]    
     
     NumtBins = inpDict["NumtBins"]
@@ -2469,3 +2477,56 @@ def grab_ave_data(histlist, inpDict):
             aveDict[hist["phi_setting"]][kin_type] = binned_dict[kin_type]
                 
     return {"binned_DATA" : aveDict}
+
+
+def _joint_d_selected_kinematic_averages(kinematic_types,hist,t_bins,phi_bins,inp_dict):
+    """Established t-integrated 100-bin signed moments on selected coefficients.
+
+    Consume each coherent model's frozen final event coefficients and the same
+    nominal retained support. No legacy parents, refits, fallback or clipping.
+    Undefined signed normalization/SEM remains explicit and cannot feed extraction.
+    """
+    from frozen_manifest import load_joint_d_iteration_zero
+    receipt=hist.get("joint_d_payload_receipt")
+    if not receipt: raise ValueError("Joint D selected average payload missing")
+    metadata,arrays=load_joint_d_iteration_zero(receipt["path"],
+        expected_sha256=receipt["sha256"],selection_fingerprint=receipt["selection_fingerprint"])
+    if metadata.get("estimator")!="joint_d": raise ValueError("selected average estimator mismatch")
+    limits={"Q2":("Q2min","Q2max"),"W":("Wmin","Wmax"),
+            "t":("tmin","tmax"),"epsilon":("Epsmin","Epsmax")}
+    family={}
+    for model in metadata["models"]:
+        result={name:{} for name in kinematic_types}
+        for ti in range(len(t_bins)-1):
+            weight=arrays[f"t{ti}_kinematic_weight_{model}"]
+            phi=arrays[f"t{ti}_kinematic_phi"]
+            retained=np.flatnonzero(arrays[f"t{ti}_mask"][:-1])
+            selected=np.isin(phi,retained)
+            for name in kinematic_types:
+                low,high=(float(inp_dict[key]) for key in limits[name])
+                edges=np.linspace(low,high,101);centres=(edges[:-1]+edges[1:])/2
+                values=arrays[f"t{ti}_kinematic_{name}"]
+                if values.shape!=weight.shape or phi.shape!=weight.shape:
+                    raise ValueError("selected average population/weight geometry mismatch")
+                valid=bool(np.isfinite(weight[selected]).all() and np.isfinite(values[selected]).all())
+                use=selected&np.isfinite(weight)&np.isfinite(values)&(values<high)
+                content=np.histogram(values[use],bins=edges,weights=weight[use])[0]
+                total=float(content.sum());mean=error=None;reason=None
+                if not valid or not np.isfinite(total) or total==0:
+                    reason="undefined signed-moment normalization/support"
+                else:
+                    mean=float(np.sum(content*centres)/total)
+                    variance=float(np.sum(content*(centres-mean)**2)/total)
+                    if total>0 and np.isfinite(variance) and variance>=0:
+                        error=float(np.sqrt(variance)/np.sqrt(total))
+                    else: reason="undefined signed-moment SEM"
+                for j in range(len(phi_bins)-1):
+                    result[name][(ti,j)]={name+"_ave":mean,name+"_ave_err":error,
+                        "available":bool(mean is not None and error is not None),"reason":reason,
+                        "estimator":"joint_d","model":model,
+                        "selection_fingerprint":metadata["selection_fingerprint"],
+                        "signed_normal_bin_sum":total,"retained":bool(arrays[f"t{ti}_mask"][j])}
+        family[model]=result
+    hist["joint_d_selected_kinematic_models"]=family
+    hist["joint_d_selected_kinematic_averages"]=family["nominal_1.0"]
+    return family["nominal_1.0"]
