@@ -27,7 +27,205 @@ permission to postpone integration again. Reuse their completed kernels and
 repaired producers; this contract expressly owns the previously frozen caller,
 statistical, persistence and consumer interfaces needed for the requested run.
 
-## December 9 operational correction (user-authorized amendment)
+## December 17 immediate infrastructure correction (binding user amendment)
+
+**ACTIVE — one corrective implementation in this existing task.** Live `test`
+and the designated detached development checkout were observed at
+`fb7819bc28e6b5232c9674dc19eccd49daedd634`. The user reports all required skims
+staged to cache and the latest Right/high effective-charge invocation stopped at
+`background_config.py:432 -> _joint_d_merged_run_metadata:417`, with
+`ValueError: Joint D data merged tree inventory mismatch: Uncut_Kaon_Events`.
+The check introduced by the integration has three failure conditions (missing
+ROOT object, missing recorded entry field, unequal current/recorded entries).
+The traceback does not distinguish these conditions. The prior autosave
+explanation was speculation. There is no established defect in the original
+merge. The corrective request and assistant accountability are recorded in the
+[December 17 incident](../investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-17-infrastructure-restoration-and-integration-accountability).
+
+This amendment supersedes all earlier permission to change merging, produce
+classified trees at merge time, require custom ROOT markers or bind charge by
+updating a merged file. Source review of the published implementation is not
+runtime acceptance. Resume the same scientific NEXT. GPT-6.2 High for the
+bounded implementation; Extra High for the independent actual-diff review if
+source routing or event-identity issues warrant it. No new contract or phase.
+
+### Exact restoration and minimal operational scope
+
+1. `src/setup/mergeRootFiles.py` must be byte-identical to the Git blob
+   `3d5b3deea918cc96819df584ee8d378f05a2b43b` at
+   `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`. The handoff has already restored
+   these exact bytes locally. Retain and independently verify them. No further
+   edits, extensions, wrappers implementing another merger, replay changes,
+   ROOT file schema changes, or alterations to the original staging logic.
+   The restored merge alone is not runnable with the old validators; finish the
+   entire correction before independent review or publication.
+2. Remove `_joint_d_merged_run_metadata`, `bind_joint_d_effective_charge`,
+   `validate_joint_d_charge_binding` and their mandatory `joint_d_merged_runs`
+   ROOT-marker dependency, plus the analogous `joint_d_colleague_selection`
+   marker prerequisite at `validate_joint_d_colleague_inputs`. Remove all
+   launcher/prepass/subtraction call sites or replace them only with direct
+   existing-input checks at the owners. No TFile UPDATE or persistence into
+   ordinary merged ROOT inputs for Joint D validation. The same key may remain
+   as a regular in-memory analysis summary only if a genuine consumer needs it;
+   it must describe actually applied selections and must never gate ordinary
+   ROOT files. Do not manufacture either old marker in a fixture.
+3. Use original `mergeRootFiles.py` with its ordinary arguments, existing run
+   lists, cache/path handling and data/dummy/pion tree names. Keep the existing
+   launcher dispatch, including separate `merge_requested` versus explicit
+   `c_flag`, only where a fresh isolated worktree requires ordinary combining.
+   Preserve ordinary reuse/CLI behavior. The extra physical-pion combine is
+   permissible only when the existing subtraction owner requires those actual
+   controls in the isolated output; invoke the unchanged merger normally, no
+   substitute merge, replay, or control classification. Existing merged inputs
+   without custom keys remain admissible on demonstrated appropriate support.
+4. Keep `getRunNumbers.py`'s ordinary reader/format, configured lists and the
+   selected released cohort (only data/dummy runs actually requested). The
+   present selected list filter is a minimal caller-interface change; retain
+   it if needed for correct cohort selection, with explicit propagation of
+   missing mandatory run/list errors rather than empty arrays. Its ordinary
+   behavior is frozen. Trace `grab_runs` status handling at each real caller;
+   a legitimately absent Right/low setting must remain absent, while losing a
+   required setting/run must fail. Inspect actual required kaon and physical
+   pion data/dummy input roles. Preserve the existing effective charge owner
+   `findEffectiveCharge.py`, `calcTotalEffectiveCharge.py`, `get_eff_charge.py`,
+   efficiencies, target/luminosity factors and normalizations unchanged. The
+   seven-line charge result can be checked directly, before summation, against
+   the actual requested run IDs for data AND dummy and finite aligned columns.
+   This check should be small and independent of ROOT files. The charge owner
+   can skip runs (and mutates RUNLIST while iterating); detect a real mismatch
+   without rewriting the owner or its arithmetic. Verify ordinary merge
+   contributor support from actual scoped existing inputs/outputs or ordinary
+   merge diagnostics, only for trees and roles consumed. Original merge can
+   omit an empty tree/run; zero events from an eligible charged run are valid,
+   distinguish zero from missing/unreadable source, and do not require all
+   historical tree keys, nonzero per-run entries, or identical per-tree run
+   lists. If checking stored TChains, inspect actual chain file members and
+   resolved underlying inputs, not an assumed serialization/entry-count
+   equality across reopen. Ordinary error logs deduplicate run lines; do not
+   assume they establish per-tree membership. If actual membership cannot be
+   established, report exactly what is missing; no sidecar or invented record.
+5. Apply authenticated colleague run/geometry/timing/PID/RF/polygon/shift and
+   HGCer configuration at the existing `main.py`, `rand_sub.py` and
+   `apply_cuts.py` analysis/cut owners. Preserve source/entry identity and
+   signed weights. Reuse the current profile and existing cut expression where
+   appropriate. If a released selection can broaden the original classified
+   skim, consume the *existing* `Uncut_Kaon_Events` at the analysis owner, select
+   the applicable prompt/random noRF and RF subsets in memory/read-only, and
+   use the same selected populations in canonical prepass, subtraction and
+   parent handoff. Never filter a previously narrower classified tree and
+   assert complete recovery. Do not copy/replace/rewrite merged trees or create
+   an alternate ROOT merger. Original source/tree/entry keys (for TChain, trace
+   global index to actual physical file/tree/local entry) must survive selected
+   views, RF lookup, all projections and U3/U5 reuse. A filtered view's ordinal
+   is not original event identity. Ensure existing tree iteration/GetEntry and
+   prepared-record consumers refer to the same physical events. If needed only
+   for a selected predicate or explicit source/entry mapping, narrow edits to
+   the existing preparation owner in `proton_contamination_weights.py` and
+   runtime parent source binding in `pion_t_bin_parents.py` are authorized; do
+   not change their estimator/weight/support mathematics. If an indispensable
+   original field or truly uncut input is absent, stop with its exact field,
+   setting and affected role. No speculative reconstruction or raw retrieval.
+   Preserve low-epsilon noRF proton cleaning followed by RF membership; do not
+   apply RF early or reapply a different RF predicate. High epsilon retains
+   its existing no-proton-RF behavior. Preserve physical-pion classification,
+   its own accidental scale, nominal subtraction ordering and normalization.
+6. Adjacent source review: main currently installs Center's released profile
+   before looping over all settings (`main.py:508-565`); `shift_prep.py:119`
+   calls `set_val` on that shared input and uses the native HGCer hole. Runtime
+   selected shift values are then overwritten from the profile. Use the actual
+   setting's configuration at each analysis call, including templates and any
+   necessary diagnostics. The selected released shifts can be consumed from
+   their authenticated owner without requiring an unrelated native refit;
+   retain existing file availability checks and ordinary shift machinery. An
+   absent Right/low must not try to load a nonexistent profile row. Narrow
+   selected-coordinate caller fixes in `shift_prep.py` permitted if required.
+   Avoid requiring missing legacy presentation artifacts on the selected route;
+   keep existing plots/owner/iteration logic where compatible. Do not make
+   generator files, output tree counters or unrelated legacy diagnostic gates
+   new prerequisites. No broad rewriting of extraction or cache machinery.
+
+### Audit scope and frozen ownership
+
+The complete integration diff from `29c60d860749b0b3e1e3a82a5a9d5c6dcc15a961`
+to `fb7819bc28e6b5232c9674dc19eccd49daedd634` changes 40 paths (17 in the
+December 9 operational commit). The audit groups every changed path below.
+Only input integration and its direct callers are reopened. This is an
+interface/removal audit, not a new fit or numerical review.
+
+| Area / changed paths | Disposition |
+| --- | --- |
+| `src/setup/mergeRootFiles.py` | Restore exact blob; freeze. |
+| `run_Prod_Analysis.sh`, `src/setup/getRunNumbers.py` | Existing staging/combining, run lists, charge; remove marker binding and unnecessary routing; preserve actual CLI and selection requirements. |
+| `src/main.py`, `src/cuts/apply_cuts.py`, `src/cuts/rand_sub.py`, `src/utility/background_config.py` | Minimal selected input routing/cuts; eliminate marker-dependent validation, use per-setting profile and shared analysis selection source. |
+| `src/utility/pion_component_shapes.py`, `src/cuts/pion_t_bin_parents.py`, `input/kaon/joint_d_q4p4_colleague_profile.json` | Preserve authenticated Sigma and colleague configuration, current moment closure and signed inputs. Only source selection/identity adaptation when needed; retain profile bytes. |
+| `src/cuts/joint_d_statistics.py`, `src/cuts/pion_component_subtraction.py`, `src/binning/calculate_yield.py`, `src/binning/ave_per_bin.py`, `src/binning/calculate_ratio.py`, `src/binning/find_bins.py`, `src/utility/shared_canonical_binning_preflight.py` | Existing selected fit/draw/application/averages and native/colleague grids; freeze numerical algorithms and output contracts. |
+| `src/binning/xsect_support.py`, `src/utility/frozen_manifest.py`, `src/main_iter.py`, `src/main_auto.py`, `src/utility/correction_ledger.py`, `src/utility/write_final_analysis_summary.py` | Preserve selected iteration-zero payload and normal source-bound reuse; keep existing default behavior. Review actual reader/owner compatibility, no new gate or refit; edit only if a directly demonstrated interface dependency on removed metadata requires it. |
+| `run_xsect.sh`, `src/physics_lists.py`, `src/average_kinematics.py`, `src/average_ratios.py`, `src/calc_xsect.py`, `src/calc_xsect.f`, `src/models/lt_2D_fit.py` | Preserve coherent response and covariance through existing selected extraction; no physical model/fit rewrite. |
+| `testing/run_joint_d_production_gate.py`, `testing/joint_d_production_bundle_profile.json`, `testing/test_joint_d_production_integration.py`, `testing/test_joint_d_candidate_producer.py`, `testing/test_joint_d_extraction_covariance.py`, `testing/test_joint_d_statistics.py` | Reuse existing owner/collector and relevant focused tests; remove obsolete marker-only and replacement-merge fixtures; unchanged authenticated numerical regressions/evidence remain. |
+| `docs/memory/CURRENT.md`, `docs/memory/manifest.json`, this contract, `docs/memory/phases/event-population-authority-2026-11-16.md` | Existing scope/status only; do not turn source checks into runtime acceptance. |
+
+Read-only checks of adjacent machinery are expected; the above inventory is not
+permission to edit everything in it. Source edit ceiling for this repair is the
+restored merge (already done), launcher/run-list/config/cut/main/prepass owners,
+`shift_prep.py` and `proton_contamination_weights.py` only for the specific
+selected-source/coordinate interfaces identified above, selected parent identity
+binding if needed, `testing/test_joint_d_production_integration.py` and the
+existing Joint D owner/profile only if removal changes their actual interface.
+Any other edit needs a demonstrated direct dependency and explicit user scope.
+Memory ceiling extends only to CURRENT, this contract, manifest, existing
+event-population phase, MEMORY, USER and the December 17 accountability record.
+
+### Required evidence and acceptance before another farm run
+
+- Prove the exact original Git blob/hash, unchanged merger/replay/charge/
+  efficiency/normalization/fit/uncertainty/extraction kernel bytes and the
+  cumulative actual diff from this correction's `fb7819bc` baseline, preserving
+  the handoff's already-edited bytes and unrelated local/index state. List every
+  changed file and any specifically necessary interface-only change.
+- Reproduce the supplied traceback on the old validator if possible with a
+  representative ordinary ROOT input fixture; label a simulated missing key or
+  mismatched counter as a fixture, not a causal diagnosis of the farm. A valid
+  existing merged file with no custom markers (including ordinary stored
+  TChains, legitimate empty source tree/role where supported) must be accepted.
+  Demonstrate no ROOT UPDATE/write and no marker requirement by testing actual
+  selected prepass and subtraction input callers. Genuine missing required
+  file/tree/field/run, corrupt input, or missing/extra/duplicate data or dummy
+  charge contributor must fail with the precise affected role before numerical
+  use; same run IDs with a skipped charge column must also fail. Test supported
+  zero-event charged runs separately. No universal fail-closed validator.
+- Exercise real caller arguments and current ordinary merge interface for the
+  isolated owner with stdin closed, native and colleague profiles, explicit
+  `-c`, debug and unchanged legacy dispatch. Preserve both epsilon prepasses
+  and normal Right/low absence. Check rejected run-list/charge inputs cannot
+  become silent missing settings or a smaller denominator. Verify actual
+  original merge inputs and original selected cohort; no alternate merger.
+- Use representative original skim schema/ordinary input ROOT files if locally
+  available, or honestly labeled IO fixtures when ROOT is absent. Witness both
+  an event rejected by old classification but valid under the released cut and
+  an event receiving proton weight before RF rejection, prompt/random/data/dummy
+  support and consistent prepass/full-analysis original event IDs, original
+  physical-pion scale, per-setting profile/coordinates and all five settings.
+  Verify selected parent counts/signed Sumw2 closure and exact identity mapping
+  across tree/file boundaries and selected views. No new science or detached
+  model work. Reuse the accepted benchmark receipts and prove unchanged kernels;
+  rerun targeted selection/routing/default/iteration/extraction regressions
+  affected by the correction; no repeated full 128-draw study.
+- Return one complete verified review ZIP/diff with exact changed bytes,
+  tests/logs/limits, manifest and ordinary memory health. Independent actual-diff
+  review and push-state synchronization must see the exact restored blob and
+  complete downstream repair. No commit, push or farm run by Codex. ROOT/full
+  main/compiled Fortran and farm runtime are unverified until applicable direct
+  evidence. After user publication and independent synchronization, use only the
+  existing user-run `testing/run_joint_d_production_gate.py` -> ordinary
+  `run_Prod_Analysis.sh` -> selected outputs/checker/collector, using the already
+  staged inputs and genuine Sigma. No auxiliary validation campaign, no new
+  raw retrieval/regeneration. Return the first actual failure, or complete
+  producer-owned yields/uncertainties and extraction evidence. First scientific
+  comparison remains matched setting/t/phi yields, absolute and fractional
+  U3/U5 uncertainties and separate W01/W11/L27 responses versus colleague, with
+  support/normalization limitations explicit.
+
+## December 9 operational correction (historical; superseded where conflicting)
 
 Correction baseline: `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`.
 Complete the existing ordinary launcher route; no replacement contract, detached

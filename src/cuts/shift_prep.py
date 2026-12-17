@@ -290,6 +290,10 @@ def get_shift_theta_and_beam(phi_setting, inpDict):
 
 
 def shift_prep(phi_setting, inpDict):
+    from background_config import joint_d_profile_shifts, resolve_joint_d_selection
+
+    selection = resolve_joint_d_selection(inpDict)
+    selected = selection["estimator"] == "joint_d"
     particle_type = inpDict["ParticleType"]
     q2 = _to_float(inpDict["Q2"])
     w = _to_float(inpDict["W"])
@@ -307,6 +311,8 @@ def shift_prep(phi_setting, inpDict):
         inpDict["InDATAFilename"],
     )
     if not os.path.exists(data_filename):
+        if selected:
+            raise FileNotFoundError(f"Joint D {phi_setting}/{inpDict['EPSSET']}: data file missing: {data_filename}")
         return {
             "phi_setting": phi_setting,
             "mm_shift": None,
@@ -327,13 +333,20 @@ def shift_prep(phi_setting, inpDict):
         phi_setting.lower(),
         inpDict["EPSSET"],
     )
+    if selected and not os.path.exists(dummy_filename):
+        raise FileNotFoundError(f"Joint D {phi_setting}/{inpDict['EPSSET']}: dummy file missing: {dummy_filename}")
     if not os.path.exists(simc_filename):
+        if selected:
+            raise FileNotFoundError(f"Joint D {phi_setting}/{inpDict['EPSSET']}: archived SIMC file missing: {simc_filename}")
         return {
             "phi_setting": phi_setting,
             "mm_shift": None,
             "t_shift": None,
             "artifacts": {},
         }
+
+    if selection["profile"] == "colleague_q4p4":
+        return dict(phi_setting=phi_setting, artifacts={}, **joint_d_profile_shifts(inpDict, phi_setting))
 
     data_mm_hist, data_t_hist = _build_cut_data_hists(
         phi_setting,
@@ -456,14 +469,15 @@ def shift_prep(phi_setting, inpDict):
         hist_title="Shift-prep shifted MM",
     )
 
-    _apply_shift_branches(
-        particle_type,
-        inpDict["EPSSET"],
-        data_filename,
-        dummy_filename,
-        mm_shift,
-        t_shift_entry.get("shift"),
-    )
+    if not selected:
+        _apply_shift_branches(
+            particle_type,
+            inpDict["EPSSET"],
+            data_filename,
+            dummy_filename,
+            mm_shift,
+            t_shift_entry.get("shift"),
+        )
 
     _write_shift_prep_root(
         output_root,

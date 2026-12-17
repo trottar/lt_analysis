@@ -433,3 +433,86 @@ def apply_simc_cuts(evt, mm_min=0.7, mm_max=1.5):
 
 def apply_simc_sub_cuts(evt, mm_min=0.7, mm_max=1.5):
     return _compute_simc_cut_state(evt, mm_min, mm_max)[1]
+
+
+class SelectedSkimEntries:
+    """Read-only entry selection over one ordinary skim chain."""
+
+    def __init__(self, tree, original_entries, label):
+        self.tree = tree
+        self.original_entries = tuple(original_entries)
+        self.label = label
+
+    def GetEntries(self):
+        return len(self.original_entries)
+
+    def GetName(self):
+        return str(self.tree.GetName()) if self.tree is not None else self.label
+
+    def GetBranch(self, name):
+        return self.tree.GetBranch(name) if self.tree is not None else None
+
+    def GetEntry(self, original_entry):
+        return self.tree.GetEntry(original_entry)
+
+    def __getattr__(self, name):
+        return getattr(self.tree, name)
+
+    def iter_original_entries(self):
+        for entry in self.original_entries:
+            if self.GetEntry(entry) <= 0:
+                raise ValueError(f"{self.label}: unreadable original chain entry {entry}")
+            yield entry, self.tree
+
+    def __iter__(self):
+        for _, event in self.iter_original_entries():
+            yield event
+
+
+def select_joint_d_colleague_skim(tree, configuration, label, *, apply_rf):
+    """Build prompt/random views from uncut entries, including RF references."""
+    from ROOT import TTreeFormula
+    from background_config import joint_d_colleague_tree_expression
+
+    keys = [(kind, "noRF") for kind in ("prompt", "random")]
+    if apply_rf:
+        keys += [(kind, "RF") for kind in ("prompt", "random")]
+    entries = {key: [] for key in keys}
+    if tree.GetEntries():
+        if tree.LoadTree(0) < 0:
+            raise ValueError(f"{label}: cannot load Uncut_Kaon_Events")
+        branches = {str(branch.GetName()) for branch in tree.GetListOfBranches()}
+        formulas = {}
+        for kind, state in keys:
+            expression = joint_d_colleague_tree_expression(configuration, kind, branches, rf_state=state)
+            formula = TTreeFormula(f"joint_d_{kind}_{state}", expression, tree)
+            if formula.GetNdim() <= 0:
+                raise ValueError(f"{label}: invalid {kind} {state} skim expression")
+            formulas[kind, state] = formula
+        previous_tree_number = None
+        for entry in range(tree.GetEntries()):
+            if tree.LoadTree(entry) < 0:
+                raise ValueError(f"{label}: cannot load original uncut chain entry {entry}")
+            tree_number = tree.GetTreeNumber()
+            if tree_number != previous_tree_number:
+                for formula in formulas.values():
+                    formula.UpdateFormulaLeaves()
+                previous_tree_number = tree_number
+            for key, formula in formulas.items():
+                if bool(formula.EvalInstance()):
+                    entries[key].append(entry)
+    return {key: SelectedSkimEntries(tree, indices, label) for key, indices in entries.items()}
+
+
+def original_skim_entry(tree, entry):
+    """Resolve a chain index to its physical file, tree name and local entry."""
+    if hasattr(tree, "LoadTree"):
+        local_entry = int(tree.LoadTree(entry))
+        physical_tree = tree.GetTree() if hasattr(tree, "GetTree") else tree
+    else:
+        local_entry = int(entry)
+        physical_tree = tree
+    source = tree.GetCurrentFile()
+    if local_entry < 0 or not source or not physical_tree:
+        raise ValueError(f"Joint D original event identity unavailable for {tree.GetName()} entry {entry}")
+    return str(source.GetName()), str(physical_tree.GetName()), local_entry

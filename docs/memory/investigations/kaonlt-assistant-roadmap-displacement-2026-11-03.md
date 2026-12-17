@@ -701,3 +701,31 @@ This correction applies the existing alarm and Work ownership through the
 governing records. Its demonstrated actions are the direct memory edit,
 live actual-diff audit, manifest and memory checks, and packaged receipt.
 The correction ends at independent review.
+
+## December 17 infrastructure restoration and integration accountability
+
+The user explicitly identifies unnecessary modification of the mature merge
+routine as an assistant integration-design and review error. The December 9
+local fixtures and assistant review failed to expose the new metadata-dependent
+check on a real ordinary input. The subsequent published commit was observed at
+`fb7819bc28e6b5232c9674dc19eccd49daedd634`; the user's farm traceback reached
+Right/high `bind_joint_d_effective_charge` (`background_config.py:432`) and
+failed `_joint_d_merged_run_metadata:417` with `Joint D data merged tree inventory
+mismatch: Uncut_Kaon_Events`. It checks object presence and metadata entry counts.
+The traceback does not establish which operand differed or why. ROOT autosave
+was speculative, not established. No evidence shows the original merge is defective.
+
+The user reports all required skims staged. Original merge identity independently
+verified at `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`, blob
+`3d5b3deea918cc96819df584ee8d378f05a2b43b`. The user requires exact restoration,
+no further merge or replay changes, no artificial custom metadata prerequisite,
+and a narrow correction in existing run, charge and analysis/cut owners. This
+supersedes the December 9 design. Preserve genuine Sigma, Joint D/W03/F120,
+U3/U5 and signed model responses, existing subtraction and extraction. No new
+scientific investigation, simulation, or validation framework. Responsibility
+for the design and review error belongs to the assistant, not the user or farm.
+The existing [contract amendment](../phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md#december-17-immediate-infrastructure-correction-binding-user-amendment)
+owns the complete remaining correction; current local restore and memory edits
+are preparatory, not completed integration or runtime acceptance. First valid
+scientific return remains comparison of matched extracted yields and absolute
+and fractional uncertainties. User-only publication and farm execution remain.

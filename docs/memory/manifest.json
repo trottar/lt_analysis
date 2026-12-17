@@ -16,9 +16,9 @@
       "sha256": "7105c4d8c4bc823f0959588471214f8779399eb3b9c96e602147c9becc9bb507"
     },
     {
-      "bytes": 8182,
+      "bytes": 8642,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "d90936a4a23a24d80b2ba51b8627ac577dce92e3853778148d24c246e733acac"
+      "sha256": "4555be33ae6c0fc141afe0a74696edb91eadd495bcd974794687d0f427d223ac"
     },
     {
       "bytes": 11186,
@@ -31,9 +31,9 @@
       "sha256": "633bd49c84c85865b8e92b0035dd7dd89a8ed05ea2734a1a6fa2040b80348255"
     },
     {
-      "bytes": 30304,
+      "bytes": 30858,
       "path": "docs/memory/MEMORY.md",
-      "sha256": "1de26746214b4c62e96411f42c3f807b96e9e40107dd630afa7fef9085fd6b2d"
+      "sha256": "378ee546edc1fbadde5e4f302b047db501eeaddc2979acae15dbf63ea83a75cd"
     },
     {
       "bytes": 3606,
@@ -46,9 +46,9 @@
       "sha256": "dab7d9792fbac694cea85a86e3becd7385682bc05df5b5793ed2c7c07afecd85"
     },
     {
-      "bytes": 22476,
+      "bytes": 23073,
       "path": "docs/memory/USER.md",
-      "sha256": "c733521c21a37a485d1264ba6fc94154766e21075eb08834f2bbe30db922e8e0"
+      "sha256": "0c88a3752017fee03d8ef2980ae9c6b8042c832f2bcdac4190f8c2d6c369e984"
     },
     {
       "bytes": 1157,
@@ -471,9 +471,9 @@
       "sha256": "37446c70416d3e18804ca419a016ebd6414a8e9495552476134e5da81aa12a5f"
     },
     {
-      "bytes": 46617,
+      "bytes": 48677,
       "path": "docs/memory/investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md",
-      "sha256": "ff322c1388bf877888e70977e4f6674501a35bf9963d8f31c8d6287a749cfd0b"
+      "sha256": "5e77e04287aeea71847b14aa0136d0ff8cb687a5d7a53aff900ee8eaa0ae9373"
     },
     {
       "bytes": 42001,
@@ -1396,9 +1396,9 @@
       "sha256": "1b64e3b22c221ea278c8ee15bd7aec95e1b06d0040c6f14a2907335e9c4b8abd"
     },
     {
-      "bytes": 29757,
+      "bytes": 45922,
       "path": "docs/memory/phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md",
-      "sha256": "9087feba00096aa1043705a06ad0df31bd24a90644635c47bf31003f6631a670"
+      "sha256": "ceea22af2a3d9020d18b1bc9668c4d295719cab20d712994c641ed3ac5852026"
     },
     {
       "bytes": 8160,

@@ -65,6 +65,13 @@ current-lineage transient factors. It never silently interchanges those identiti
 
 ## Scientific ownership and production ordering
 
+December 17 user correction: preserve mature merging, replay, effective charge,
+efficiency, normalization and run-selection infrastructure. Integration may
+change an existing owner only for demonstrated scientific or operational necessity.
+The original merge blob is frozen; no custom metadata may be required in ordinary
+merged ROOT inputs. Apply selected cuts at analysis owners. See the
+[accountability record](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-17-infrastructure-restoration-and-integration-accountability).
+
 Preserve separate scientific owners for random subtraction, slow-proton PID
 contamination, pion-production background, HGCer diagnostics, SIMC, yields,
 and cross sections. The production ordering remains random/dummy -> frozen

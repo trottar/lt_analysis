@@ -1373,7 +1373,7 @@ def prepare_kaon_proton_cleaning_source_bundle(
             ]
             available_timing_branches.update(available_for_source)
 
-            for entry_index, evt in enumerate(tree):
+            for entry_index, evt in iter_proton_source_entries(tree):
                 entries_seen += 1
                 # ``apply_cuts`` is the single owner of shifted t/mm and the
                 # non-particle-subtraction selection shared with the prepass.
@@ -1419,7 +1419,17 @@ def prepare_kaon_proton_cleaning_source_bundle(
                 }
                 signature = _make_prepared_event_signature(source_name, entry_index)
                 if signature in prepass_samples:
-                    prepass_t = float(prepass_samples[signature])
+                    sample = prepass_samples[signature]
+                    if isinstance(sample, dict):
+                        from apply_cuts import original_skim_entry
+
+                        expected = tuple(sample["original_source"])
+                        actual = original_skim_entry(tree, entry_index)
+                        if actual != expected:
+                            raise RuntimeError(f"prepass/proton source entry mismatch for {signature}: {actual} != {expected}")
+                        prepass_t = float(sample["adj_t"])
+                    else:
+                        prepass_t = float(sample)
                     prepared_t = float(selection_state["adj_t"])
                     difference = abs(prepass_t - prepared_t)
                     row = {
@@ -1742,13 +1752,22 @@ def _resolve_rf_probe_display_range(
     return (selected_range, diagnostics) if return_diagnostics else selected_range
 
 
+def iter_proton_source_entries(tree):
+    """Keep selected views on the underlying chain's entry indices."""
+    if hasattr(tree, "iter_original_entries"):
+        return tree.iter_original_entries()
+    return enumerate(tree)
+
+
 def _build_rf_membership_lookup(rf_source_bundle, signature_fields, round_digits):
     lookup = {}
     counts = {}
     for bundle_key in ("prompt", "rand", "dummy_prompt", "dummy_rand"):
         tree = (rf_source_bundle or {}).get(bundle_key)
         accepted = set()
-        if tree is not None:
+        if hasattr(tree, "original_entries"):
+            accepted.update(tree.original_entries)
+        elif tree is not None:
             for evt in tree:
                 accepted.add(_make_signature(evt, signature_fields, round_digits))
         lookup[bundle_key] = accepted
@@ -1756,7 +1775,7 @@ def _build_rf_membership_lookup(rf_source_bundle, signature_fields, round_digits
     return lookup, counts
 
 
-def apply_low_epsilon_rf_after_proton_cleaning(cleaning_result, source_label, evt):
+def apply_low_epsilon_rf_after_proton_cleaning(cleaning_result, source_label, evt, *, original_entry=None):
     if not isinstance(cleaning_result, dict):
         return True
     diagnostics = cleaning_result.get("diagnostics") or {}
@@ -1768,6 +1787,8 @@ def apply_low_epsilon_rf_after_proton_cleaning(cleaning_result, source_label, ev
     accepted = lookup.get(str(source_label), set())
     if not accepted:
         return False
+    if original_entry is not None:
+        return original_entry in accepted
     return _make_signature(evt, fields, round_digits) in accepted
 
 
@@ -6197,12 +6218,15 @@ def _build_t_prepared_event_weight_lookup(cleaning_result, source_bundle, config
             entry_map = (source_spec or {}).get("entries") or {}
             if tree is None:
                 continue
-            for entry_index, evt in enumerate(tree):
+            for entry_index, evt in iter_proton_source_entries(tree):
                 if int(entry_index) not in entry_map:
                     continue
                 signature = _make_prepared_event_signature(source_name, entry_index)
                 rf_accept_by_signature[signature] = bool(
-                    apply_low_epsilon_rf_after_proton_cleaning(cleaning_result, source_name, evt)
+                    apply_low_epsilon_rf_after_proton_cleaning(
+                        cleaning_result, source_name, evt,
+                        original_entry=entry_index if hasattr(tree, "original_entries") else None,
+                    )
                 )
     for delta_index, slices in enumerate(cell_fits):
         closure_by_delta[delta_index] = {"delta_index": delta_index, "applied_proton_yield": 0.0, "summed_event_proton_probability": 0.0, "event_count": 0}
@@ -6529,7 +6553,7 @@ def _build_prepared_event_weight_lookup(cleaning_result, source_bundle):
                 }
             continue
 
-        for entry_index, evt in enumerate(tree):
+        for entry_index, evt in iter_proton_source_entries(tree):
             entry_payload = entry_map.get(int(entry_index))
             if entry_payload is None:
                 continue
@@ -6576,6 +6600,7 @@ def _build_prepared_event_weight_lookup(cleaning_result, source_bundle):
                 cleaning_result,
                 source_name,
                 evt,
+                original_entry=entry_index if hasattr(tree, "original_entries") else None,
             )
             final_cleaned_factor = cleaned_factor if rf_accept else 0.0
             signature = _make_prepared_event_signature(source_name, entry_index)
@@ -7833,7 +7858,11 @@ def _build_timing_t_event_weight_result(
         )
         result["_rf_signature_lookup"] = lookup
         result["diagnostics"]["rf_lookup_counts"] = lookup_counts
-        result["diagnostics"]["rf_source"] = "existing_RF_skim_tree_membership"
+        result["diagnostics"]["rf_source"] = (
+            "selected_RF_original_chain_entries"
+            if any(hasattr(source.get("tree"), "original_entries") for source in rf_sources.values())
+            else "existing_RF_skim_tree_membership"
+        )
     else:
         result["diagnostics"]["rf_lookup_counts"] = {}
         result["diagnostics"]["rf_source"] = "not_applied"
@@ -9026,7 +9055,11 @@ def build_kaon_proton_cleaning_result(
         )
         result["_rf_signature_lookup"] = lookup
         result["diagnostics"]["rf_lookup_counts"] = lookup_counts
-        result["diagnostics"]["rf_source"] = "existing_RF_skim_tree_membership"
+        result["diagnostics"]["rf_source"] = (
+            "selected_RF_original_chain_entries"
+            if any(hasattr(source.get("tree"), "original_entries") for source in rf_sources.values())
+            else "existing_RF_skim_tree_membership"
+        )
     else:
         result["diagnostics"]["rf_lookup_counts"] = {}
         result["diagnostics"]["rf_source"] = "not_applied"
@@ -9491,7 +9524,7 @@ def apply_kaon_proton_cleaning_to_targets(
         if tree is None or coefficient == 0.0:
             continue
         prepared_entry_map = (prepared_sources.get(source_name) or {}).get("entries") or {}
-        for entry_index, evt in enumerate(tree):
+        for entry_index, evt in iter_proton_source_entries(tree):
             if prepared_sources:
                 entry_payload = prepared_entry_map.get(int(entry_index))
                 if entry_payload is None:

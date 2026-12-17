@@ -2,6 +2,15 @@
 
 ## Project working context
 
+December 17 explicit correction: Joint D must integrate into the working
+analysis. Preserve mature infrastructure unless a demonstrated scientific or
+operational necessity explicitly justifies a narrow change. Never redesign or
+extend the original `src/setup/mergeRootFiles.py` for Joint D, modify replay for
+this profile, or require custom ROOT metadata in ordinary merged inputs. Use
+the existing run-selection, charge, efficiency, normalization and cut owners.
+The assistant owns the integration-design and review failure; speculative ROOT
+autosave explanations are not established diagnosis.
+
 KaonLT is a mature Jefferson Lab Hall C analysis. Do not restart its
 architecture or reopen closed phases without concrete new evidence. Its
 operational/runtime target is the Jefferson Lab Linux farm; ROOT/PyROOT, full

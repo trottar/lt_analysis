@@ -2044,12 +2044,13 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
         for key in ("bins","phi","entry"): d[key]=d[key].astype(np.int64)
         return d
     source_hashes={}
-    def tree_source(tree):
-        file=tree.GetCurrentFile()
-        if file is None: raise ValueError("Joint D original event source file missing")
-        name=str(file.GetName())
-        if name not in source_hashes: source_hashes[name]=file_hash(name)
-        return source_hashes[name]
+    from apply_cuts import original_skim_entry
+
+    def event_source(tree, entry):
+        name, tree_name, local_entry = original_skim_entry(tree, entry)
+        if name not in source_hashes:
+            source_hashes[name] = file_hash(name)
+        return dict(source=source_hashes[name], tree=tree_name, entry=local_entry)
     kaon=[[] for _ in range(3)]
     for source,spec,entry,row in _iter_prepared_records(context["source_bundle"],require_nommcuts=True):
         frozen=get_kaon_proton_cleaning_event_payload(context["cleaning_result"],source,entry,strict=True)
@@ -2065,7 +2066,7 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
         kaon[ti].append(dict(mm=float(row["adj_mm"]),phi_value=float(row["phi_value"])*180./np.pi,Q2=float(tree.Q2),W=float(tree.W),t=float(row["adj_t"]),epsilon=float(tree.epsilon),
             w=float(spec["coefficient"])*float(frozen["final_cleaned_factor"]),
             bins=int(np.searchsorted(edges,row["adj_mm"],side="right")),phi=phi,
-            source=tree_source(tree),tree=str(tree.GetName()),entry=entry,allcuts=bool(row["allcuts"])))
+            allcuts=bool(row["allcuts"]), **event_source(tree, entry)))
     pion=[[] for _ in range(3)]
     bundle=context["pion_bundle"]
     trees={"prompt":bundle["prompt_tree"],"rand":bundle["rand_tree"],
@@ -2079,8 +2080,7 @@ def _build_joint_d_runtime_parents(hist, inp_dict, *, t_bins, parent_inputs,
                 w=float(row["coefficient"]),
                 bins=int(np.searchsorted(edges,row["adj_MM"],side="right")),
                 phi=-1 if row["phi_index"] is None else int(row["phi_index"]),
-                source=tree_source(tree),tree=str(row["source_tree_name"]),
-                entry=int(row["entry_index"]),allcuts=bool(row["allcuts"])))
+                allcuts=bool(row["allcuts"]), **event_source(tree, int(row["entry_index"]))))
     def raw_population(payload, ti):
         retained=(payload or {}).get("joint_d_events")
         if not retained or not retained.get("source_sha256"):

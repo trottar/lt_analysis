@@ -12,33 +12,53 @@
 #
 import sys, os
 
-inp_f = sys.argv[1]
+def read_run_list(filename, selection):
+    """Read the ordinary list, with the released cohort applied when selected."""
+    selected = selection["estimator"] == "joint_d"
+    if not selected:
+        if not os.path.exists(filename):
+            return ""
+        with open(filename) as stream:
+            return "".join(line + " " for line in stream)
 
-if not os.path.exists(inp_f):
-    print("")
-else:
-    # Read in run numbers from run list and save as a string where each run is separated by a space (format for bash input)
-    f_data = ''
-    with open(inp_f, 'r') as f:
-        for line in f:
-            f_data += str(line)+' '
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]/"utility"))
-    from background_config import resolve_joint_d_selection, joint_d_colleague_configuration
-    selection=resolve_joint_d_selection()
-    if selection["estimator"]=="joint_d" and selection["profile"]=="colleague_q4p4":
-        import re
-        match=re.fullmatch(r"Q4p4W2p74(right|left|center)_(lowe|highe)(_dummy)?",os.path.basename(inp_f))
-        if not match: raise ValueError("Joint D colleague run-list identity mismatch: "+inp_f)
-        phi,epsilon,dummy=match.groups()
-        if phi=="right" and epsilon=="lowe":
-            f_data=""
-        else:
-            row=joint_d_colleague_configuration(dict(EPSSET=epsilon),phi)
-            expected=row["scientific_configuration"]["dummy_runs" if dummy else "data_runs"]
-            actual=list(map(int,f_data.split()))
-            missing=sorted(set(expected)-set(actual))
-            if missing: raise ValueError("Joint D colleague required runs absent from configured run list: "+str(missing))
-            removed=sorted(set(actual)-set(expected))
-            if removed: print("Joint D colleague excludes unselected runs: "+str(removed),file=sys.stderr)
-            f_data=" ".join(map(str,expected))
-    print(f_data)
+    import re
+    match = re.fullmatch(
+        r"Q4p4W2p74(right|left|center)_(lowe|highe)(_dummy)?",
+        os.path.basename(filename),
+    )
+    if not match:
+        raise ValueError("Joint D run-list identity mismatch: " + str(filename))
+    phi, epsilon, dummy = match.groups()
+    if phi == "right" and epsilon == "lowe":
+        return ""
+    if not os.path.isfile(filename):
+        raise FileNotFoundError("Joint D required run list missing: " + str(filename))
+    with open(filename) as stream:
+        try:
+            runs = [int(run) for run in stream.read().split()]
+        except ValueError as exc:
+            raise ValueError("Joint D malformed run list: " + str(filename)) from exc
+    if not runs or any(run <= 0 for run in runs) or len(runs) != len(set(runs)):
+        raise ValueError("Joint D empty, invalid or duplicate run list: " + str(filename))
+    if selection["profile"] == "colleague_q4p4":
+        from background_config import joint_d_colleague_configuration
+
+        row = joint_d_colleague_configuration(dict(EPSSET=epsilon), phi)
+        expected = row["scientific_configuration"]["dummy_runs" if dummy else "data_runs"]
+        missing = sorted(set(expected) - set(runs))
+        if missing:
+            raise ValueError(f"Joint D required runs {missing} absent from {filename}")
+        removed = sorted(set(runs) - set(expected))
+        if removed:
+            print(f"Joint D colleague excludes unselected runs from {filename}: {removed}", file=sys.stderr)
+        runs = expected
+    return " ".join(map(str, runs))
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "utility"))
+    from background_config import resolve_joint_d_selection
+
+    print(read_run_list(sys.argv[1], resolve_joint_d_selection()))

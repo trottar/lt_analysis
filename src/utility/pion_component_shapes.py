@@ -513,12 +513,14 @@ def load_pion_simc_component_shape(
     full_nbins = mm_plot_nbins if use_full_mm_range else 100
     full_xmin = mm_plot_min if use_full_mm_range else mm_min
     full_xmax = mm_plot_max if use_full_mm_range else mm_max
+    from background_config import joint_d_hgcer_cut
+
     hole_cut = hgcer_cutg
-    if (root_filename and os.path.isfile(root_filename)
+    if resolve_joint_d_selection(inpDict)["profile"] == "colleague_q4p4":
+        hole_cut = joint_d_hgcer_cut(inpDict, phi_setting, None)
+    elif (root_filename and os.path.isfile(root_filename)
             and str(particle_type).strip().lower() == "kaon" and hole_cut is None):
         hole_cut = apply_HGCer_hole_cut(inpDict["Q2"], inpDict["W"], inpDict["EPSSET"], phi_setting)
-    from background_config import joint_d_hgcer_cut
-    hole_cut = joint_d_hgcer_cut(inpDict, phi_setting, hole_cut)
     hole_identity = _event_population_hgcer_identity(hole_cut, particle_type)
     population_identity = {
         "schema": 2, "population_definition": 3,

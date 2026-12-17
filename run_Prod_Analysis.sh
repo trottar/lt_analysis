@@ -269,8 +269,7 @@ merge_production_inputs() {
     fi
 }
 
-# Validate the actual producer result against the newly merged run inventory
-# before any charge summing or subtraction; ordinary callers keep the same IO.
+# Validate the existing charge result before summation, for data and dummy.
 find_production_effective_charge() {
     if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" != "joint_d" ]]; then
         python3 findEffectiveCharge.py "$1" "$2" "$3" "$4"
@@ -279,11 +278,26 @@ find_production_effective_charge() {
     local charge_payload
     charge_payload=$(python3 findEffectiveCharge.py "$1" "$2" "$3" "$4") || return $?
     printf '%s\n' "${charge_payload}" | PYTHONPATH="${REPO_ROOT}/src/utility${PYTHONPATH:+:${PYTHONPATH}}" python3 -B -c \
-        'import sys; from background_config import bind_joint_d_effective_charge; bind_joint_d_effective_charge(sys.argv[1],sys.argv[2],sys.argv[3],sys.stdin.read())' "$5" "$2" "$3" || return $?
+        'import sys; from background_config import validate_joint_d_charge_result; validate_joint_d_charge_result(sys.argv[1],sys.argv[2],sys.stdin.read())' "$2" "$5" || return $?
     printf '%s\n' "${charge_payload}"
 }
 
 SKIM_OUTPUT_DIR="$(normalize_ltsep_dir "${SKIMPATH}")"
+if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then
+    export LT_JOINT_D_SKIM_INPUT_DIR="${SKIM_OUTPUT_DIR}"
+fi
+
+# read with a here-string masks a failed command substitution. Preserve the
+# ordinary reader for legacy callers and propagate selected list failures.
+read_production_runs() {
+    local list_values
+    if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then
+        list_values=$(python3 "${LTANAPATH}/src/setup/getRunNumbers.py" "${UTILPATH}/run_list/${ANATYPE}LT/$2") || return $?
+    else
+        list_values=$(grab_runs "$2")
+    fi
+    IFS=', ' read -r -a "$1" <<< "${list_values}"
+}
 mkdir -p "${SKIM_OUTPUT_DIR}"
 mkdir -p "${OUTPATH}"
 
@@ -327,11 +341,10 @@ while getopts 'hci:pad' flag; do
     esac
 done
 
-# Selected run membership must be observed at the combine owner and matched
-# to actual charge contributors. Reuse ordinary combine, including without -c.
+# The isolated owner needs fresh ordinary combines. Direct calls retain reuse.
 # Keep c_flag exclusive to the explicit option: it also selects argument slots.
 merge_requested="${c_flag:-false}"
-if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" && "${i_flag:-false}" != "true" && "${a_flag:-false}" != "true" ]]; then
+if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" && "${LT_JOINT_D_ISOLATED_MERGE:-0}" == "1" && "${i_flag:-false}" != "true" && "${a_flag:-false}" != "true" ]]; then
     merge_requested='true'
 fi
 
@@ -556,33 +569,33 @@ do
 		    file_right_dummy="Q4p4W2p74right_${EPSILON}e_dummy"
 		    file_right="Q4p4W2p74right_${EPSILON}e"
 		    echo "Reading in run numbers for right file ${file_right_dummy}..."
-		    IFS=', ' read -r -a dummy_right_tmp <<< "$( grab_runs ${file_right_dummy} )"             # RIGHT, Q2=4p4, W=2p74
+		    read_production_runs dummy_right_tmp "${file_right_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_right_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for right file ${file_right}..."
-		    IFS=', ' read -r -a data_right_tmp <<< "$( grab_runs ${file_right} )"		 # RIGHT, Q2=4p4, W=2p74
+		    read_production_runs data_right_tmp "${file_right}" || exit 1
 		    echo "Data Run Numbers: [${data_right_tmp[@]}]"
 		    echo
 		elif [[ $i = "LEFT" ]]; then
 		    file_left_dummy="Q4p4W2p74left_${EPSILON}e_dummy"
 		    file_left="Q4p4W2p74left_${EPSILON}e"
 		    echo "Reading in run numbers for left file ${file_left_dummy}..."
-		    IFS=', ' read -r -a dummy_left_tmp <<< "$( grab_runs ${file_left_dummy} )"             # LEFT, Q2=4p4, W=2p74
+		    read_production_runs dummy_left_tmp "${file_left_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_left_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for left file ${file_left}..."
-		    IFS=', ' read -r -a data_left_tmp <<< "$( grab_runs ${file_left} )"		 # LEFT, Q2=4p4, W=2p74
+		    read_production_runs data_left_tmp "${file_left}" || exit 1
 		    echo "Data Run Numbers: [${data_left_tmp[@]}]"
 		    echo
 		elif [[ $i = "CENTER" ]]; then
 		    file_center_dummy="Q4p4W2p74center_${EPSILON}e_dummy"
 		    file_center="Q4p4W2p74center_${EPSILON}e"
 		    echo "Reading in run numbers for center file ${file_center_dummy}..."
-		    IFS=', ' read -r -a dummy_center_tmp <<< "$( grab_runs ${file_center_dummy} )"             # CENTER, Q2=4p4, W=2p74
+		    read_production_runs dummy_center_tmp "${file_center_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_center_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for center file ${file_center}..."
-		    IFS=', ' read -r -a data_center_tmp <<< "$( grab_runs ${file_center} )"		 # CENTER, Q2=4p4, W=2p74
+		    read_production_runs data_center_tmp "${file_center}" || exit 1
 		    echo "Data Run Numbers: [${data_center_tmp[@]}]"
 		    echo
 		fi
@@ -1080,33 +1093,33 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 		    file_right_dummy="Q4p4W2p74right_${EPSILON}e_dummy"
 		    file_right="Q4p4W2p74right_${EPSILON}e"
 		    echo "Reading in run numbers for right file ${file_right_dummy}..."
-		    IFS=', ' read -r -a dummy_right_tmp <<< "$( grab_runs ${file_right_dummy} )"             # RIGHT, Q2=4p4, W=2p74
+		    read_production_runs dummy_right_tmp "${file_right_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_right_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for right file ${file_right}..."
-		    IFS=', ' read -r -a data_right_tmp <<< "$( grab_runs ${file_right} )"		 # RIGHT, Q2=4p4, W=2p74
+		    read_production_runs data_right_tmp "${file_right}" || exit 1
 		    echo "Data Run Numbers: [${data_right_tmp[@]}]"
 		    echo
 		elif [[ $i = "LEFT" ]]; then
 		    file_left_dummy="Q4p4W2p74left_${EPSILON}e_dummy"
 		    file_left="Q4p4W2p74left_${EPSILON}e"
 		    echo "Reading in run numbers for left file ${file_left_dummy}..."
-		    IFS=', ' read -r -a dummy_left_tmp <<< "$( grab_runs ${file_left_dummy} )"             # LEFT, Q2=4p4, W=2p74
+		    read_production_runs dummy_left_tmp "${file_left_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_left_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for left file ${file_left}..."
-		    IFS=', ' read -r -a data_left_tmp <<< "$( grab_runs ${file_left} )"		 # LEFT, Q2=4p4, W=2p74
+		    read_production_runs data_left_tmp "${file_left}" || exit 1
 		    echo "Data Run Numbers: [${data_left_tmp[@]}]"
 		    echo
 		elif [[ $i = "CENTER" ]]; then
 		    file_center_dummy="Q4p4W2p74center_${EPSILON}e_dummy"
 		    file_center="Q4p4W2p74center_${EPSILON}e"
 		    echo "Reading in run numbers for center file ${file_center_dummy}..."
-		    IFS=', ' read -r -a dummy_center_tmp <<< "$( grab_runs ${file_center_dummy} )"             # CENTER, Q2=4p4, W=2p74
+		    read_production_runs dummy_center_tmp "${file_center_dummy}" || exit 1
 		    echo "Dummy Run Numbers: [${dummy_center_tmp[@]}]"
 		    echo
 		    echo "Reading in run numbers for center file ${file_center}..."
-		    IFS=', ' read -r -a data_center_tmp <<< "$( grab_runs ${file_center} )"		 # CENTER, Q2=4p4, W=2p74
+		    read_production_runs data_center_tmp "${file_center}" || exit 1
 		    echo "Data Run Numbers: [${data_center_tmp[@]}]"
 		    echo
 		fi
@@ -1330,7 +1343,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_right_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge right..."
-	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${data_right_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Right_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${data_right_tmp[*]}" "${ParticleType}" "${KIN}" "Right/${EPSILON} data") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1391,7 +1404,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_right_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge right..."
-	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_right_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Right_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYRIGHTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_right_tmp[*]}" "${ParticleType}" "${KIN}" "Right/${EPSILON} dummy") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1452,7 +1465,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_left_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge left..."
-	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${data_left_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Left_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${data_left_tmp[*]}" "${ParticleType}" "${KIN}" "Left/${EPSILON} data") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1513,7 +1526,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_left_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge left..."
-	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_left_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Left_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYLEFTSTRING=$(find_production_effective_charge "${EffData}" "${dummy_left_tmp[*]}" "${ParticleType}" "${KIN}" "Left/${EPSILON} dummy") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1574,7 +1587,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#data_center_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating data total effective charge center..."
-	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${data_center_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Center_${ParticleType}_${OutDATAFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${data_center_tmp[*]}" "${ParticleType}" "${KIN}" "Center/${EPSILON} data") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1635,7 +1648,7 @@ if [[ $i_flag != "true" && $a_flag != "true" ]]; then
 	if [[ ${#dummy_center_tmp[@]} -ne 0 ]]; then
 	    echo
 	    echo "Calculating dummy total effective charge center..."
-	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${dummy_center_tmp[*]}" "${ParticleType}" "${KIN}" "${OUTPATH}/Center_${ParticleType}_${OutDUMMYFilename}.root") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
+	    PYCENTERSTRING=$(find_production_effective_charge "${EffData}" "${dummy_center_tmp[*]}" "${ParticleType}" "${KIN}" "Center/${EPSILON} dummy") || { if [[ "${LT_ANALYSIS_ESTIMATOR:-legacy}" == "joint_d" ]]; then exit 1; fi; }
 	    arr1=()
 	    arr2=()
 	    arr3=()
@@ -1900,33 +1913,33 @@ elif [[ $i_flag = "true" && $a_flag != "true" ]]; then
 			file_right_dummy="Q4p4W2p74right_${EPSILON}e_dummy"
 			file_right="Q4p4W2p74right_${EPSILON}e"
 			echo "Reading in run numbers for right file ${file_right_dummy}..."
-			IFS=', ' read -r -a dummy_right <<< "$( grab_runs ${file_right_dummy} )"             # RIGHT, Q2=4p4, W=2p74
+			read_production_runs dummy_right "${file_right_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_right[@]}]"
 			echo
 			echo "Reading in run numbers for right file ${file_right}..."
-			IFS=', ' read -r -a data_right <<< "$( grab_runs ${file_right} )"		 # RIGHT, Q2=4p4, W=2p74
+			read_production_runs data_right "${file_right}" || exit 1
 			echo "Data Run Numbers: [${data_right[@]}]"
 			echo
 		    elif [[ $i = "LEFT" ]]; then
 			file_left_dummy="Q4p4W2p74left_${EPSILON}e_dummy"
 			file_left="Q4p4W2p74left_${EPSILON}e"
 			echo "Reading in run numbers for left file ${file_left_dummy}..."
-			IFS=', ' read -r -a dummy_left <<< "$( grab_runs ${file_left_dummy} )"             # LEFT, Q2=4p4, W=2p74
+			read_production_runs dummy_left "${file_left_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_left[@]}]"
 			echo
 			echo "Reading in run numbers for left file ${file_left}..."
-			IFS=', ' read -r -a data_left <<< "$( grab_runs ${file_left} )"		 # LEFT, Q2=4p4, W=2p74
+			read_production_runs data_left "${file_left}" || exit 1
 			echo "Data Run Numbers: [${data_left[@]}]"
 			echo
 		    elif [[ $i = "CENTER" ]]; then
 			file_center_dummy="Q4p4W2p74center_${EPSILON}e_dummy"
 			file_center="Q4p4W2p74center_${EPSILON}e"
 			echo "Reading in run numbers for center file ${file_center_dummy}..."
-			IFS=', ' read -r -a dummy_center <<< "$( grab_runs ${file_center_dummy} )"             # CENTER, Q2=4p4, W=2p74
+			read_production_runs dummy_center "${file_center_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_center[@]}]"
 			echo
 			echo "Reading in run numbers for center file ${file_center}..."
-			IFS=', ' read -r -a data_center <<< "$( grab_runs ${file_center} )"		 # CENTER, Q2=4p4, W=2p74
+			read_production_runs data_center "${file_center}" || exit 1
 			echo "Data Run Numbers: [${data_center[@]}]"
 			echo
 		    fi
@@ -2296,33 +2309,33 @@ elif [[ $i_flag != "true" && $a_flag = "true" ]]; then
 			file_right_dummy="Q4p4W2p74right_${EPSILON}e_dummy"
 			file_right="Q4p4W2p74right_${EPSILON}e"
 			echo "Reading in run numbers for right file ${file_right_dummy}..."
-			IFS=', ' read -r -a dummy_right <<< "$( grab_runs ${file_right_dummy} )"             # RIGHT, Q2=4p4, W=2p74
+			read_production_runs dummy_right "${file_right_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_right[@]}]"
 			echo
 			echo "Reading in run numbers for right file ${file_right}..."
-			IFS=', ' read -r -a data_right <<< "$( grab_runs ${file_right} )"		 # RIGHT, Q2=4p4, W=2p74
+			read_production_runs data_right "${file_right}" || exit 1
 			echo "Data Run Numbers: [${data_right[@]}]"
 			echo
 		    elif [[ $i = "LEFT" ]]; then
 			file_left_dummy="Q4p4W2p74left_${EPSILON}e_dummy"
 			file_left="Q4p4W2p74left_${EPSILON}e"
 			echo "Reading in run numbers for left file ${file_left_dummy}..."
-			IFS=', ' read -r -a dummy_left <<< "$( grab_runs ${file_left_dummy} )"             # LEFT, Q2=4p4, W=2p74
+			read_production_runs dummy_left "${file_left_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_left[@]}]"
 			echo
 			echo "Reading in run numbers for left file ${file_left}..."
-			IFS=', ' read -r -a data_left <<< "$( grab_runs ${file_left} )"		 # LEFT, Q2=4p4, W=2p74
+			read_production_runs data_left "${file_left}" || exit 1
 			echo "Data Run Numbers: [${data_left[@]}]"
 			echo
 		    elif [[ $i = "CENTER" ]]; then
 			file_center_dummy="Q4p4W2p74center_${EPSILON}e_dummy"
 			file_center="Q4p4W2p74center_${EPSILON}e"
 			echo "Reading in run numbers for center file ${file_center_dummy}..."
-			IFS=', ' read -r -a dummy_center <<< "$( grab_runs ${file_center_dummy} )"             # CENTER, Q2=4p4, W=2p74
+			read_production_runs dummy_center "${file_center_dummy}" || exit 1
 			echo "Dummy Run Numbers: [${dummy_center[@]}]"
 			echo
 			echo "Reading in run numbers for center file ${file_center}..."
-			IFS=', ' read -r -a data_center <<< "$( grab_runs ${file_center} )"		 # CENTER, Q2=4p4, W=2p74
+			read_production_runs data_center "${file_center}" || exit 1
 			echo "Data Run Numbers: [${data_center[@]}]"
 			echo
 		    fi

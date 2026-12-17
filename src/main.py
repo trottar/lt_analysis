@@ -506,11 +506,10 @@ inpDict["Epsmax"] = 1.0
 # The selected released polygon is an input to the existing cut machinery;
 # do not refit a native polygon and then demand an external equivalence receipt.
 from background_config import apply_joint_d_colleague_selection
-if selected_joint_d and inpDict["joint_d_selection"]["profile"] == "colleague_q4p4":
-    inpDict.update(apply_joint_d_colleague_selection(inpDict,"Center"))
-    diamond_settings = []
-else:
-    diamond_settings = phisetlist
+colleague_joint_d = selected_joint_d and inpDict["joint_d_selection"]["profile"] == "colleague_q4p4"
+if selected_joint_d and EPSSET == "low":
+    phisetlist.remove("Right")
+diamond_settings = [] if colleague_joint_d else phisetlist
 stage_start = perf_counter()
 for phiset in diamond_settings:
     setting_start = perf_counter()
@@ -520,28 +519,29 @@ for phiset in diamond_settings:
 
 record_stage_time("Step 2 diamond cuts total", stage_start)
  
-print("\n\nDiamond cut polygon:")
-if inpDict.get("cut_mode") != "poly":
-    print("ERROR: Invalid cut mode. Expected polygon cut.")
-    sys.exit(2)
+if not colleague_joint_d:
+    print("\n\nDiamond cut polygon:")
+    if inpDict.get("cut_mode") != "poly":
+        print("ERROR: Invalid cut mode. Expected polygon cut.")
+        sys.exit(2)
 
-poly_points = inpDict.get("poly_points", [])
-if len(poly_points) < 3:
-    print("ERROR: Invalid polygon cut parameters")
-    sys.exit(2)
+    poly_points = inpDict.get("poly_points", [])
+    if len(poly_points) < 3:
+        print("ERROR: Invalid polygon cut parameters")
+        sys.exit(2)
 
-print("vertices = {}".format(len(poly_points)))
-for i, p in enumerate(poly_points, start=1):
-    print("v{} = ({:.6f}, {:.6f})".format(i, float(p[0]), float(p[1])))
+    print("vertices = {}".format(len(poly_points)))
+    for i, p in enumerate(poly_points, start=1):
+        print("v{} = ({:.6f}, {:.6f})".format(i, float(p[0]), float(p[1])))
 
-print("\n\n")
-        
-if DEBUG:
-    # Show plot pdf for each setting
-    for phiset in phisetlist:
-        show_pdf_with_evince(OUTPATH+"/{}_{}_diamond_{}.pdf".format(phiset, ParticleType, 'Q'+Q2+'W'+W))
-for phiset in phisetlist:
-    output_file_lst.append(OUTPATH+"/{}_{}_diamond_{}.pdf".format(phiset, ParticleType, 'Q'+Q2+'W'+W))
+    print("\n\n")
+
+    if DEBUG:
+        # Show plot pdf for each setting
+        for phiset in diamond_settings:
+            show_pdf_with_evince(OUTPATH+"/{}_{}_diamond_{}.pdf".format(phiset, ParticleType, 'Q'+Q2+'W'+W))
+    for phiset in diamond_settings:
+        output_file_lst.append(OUTPATH+"/{}_{}_diamond_{}.pdf".format(phiset, ParticleType, 'Q'+Q2+'W'+W))
 
 # Preserve the ordinary Center-produced common Diamond cut before narrowing
 # only the downstream debug analysis population.
@@ -559,9 +559,7 @@ from shift_prep import shift_prep
 
 for phiset in phisetlist:
     setting_start = perf_counter()
-    prep_result = shift_prep(phiset, inpDict)
-    from background_config import joint_d_profile_shifts
-    prep_result = joint_d_profile_shifts(prep_result,inpDict,phiset)
+    prep_result = shift_prep(phiset, apply_joint_d_colleague_selection(inpDict, phiset))
     if prep_result.get("mm_shift") is None:
         print("Skipping {} setting during shift_prep...".format(phiset))
         record_stage_time("MM/t shift {}".format(phiset), setting_start)
@@ -889,11 +887,14 @@ if canonical_t_enabled:
             entry_index = int(record.get("entry_index", -1))
             signature = "{}:{}".format(label, entry_index)
             rank = hashlib.sha256(signature.encode("utf-8")).hexdigest()
-            sample_candidates.append((rank, label, entry_index, float(record["adj_t"])))
+            sample_candidates.append((rank, label, entry_index, float(record["adj_t"]), record.get("original_source")))
         selected_samples = sorted(sample_candidates)[:128]
         canonical_prepass_samples[phiset] = {
-            "{}:{}".format(label, entry_index): adj_t
-            for _, label, entry_index, adj_t in selected_samples
+            "{}:{}".format(label, entry_index): (
+                {"adj_t": adj_t, "original_source": original_source}
+                if original_source is not None else adj_t
+            )
+            for _, label, entry_index, adj_t, original_source in selected_samples
         }
         canonical_prepass_sampling[phiset] = {
             "sampling_method": "deterministic_hash_ranked_source_label_entry_index",
@@ -961,6 +962,8 @@ for phiset in phisetlist:
         kaon_sigma0_shape_payload=kaon_sigma0_shape_payloads.get(phiset),
     )
     if len(hist.keys()) <= 1:
+        if selected_joint_d:
+            raise RuntimeError(f"Joint D {phiset}/{EPSSET}: required subtraction output missing")
         print("No {} setting found...".format(phiset))
         record_stage_time("Step 3 rand_sub {}".format(phiset), setting_start)
         continue
@@ -984,12 +987,13 @@ for hist in histlist:
     )
 phisetlist = settingList
 
-if DEBUG:
-    # Show plot pdf for each setting
-    for hist in histlist:        
-        show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_rand_sub_".format(hist["phi_setting"],ParticleType)))
-for hist in histlist:
-    output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_rand_sub_".format(hist["phi_setting"],ParticleType)))
+if not selected_joint_d:
+    if DEBUG:
+        # Show plot pdf for each setting
+        for hist in histlist:
+            show_pdf_with_evince(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_rand_sub_".format(hist["phi_setting"],ParticleType)))
+    for hist in histlist:
+        output_file_lst.append(outputpdf.replace("{}_FullAnalysis_".format(ParticleType),"{}_{}_rand_sub_".format(hist["phi_setting"],ParticleType)))
 
 # Add root file with cut data and dummy
 for d in ["Dummy", "Data"]:

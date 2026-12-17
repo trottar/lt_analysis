@@ -12,22 +12,26 @@ defaults and formal scientific admissions.
 
 ## Current Work Item
 
-**ACTIVE — independent actual-diff review of the December 9 cumulative correction.** The
-[December 8 contract](phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md)
-with its averages and December 9 operational amendments owns this work. The
-[accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-7-operational-integration-and-work-accountability-correction)
-and [Joint D decision](decisions/lambda-mask-and-pion-decomposition-priority-2026-11-12.md#december-3-joint-d-scientific-model-selection)
-retain authority. Paper ratios remain DEFERRED for original KΛ denominators and
-source/normalization binding; matched extracted yields come first.
+**ACTIVE — December 17 immediate Joint D infrastructure correction.** The
+[existing December 8–9 contract](phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md#december-17-immediate-infrastructure-correction-binding-user-amendment)
+now supersedes invasive merge/metadata requirements. Published source observed
+at `fb7819bc28e6b5232c9674dc19eccd49daedd634`. User-reported farm failure:
+`Joint D data merged tree inventory mismatch: Uncut_Kaon_Events` during charge
+binding. This is an introduced validator failure; its precise underlying ROOT
+condition is unverified. Restore the original merge blob and eliminate its
+custom-metadata dependencies; keep ordinary charge/run selection and apply
+colleague cuts in existing analysis owners. See the
+[December 17 accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-17-infrastructure-restoration-and-integration-accountability).
+Paper ratios remain DEFERRED; matched extracted yields come first.
 
 ## Verified State
 
-- December 9 correction from `a3fe2ff4a5b1a9041a8b7f4d2347d61ce7ec67cb`:
-  29 focused tests pass: exact owner argv under both profiles, explicit `-c`,
-  legacy dispatch, RF ordering and missing dummy charge rejection. Automatic
-  merge no longer changes argument slots. RF/charge repairs passed independent
-  focused review per user; Sigma and kernels remain preserved. ROOT/Fortran/farm
-  remain NOT VERIFIED.
+- December 9 correction published at `fb7819bc...`; 29 focused local tests
+  (supplied) and independent launcher-prefix/patch review do not establish
+  farm readiness. The December 17 user-reported run reached Right/high charge
+  binding and stopped at the added merged-tree inventory check. Restore the
+  original merge; no ROOT autosave diagnosis established. Numerical kernels
+  and the accepted conditional statistical evidence retain their bounded scope.
 
 - December 8 retained local evidence: 1900/1920 U3 and 1897/1920 U5 fit
   availability, 60 producer/model states, 135/67 support, 54/53 combined cells
@@ -93,11 +97,13 @@ is a downstream gate.
 
 ## Next Action
 
-NEXT — Independently review the complete December 9 correction diff and targeted
-regression evidence. After acceptance, user publication and pushed-state synchronization,
-the user validates the ordinary launcher on the farm. Production checks retained Sigma
-and selected colleague inputs automatically and reports actual mismatches. Preserve
-all scientific admissions; no new historical audit or detached study is required.
+NEXT — Complete the single December 17 amendment of the existing Joint D
+contract: original merger restored byte-for-byte, remove all custom merged-ROOT
+metadata dependencies, and use the established selection/normalization owners.
+Verify real positive legacy-format inputs and genuine mismatch failures with
+targeted deterministic tests. Independently review the complete actual diff;
+after user publication and pushed-state synchronization, the user validates
+the ordinary launcher using the existing staged skims and Sigma samples.
 
 After implementation review, publication and runtime gates, the user runs
 with the colleague's cuts and kinematics. First compare matched extracted

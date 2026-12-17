@@ -65,6 +65,8 @@ ROOT.gStyle.SetOptStat(0)
 def compare_simc(hist, inpDict, emit_plots=True):
 
     phi_setting = hist["phi_setting"]
+    from background_config import apply_joint_d_colleague_selection, resolve_joint_d_selection
+    inpDict = apply_joint_d_colleague_selection(inpDict, phi_setting)
 
     normfac_simc = hist["normfac_simc"]
     
@@ -125,8 +127,12 @@ def compare_simc(hist, inpDict, emit_plots=True):
     # Define HGCer hole cut for KaonLT 2018-19
     if ParticleType == "kaon":
         sys.path.append("cuts")
-        from hgcer_hole import apply_HGCer_hole_cut
-        hgcer_cutg = apply_HGCer_hole_cut(Q2, W, EPSSET, phi_setting)
+        if resolve_joint_d_selection(inpDict)["profile"] == "colleague_q4p4":
+            from background_config import joint_d_hgcer_cut
+            hgcer_cutg = joint_d_hgcer_cut(inpDict, phi_setting, None)
+        else:
+            from hgcer_hole import apply_HGCer_hole_cut
+            hgcer_cutg = apply_HGCer_hole_cut(Q2, W, EPSSET, phi_setting)
     
     ################################################################################################################################################
     # Define simc root file trees of interest

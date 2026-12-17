@@ -126,6 +126,7 @@ def execute(repo,source_commit,environment,output):
             for key in list(child):
                 if key.startswith(("LT_ANALYSIS_JOINT_D_","LT_JOINT_D_")) or key=="LT_ANALYSIS_ESTIMATOR":child.pop(key)
             child.update(env)
+            child["LT_JOINT_D_ISOLATED_MERGE"] = "1"
             status["path_probes"]=isolated.probe_paths(worktree,child,overlay["baseline_paths"])
             status["external_links"]=isolated.external_symlink_preflight(worktree,status["path_probes"][0]["paths"])
             sys.path.insert(0,str(worktree/"src/utility"))

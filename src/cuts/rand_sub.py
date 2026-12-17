@@ -55,6 +55,7 @@ OUTPATH=lt.OUTPATH
 # Importing utility functions
 
 sys.path.append("utility")
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "setup"))
 from utility import (
     open_root_file,
     remove_bad_bins,
@@ -576,7 +577,176 @@ def _post_proton_cleaning_input_metadata(proton_cleaning_application):
     }
 
 
-def _open_subtracted_particle_tree_bundle(outpath, phi_setting, subtracted_particle, data_filename, dummy_filename, epsset):
+def _open_joint_d_root(filename, label):
+    try:
+        root = ROOT.TFile.Open(str(filename), "READ")
+    except OSError as exc:
+        raise ValueError(f"{label}: input unreadable: {filename}") from exc
+    if not root:
+        raise ValueError(f"{label}: input missing or unreadable: {filename}")
+    if not root.IsOpen() or root.IsZombie() or root.TestBit(ROOT.TFile.kRecovered):
+        root.Close()
+        raise ValueError(f"{label}: input corrupt or unreadable: {filename}")
+    return root
+
+
+def _joint_d_skim_directory():
+    from pathlib import Path
+
+    configured = os.environ.get("LT_JOINT_D_SKIM_INPUT_DIR")
+    if not configured:
+        raise ValueError("Joint D ordinary launcher did not supply the skim input directory")
+    path = str(Path(configured).expanduser().resolve())
+    # The restored merger uses cache paths for MSS-backed skims.
+    for prefix in ("/w/mss/", "/mss/"):
+        if prefix in path:
+            return Path("/cache/" + path.split(prefix, 1)[1])
+    return Path(path)
+
+
+def _joint_d_run_cohort(inp_dict, phi_setting, role):
+    from pathlib import Path
+    from background_config import resolve_joint_d_selection
+    from getRunNumbers import read_run_list
+
+    eps = str(inp_dict["EPSSET"]).removesuffix("e")
+    basename = f"Q{inp_dict['Q2']}W{inp_dict['W']}{phi_setting.lower()}_{eps}e"
+    if role == "dummy":
+        basename += "_dummy"
+    filename = Path(UTILPATH) / "run_list" / (ANATYPE + "LT") / basename
+    runs = read_run_list(filename, resolve_joint_d_selection(inp_dict)).split()
+    if not runs:
+        raise ValueError(f"Joint D {phi_setting}/{eps} {role}: required run list is empty")
+    if role == "data" and inp_dict.get("runNum" + phi_setting, "").split() != runs:
+        raise ValueError(f"Joint D {phi_setting}/{eps} data: analysis and configured run lists differ")
+    return runs
+
+
+def _joint_d_merged_trees(root, skim_dir, runs, particle, names, label, branch_check):
+    """Check only consumed ordinary chain members against the requested skims."""
+    from collections import Counter
+    from pathlib import Path
+    from apply_cuts import SelectedSkimEntries
+
+    members = {name: [] for name in names}
+    for run in runs:
+        filename = skim_dir / f"{particle}_{run}_-1_Raw_Data.root"
+        where = f"{label} run {run}"
+        skim = _open_joint_d_root(filename, where)
+        try:
+            for name in names:
+                tree = skim.Get(name)
+                if not tree or not tree.InheritsFrom("TTree"):
+                    raise ValueError(f"{where}: required tree {name} missing in {filename}")
+                if tree.GetEntries() > 0:
+                    branch_check(tree, name, where)
+                    members[name].append(str(filename.resolve()))
+        finally:
+            skim.Close()
+
+    trees = {}
+    for name in names:
+        chain = root.Get(name)
+        expected = Counter(members[name])
+        if not chain and not expected:
+            trees[name] = SelectedSkimEntries(None, (), f"{label} {name}")
+            continue
+        if not chain or not chain.InheritsFrom("TChain"):
+            raise ValueError(f"{label}: ordinary merged chain {name} unavailable for {list(expected)}")
+        actual = Counter()
+        for member in chain.GetListOfFiles():
+            if str(member.GetName()) != name:
+                raise ValueError(f"{label}: unexpected member tree in {name}: {member.GetName()}")
+            actual[str(Path(str(member.GetTitle())).resolve())] += 1
+        if actual != expected:
+            raise ValueError(f"{label}: {name} contributors differ; missing={list((expected-actual).elements())}, "
+                             f"unexpected={list((actual-expected).elements())}")
+        trees[name] = chain
+    return trees
+
+
+def _joint_d_source_trees(root, inp_dict, phi_setting, particle, role, names, configuration=None):
+    from background_config import joint_d_colleague_tree_expression
+
+    label = f"Joint D {phi_setting}/{inp_dict['EPSSET']} {particle} {role}"
+    required = {"MM", "MandelT", "Q2", "W", "ph_q", "epsilon", "P_hgcer_xAtCer",
+                "P_hgcer_yAtCer", "P_hgcer_npeSum", "hsdelta", "hsxpfp", "hsxptar",
+                "hsyptar", "ssdelta", "ssxptar", "ssyptar", "H_dc_InsideDipoleExit",
+                "P_dc_InsideDipoleExit", "H_hod_goodstarttime", "P_hod_goodstarttime"}
+    if particle == "kaon":
+        required.update({
+            "CTime_ROC1", "P_gtr_beta", "P_aero_npeSum", "H_cer_npeSum",
+            "H_cal_etottracknorm", "P_cal_etottracknorm", "ssxfp", "ssyfp",
+            "ssxpfp", "ssypfp", "hsxfp", "hsyfp", "hsypfp", "th_q",
+            "ph_recoil", "th_recoil", "pmiss", "emiss", "pmx", "pmy", "pmz",
+        })
+
+    def check_branches(tree, name, where):
+        branches = {str(branch.GetName()) for branch in tree.GetListOfBranches()}
+        missing = sorted(required - branches)
+        if missing:
+            raise ValueError(f"{where}: {name} missing fields {', '.join(missing)}")
+        if configuration is not None:
+            states = ("noRF", "RF") if str(inp_dict["EPSSET"]).startswith("low") else ("noRF",)
+            for kind in ("prompt", "random"):
+                for state in states:
+                    try:
+                        joint_d_colleague_tree_expression(configuration, kind, branches, rf_state=state)
+                    except ValueError as exc:
+                        raise ValueError(f"{where}: {name}: {exc}") from exc
+
+    return _joint_d_merged_trees(root, _joint_d_skim_directory(),
+                                _joint_d_run_cohort(inp_dict, phi_setting, role),
+                                particle, names, label, check_branches)
+
+
+def _joint_d_kaon_source_views(data, dummy, inp_dict, phi_setting):
+    from apply_cuts import select_joint_d_colleague_skim
+    from background_config import joint_d_colleague_configuration, resolve_joint_d_selection
+
+    eps = inp_dict["EPSSET"]
+    apply_rf = str(eps).startswith("low")
+    cohort = resolve_joint_d_selection(inp_dict)
+    configuration = None
+    if cohort["profile"] == "colleague_q4p4":
+        configuration = joint_d_colleague_configuration(inp_dict, phi_setting)["scientific_configuration"]
+    states = ("noRF", "RF") if apply_rf else ("noRF",)
+    names = {
+        (kind, state): name("kaon", eps, rf_state=state)
+        for kind, name in (("prompt", get_prompt_tree_name), ("random", get_rand_tree_name))
+        for state in states
+    }
+    views = {}
+    for role, root in (("data", data), ("dummy", dummy)):
+        if configuration is None:
+            trees = _joint_d_source_trees(root, inp_dict, phi_setting, "kaon", role, tuple(names.values()))
+            views[role] = {key: trees[name] for key, name in names.items()}
+        else:
+            uncut = "Uncut_Kaon_Events"
+            tree = _joint_d_source_trees(root, inp_dict, phi_setting, "kaon", role,
+                                         (uncut,), configuration)[uncut]
+            views[role] = select_joint_d_colleague_skim(
+                tree, configuration, f"Joint D {phi_setting}/{eps} kaon {role}",
+                apply_rf=apply_rf,
+            )
+    return views
+
+
+def _open_joint_d_kaon_inputs(data_path, dummy_path, inp_dict, phi_setting):
+    label = f"Joint D {phi_setting}/{inp_dict['EPSSET']} kaon"
+    roots = []
+    try:
+        roots.append(_open_joint_d_root(data_path, label + " data"))
+        roots.append(_open_joint_d_root(dummy_path, label + " dummy"))
+        views = _joint_d_kaon_source_views(*roots, inp_dict, phi_setting)
+    except BaseException:
+        for root in roots:
+            root.Close()
+        raise
+    return roots[0], roots[1], views
+
+
+def _open_subtracted_particle_tree_bundle(outpath, phi_setting, subtracted_particle, data_filename, dummy_filename, epsset, *, selected_input=None):
     sub_data_path = f"{outpath}/{phi_setting}_{subtracted_particle}_{data_filename}.root"
     sub_dummy_path = f"{outpath}/{phi_setting}_{subtracted_particle}_{dummy_filename}.root"
     _print_rand_debug(
@@ -589,23 +759,39 @@ def _open_subtracted_particle_tree_bundle(outpath, phi_setting, subtracted_parti
         dummy_path=sub_dummy_path,
         dummy_exists=os.path.exists(sub_dummy_path),
     )
-    sub_root_data = open_root_file(sub_data_path)
-    sub_root_dummy = open_root_file(sub_dummy_path)
     sub_prompt_tree_name = get_prompt_tree_name(
         subtracted_particle, epsset, rf_state="noRF"
     )
     sub_rand_tree_name = get_rand_tree_name(
         subtracted_particle, epsset, rf_state="noRF"
     )
+    roots = {}
+    trees = {}
+    try:
+        for role, filename in (("data", sub_data_path), ("dummy", sub_dummy_path)):
+            names = (sub_prompt_tree_name, sub_rand_tree_name)
+            if selected_input is None:
+                roots[role] = open_root_file(filename)
+                trees[role] = {name: roots[role].Get(name) for name in names}
+            else:
+                roots[role] = _open_joint_d_root(filename, f"Joint D {phi_setting}/{epsset} pion {role}")
+                trees[role] = _joint_d_source_trees(
+                    roots[role], selected_input, phi_setting, subtracted_particle, role, names,
+                )
+    except BaseException:
+        for root in roots.values():
+            if root:
+                root.Close()
+        raise
     bundle = {
-        "sub_root_data": sub_root_data,
-        "sub_root_dummy": sub_root_dummy,
+        "sub_root_data": roots["data"],
+        "sub_root_dummy": roots["dummy"],
         "prompt_tree_name": sub_prompt_tree_name,
         "rand_tree_name": sub_rand_tree_name,
-        "prompt_tree": sub_root_data.Get(sub_prompt_tree_name),
-        "rand_tree": sub_root_data.Get(sub_rand_tree_name),
-        "dummy_prompt_tree": sub_root_dummy.Get(sub_prompt_tree_name),
-        "dummy_rand_tree": sub_root_dummy.Get(sub_rand_tree_name),
+        "prompt_tree": trees["data"][sub_prompt_tree_name],
+        "rand_tree": trees["data"][sub_rand_tree_name],
+        "dummy_prompt_tree": trees["dummy"][sub_prompt_tree_name],
+        "dummy_rand_tree": trees["dummy"][sub_rand_tree_name],
     }
     _print_rand_debug(
         "resolved subtraction tree names",
@@ -629,56 +815,69 @@ def _open_kaon_proton_cleaning_tree_bundle(
     norm_factor_data,
     norm_factor_dummy,
     n_windows,
+    *,
+    selected_views=None,
 ):
     no_rf_prompt_name = get_prompt_tree_name(particle_type, epsset, rf_state="noRF")
     no_rf_rand_name = get_rand_tree_name(particle_type, epsset, rf_state="noRF")
     rf_prompt_name = get_prompt_tree_name(particle_type, epsset, rf_state="RF")
     rf_rand_name = get_rand_tree_name(particle_type, epsset, rf_state="RF")
+    def imported_tree(role, kind, state, name):
+        if selected_views is not None:
+            return selected_views[role].get((kind, state))
+        root = infile_data if role == "data" else infile_dummy
+        return root.Get(name) if root is not None else None
+
     bundle = {
         "sources": {
             "prompt": {
                 "tree_name": no_rf_prompt_name,
-                "tree": infile_data.Get(no_rf_prompt_name) if infile_data is not None else None,
+                "tree": imported_tree("data", "prompt", "noRF", no_rf_prompt_name),
                 "coefficient": float(norm_factor_data),
             },
             "rand": {
                 "tree_name": no_rf_rand_name,
-                "tree": infile_data.Get(no_rf_rand_name) if infile_data is not None else None,
+                "tree": imported_tree("data", "random", "noRF", no_rf_rand_name),
                 "coefficient": -float(norm_factor_data) / float(n_windows),
             },
             "dummy_prompt": {
                 "tree_name": no_rf_prompt_name,
-                "tree": infile_dummy.Get(no_rf_prompt_name) if infile_dummy is not None else None,
+                "tree": imported_tree("dummy", "prompt", "noRF", no_rf_prompt_name),
                 "coefficient": -float(norm_factor_dummy),
             },
             "dummy_rand": {
                 "tree_name": no_rf_rand_name,
-                "tree": infile_dummy.Get(no_rf_rand_name) if infile_dummy is not None else None,
+                "tree": imported_tree("dummy", "random", "noRF", no_rf_rand_name),
                 "coefficient": float(norm_factor_dummy) / float(n_windows),
             },
         },
         "rf_sources": {
             "prompt": {
                 "tree_name": rf_prompt_name,
-                "tree": infile_data.Get(rf_prompt_name) if infile_data is not None else None,
+                "tree": imported_tree("data", "prompt", "RF", rf_prompt_name),
             },
             "rand": {
                 "tree_name": rf_rand_name,
-                "tree": infile_data.Get(rf_rand_name) if infile_data is not None else None,
+                "tree": imported_tree("data", "random", "RF", rf_rand_name),
             },
             "dummy_prompt": {
                 "tree_name": rf_prompt_name,
-                "tree": infile_dummy.Get(rf_prompt_name) if infile_dummy is not None else None,
+                "tree": imported_tree("dummy", "prompt", "RF", rf_prompt_name),
             },
             "dummy_rand": {
                 "tree_name": rf_rand_name,
-                "tree": infile_dummy.Get(rf_rand_name) if infile_dummy is not None else None,
+                "tree": imported_tree("dummy", "random", "RF", rf_rand_name),
             },
         },
         "phi_setting": phi_setting,
         "epsset": epsset,
         "particle_type": particle_type,
     }
+    if selected_views is not None:
+        for tree_group in ("sources", "rf_sources"):
+            for source in bundle[tree_group].values():
+                if source["tree"] is not None:
+                    source["tree_name"] = source["tree"].GetName()
     _print_rand_debug(
         "resolved proton-cleaning tree names",
         particle_type=particle_type,
@@ -2326,8 +2525,13 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
         set_val,
     )
 
-    from background_config import apply_joint_d_colleague_selection
+    from background_config import apply_joint_d_colleague_selection, resolve_joint_d_selection
+    from proton_contamination_weights import iter_proton_source_entries
+    from apply_cuts import original_skim_entry
+
     inp_dict = apply_joint_d_colleague_selection(inp_dict, phi_setting)
+    selection = resolve_joint_d_selection(inp_dict)
+    is_joint_d = selection["estimator"] == "joint_d"
     particle_type = inp_dict["ParticleType"]
     epsset = inp_dict["EPSSET"]
     set_val(inp_dict)
@@ -2341,22 +2545,25 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
 
         # The charge/normalization resolver is the existing owner of the
         # prompt/random/dummy physical coefficients.
-        from background_config import validate_joint_d_charge_binding
-        validate_joint_d_charge_binding(inp_dict,phi_setting,dict(
-            data=f"{OUTPATH}/{phi_setting}_{particle_type}_{inp_dict['InDATAFilename']}.root",
-            dummy=f"{OUTPATH}/{phi_setting}_{particle_type}_{inp_dict['InDUMMYFilename']}.root"))
-        get_eff_charge({"phi_setting": phi_setting}, inp_dict, all_data=False)
         data_path = "{}/{}_{}_{}.root".format(
             OUTPATH, phi_setting, particle_type, inp_dict["InDATAFilename"]
         )
         dummy_path = "{}/{}_{}_{}.root".format(
             OUTPATH, phi_setting, particle_type, inp_dict["InDUMMYFilename"]
         )
-        if not (os.path.isfile(data_path) and os.path.isfile(dummy_path)):
-            raise FileNotFoundError("prepass source tree file missing for {}".format(phi_setting))
-        data_file = open_root_file(data_path)
-        dummy_file = open_root_file(dummy_path)
-        owned_files.extend((data_file, dummy_file))
+        if is_joint_d:
+            data_file, dummy_file, selected_views = _open_joint_d_kaon_inputs(
+                data_path, dummy_path, inp_dict, phi_setting,
+            )
+            owned_files.extend((data_file, dummy_file))
+        else:
+            if not (os.path.isfile(data_path) and os.path.isfile(dummy_path)):
+                raise FileNotFoundError("prepass source tree file missing for {}".format(phi_setting))
+            data_file = open_root_file(data_path)
+            dummy_file = open_root_file(dummy_path)
+            owned_files.extend((data_file, dummy_file))
+            selected_views = None
+        get_eff_charge({"phi_setting": phi_setting}, inp_dict, all_data=False)
         source_bundle = _open_kaon_proton_cleaning_tree_bundle(
             data_file,
             dummy_file,
@@ -2367,14 +2574,16 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
             float(inp_dict["normfac_data"]),
             float(inp_dict["normfac_dummy"]),
             _resolve_prepass_random_window_count(inp_dict, phi_setting),
+            selected_views=selected_views,
         )
-        hole_cut = (
-            apply_HGCer_hole_cut(inp_dict["Q2"], inp_dict["W"], epsset, phi_setting)
-            if particle_type in ("kaon", "pion")
-            else None
-        )
-        from background_config import joint_d_hgcer_cut
-        hole_cut = joint_d_hgcer_cut(inp_dict, phi_setting, hole_cut)
+        if selection["profile"] == "colleague_q4p4":
+            from background_config import joint_d_hgcer_cut
+            hole_cut = joint_d_hgcer_cut(inp_dict, phi_setting, None)
+        else:
+            hole_cut = (
+                apply_HGCer_hole_cut(inp_dict["Q2"], inp_dict["W"], epsset, phi_setting)
+                if particle_type in ("kaon", "pion") else None
+            )
         hole_contains = hole_cut.IsInside if hole_cut is not None else None
     else:
         hole_contains = source_bundle.get("hole_contains")
@@ -2387,7 +2596,7 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
         selected = 0
         seen = 0
         if tree is not None:
-            for entry_index, event in enumerate(tree):
+            for entry_index, event in iter_proton_source_entries(tree):
                 seen += 1
                 state = evaluate_pre_particle_subtraction_event(
                     event,
@@ -2413,6 +2622,8 @@ def build_pre_particle_subtraction_binning_payload(phi_setting, inp_dict, *, sou
                         "physical_coefficient": coefficient,
                     }
                 )
+                if is_joint_d:
+                    records[-1]["original_source"] = original_skim_entry(tree, entry_index)
                 selected += 1
         source_stats[str(source_label)] = {
             "tree_name": (source_spec or {}).get("tree_name"),
@@ -2820,8 +3031,10 @@ def rand_sub(
     kaon_signal_shape_payload=None,
     kaon_sigma0_shape_payload=None,
 ):
-    from background_config import apply_joint_d_colleague_selection
+    from background_config import apply_joint_d_colleague_selection, resolve_joint_d_selection
     inpDict = apply_joint_d_colleague_selection(inpDict, phi_setting)
+    selection = resolve_joint_d_selection(inpDict)
+    selected_joint_d = selection["estimator"] == "joint_d"
     total_start = perf_counter()
     setup_start = perf_counter()
 
@@ -2911,57 +3124,54 @@ def rand_sub(
     # Define data root file trees of interest
 
     rootFileData = f"{OUTPATH}/{phi_setting}_{ParticleType}_{InDATAFilename}.root"
-    if not os.path.isfile(rootFileData):
-        print("\n\nERROR: No data file found called {}\n\n".format(rootFileData))
-        histDict.update({ "phi_setting" : phi_setting})
-        return histDict
-
-    InFile_DATA = open_root_file(rootFileData)
-
-    prompt_tree_name = get_prompt_tree_name(
-        ParticleType, EPSSET, rf_state="noRF"
-    )
-    rand_tree_name = get_rand_tree_name(
-        ParticleType, EPSSET, rf_state="noRF"
-    )
-
-    TBRANCH_DATA  = InFile_DATA.Get(prompt_tree_name)
-
-    TBRANCH_RAND  = InFile_DATA.Get(rand_tree_name)
-
-    ################################################################################################################################################
-    # Define dummy root file trees of interest
-
     rootFileDummy = f"{OUTPATH}/{phi_setting}_{ParticleType}_{InDUMMYFilename}.root"
-    if not os.path.isfile(rootFileDummy):
-        print("\n\nERROR: No dummy file found called {}\n\n".format(rootFileDummy))
-        return histDict
+    selected_views = None
+    if selected_joint_d:
+        InFile_DATA, InFile_DUMMY, selected_views = _open_joint_d_kaon_inputs(
+            rootFileData, rootFileDummy, inpDict, phi_setting,
+        )
+        try:
+            sub_tree_bundle = _open_subtracted_particle_tree_bundle(
+                OUTPATH, phi_setting, "pion", InDATAFilename, InDUMMYFilename, EPSSET,
+                selected_input=inpDict,
+            )
+        except BaseException:
+            InFile_DATA.Close()
+            InFile_DUMMY.Close()
+            raise
+        TBRANCH_DATA = selected_views["data"]["prompt", "noRF"]
+        TBRANCH_RAND = selected_views["data"]["random", "noRF"]
+        TBRANCH_DUMMY = selected_views["dummy"]["prompt", "noRF"]
+        TBRANCH_DUMMY_RAND = selected_views["dummy"]["random", "noRF"]
+        if selection["profile"] == "colleague_q4p4":
+            histDict["joint_d_colleague_selection"] = {
+                "scientific_projection_sha256": inpDict["joint_d_colleague_projection"],
+                "classified_tree": "Uncut_Kaon_Events",
+                "entries": {role: {f"{kind}_{state}": tree.GetEntries()
+                                   for (kind, state), tree in views.items()}
+                            for role, views in selected_views.items()},
+            }
+    else:
+        for filename in (rootFileData, rootFileDummy):
+            if not os.path.isfile(filename):
+                print(f"\n\nERROR: No input file found called {filename}\n\n")
+                return histDict
+        prompt_tree_name = get_prompt_tree_name(ParticleType, EPSSET, rf_state="noRF")
+        rand_tree_name = get_rand_tree_name(ParticleType, EPSSET, rf_state="noRF")
+        InFile_DATA = open_root_file(rootFileData)
+        InFile_DUMMY = open_root_file(rootFileDummy)
+        TBRANCH_DATA = InFile_DATA.Get(prompt_tree_name)
+        TBRANCH_RAND = InFile_DATA.Get(rand_tree_name)
+        TBRANCH_DUMMY = InFile_DUMMY.Get(prompt_tree_name)
+        TBRANCH_DUMMY_RAND = InFile_DUMMY.Get(rand_tree_name)
 
-    ################################################################################################################################################
-    # Define HGCer hole cut for KaonLT 2018-19
     hgcer_cutg = None
-    if ParticleType in ("kaon", "pion"):
+    if selection["profile"] == "colleague_q4p4":
+        from background_config import joint_d_hgcer_cut
+        hgcer_cutg = joint_d_hgcer_cut(inpDict, phi_setting, None)
+    elif ParticleType in ("kaon", "pion"):
         from hgcer_hole import apply_HGCer_hole_cut
         hgcer_cutg = apply_HGCer_hole_cut(Q2, W, EPSSET, phi_setting)
-        from background_config import joint_d_hgcer_cut
-        hgcer_cutg = joint_d_hgcer_cut(inpDict, phi_setting, hgcer_cutg)
-
-    ################################################################################################################################################
-
-    from background_config import resolve_joint_d_selection, validate_joint_d_colleague_inputs
-    selected_joint_d = resolve_joint_d_selection(inpDict)["estimator"] == "joint_d"
-    if selected_joint_d and resolve_joint_d_selection(inpDict)["profile"] == "colleague_q4p4":
-        histDict["joint_d_colleague_selection"] = validate_joint_d_colleague_inputs(
-            inpDict, phi_setting, dict(data=rootFileData,dummy=rootFileDummy))
-    InFile_DUMMY = open_root_file(rootFileDummy)
-    from background_config import validate_joint_d_charge_binding
-    if selected_joint_d:
-        histDict["joint_d_charge_contributors"] = validate_joint_d_charge_binding(
-            inpDict,phi_setting,dict(data=rootFileData,dummy=rootFileDummy))
-
-    TBRANCH_DUMMY  = InFile_DUMMY.Get(prompt_tree_name)
-    
-    TBRANCH_DUMMY_RAND  = InFile_DUMMY.Get(rand_tree_name)
 
     ##############
     # HARD CODED #
@@ -4567,6 +4777,7 @@ def rand_sub(
                 norm_factor_data,
                 norm_factor_dummy,
                 nWindows,
+                selected_views=selected_views,
             )
             proton_cleaning_tree_bundle["canonical_t_prepass_samples"] = dict(
                 (inpDict.get("canonical_t_prepass_samples") or {}).get(phi_setting, {})
@@ -4633,14 +4844,10 @@ def rand_sub(
                 scope_payload,
                 analysis_scope="setting-wide",
             )
-            sub_tree_bundle = _open_subtracted_particle_tree_bundle(
-                OUTPATH,
-                phi_setting,
-                SubtractedParticle,
-                InDATAFilename,
-                InDUMMYFilename,
-                EPSSET,
-            )
+            if not selected_joint_d:
+                sub_tree_bundle = _open_subtracted_particle_tree_bundle(
+                    OUTPATH, phi_setting, SubtractedParticle, InDATAFilename, InDUMMYFilename, EPSSET,
+                )
             component_targets = {
                 "hgcer_xy": P_hgcer_xAtCer_vs_yAtCer_DATA,
                 "hgcer_xy_nohole": P_hgcer_nohole_xAtCer_vs_yAtCer_DATA if ParticleType == "kaon" else None,
