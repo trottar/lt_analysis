@@ -525,7 +525,12 @@ def prepare_runtime_overlay(repo, worktree, *, workspace_repo=None):
     matches = list(re.finditer(rb"(?m)^(LTANAPATH[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*)(\r?$)", original_bytes))
     require(len(matches) == 1, "ltsep_ltanapath_assignment_not_unique")
     match = matches[0]
-    patched = original_bytes[:match.start(2)] + str(worktree).encode("utf-8") + original_bytes[match.end(2):]
+    target = str(worktree)
+    if workspace_repo is not None:
+        # SetPath matches the canonical caller prefix against raw .path text
+        # before expanding ${USER}. VOLATILEPATH can be a different alias.
+        target = target.replace("/" + baseline["USER"] + "/", "/${USER}/", 1)
+    patched = original_bytes[:match.start(2)] + target.encode("utf-8") + original_bytes[match.end(2):]
     selected.write_bytes(patched)
     protected = {str(file): sha256(file) for file in (package_file, pathing, original_config)}
     env = analysis_environment(overlay)
