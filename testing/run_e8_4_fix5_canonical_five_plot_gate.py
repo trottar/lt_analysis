@@ -483,7 +483,7 @@ def read_path_config(raw):
     return values
 
 
-def prepare_runtime_overlay(repo, worktree):
+def prepare_runtime_overlay(repo, worktree, *, workspace_repo=None):
     identity = import_identity(repo)
     package_file = Path(identity["package_file"]).resolve()
     package = package_file.parent
@@ -494,7 +494,7 @@ def prepare_runtime_overlay(repo, worktree):
     require(baseline["LTANAPATH"] and Path(baseline["LTANAPATH"]).is_absolute() and
             Path(baseline["LTANAPATH"]).resolve() == repo.resolve(), "baseline_ltanapath_not_ordinary_repo")
     parent = worktree.parent.resolve()
-    cleanup_path(repo, parent, worktree, "analysis")
+    cleanup_path(workspace_repo if workspace_repo is not None else repo, parent, worktree, "analysis")
     overlay = parent / "runtime-python"
     require(not overlay.exists(), "ltsep_overlay_already_exists")
     overlay.mkdir()

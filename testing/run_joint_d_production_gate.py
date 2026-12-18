@@ -8,7 +8,12 @@ ltsep overlay, caller probes, launcher and generic collector without old pin edi
 from __future__ import annotations
 import argparse,hashlib,json,os,re,shutil,sys,zipfile
 from pathlib import Path
-import numpy as np
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 try:
     from . import run_e8_4_fix5_canonical_five_plot_gate as isolated
 except ImportError:
@@ -39,6 +44,7 @@ def private_inputs(path):
 
 def verify_selected_products(worktree,outdir,selection):
     """Science checks precede collection; copy exact producer bytes unchanged."""
+    import numpy as np
     sys.path[:0]=[str(worktree/"src/utility"),str(worktree/"src/cuts")]
     from frozen_manifest import load_joint_d_iteration_zero
     root=worktree/"src/kaon";records=[];payload_hashes=[]
@@ -104,8 +110,57 @@ def collect_checked_bundle(collector,source,attempt,pending,source_commit,record
     return result
 
 
-def execute(repo,source_commit,environment,output):
-    repo=Path(repo).resolve(strict=True);output=Path(output).resolve()
+def volatile_destination(repo, output):
+    fields = isolated.path_fields(repo, repo)
+    configured = Path(fields["VOLATILEPATH"])
+    require(configured.is_absolute(), "missing_absolute_volatile_path")
+    volatile = configured.resolve(strict=True)
+    require(volatile.is_dir() and volatile != Path(volatile.anchor)
+            and not repo.is_relative_to(volatile) and not volatile.is_relative_to(repo)
+            and volatile != Path.home().resolve(), "invalid_volatile_root")
+    if output is None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        output = volatile / ("KaonLT_JointD_Colleague_" + stamp + ".zip")
+    output = Path(output).absolute()
+    parent = output.parent.resolve(strict=True)
+    require(parent.is_dir() and parent.is_relative_to(volatile) and not output.is_symlink(),
+            "output_must_be_under_ltsep_volatile")
+    return volatile, parent / output.name
+
+
+@contextmanager
+def volatile_repository(repo, volatile, commit):
+    # A linked worktree alone would still write administrative files into
+    # the ordinary .git directory. Only read its objects via Git alternates.
+    with tempfile.TemporaryDirectory(prefix="kaonlt-joint-d-git-", dir=volatile) as tmp:
+        local = Path(tmp)
+        isolated.git(volatile, "clone", "--shared", "--no-checkout", "--quiet",
+                     "--", str(repo), str(local))
+        require(isolated.git(local, "rev-parse", "HEAD") == commit, "volatile_clone_head_changed")
+        yield local
+
+
+def execute(repo,source_commit,environment,output=None):
+    repo=Path(repo).resolve(strict=True)
+    volatile,output=volatile_destination(repo,output)
+    controls = {"GIT_OPTIONAL_LOCKS": "0", "TMPDIR": str(volatile),
+                "PYTHONDONTWRITEBYTECODE": "1"}
+    previous = {key: os.environ.get(key) for key in controls}
+    old_tempdir = tempfile.tempdir
+    tempfile.tempdir = str(volatile)
+    os.environ.update(controls)
+    try:
+        return _execute(repo,source_commit,environment,output,volatile)
+    finally:
+        tempfile.tempdir = old_tempdir
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _execute(repo,source_commit,environment,output,volatile):
     require(re.fullmatch(r"[0-9a-f]{40}",source_commit) and source_commit!=BASE,"reviewed_implementation_commit_required")
     before=isolated.snapshot(repo)
     index_name=Path(isolated.git(repo,"rev-parse","--git-path","index"))
@@ -115,20 +170,35 @@ def execute(repo,source_commit,environment,output):
     isolated.git(repo,"merge-base","--is-ancestor",BASE,source_commit)
     for line in before["porcelain"].splitlines():require(line[3:] in isolated.FARM_OUTPUTS or line[3:].startswith("OUTPUT/"),"dirty_gate_source:"+line)
     require(not output.exists() and not output.is_relative_to(repo),"output_must_be_fresh_and_external")
-    attempt=output.with_suffix(".attempt");attempt.mkdir(parents=False,exist_ok=False)
+    attempt=output.with_suffix(".attempt");attempt.mkdir(mode=0o700,parents=False,exist_ok=False)
     status=dict(schema="joint_d_production_owner/v1",complete=False,stage="inputs",source_commit=source_commit,opening=before)
     pending=attempt/"pending.zip";overlay=None;records=[]
     def save(): (attempt/"status.json").write_text(json.dumps(status,indent=2,allow_nan=False)+"\n")
     try:
         env,inputs=private_inputs(environment);status["inputs"]=inputs
-        with isolated.owned_worktree(repo,source_commit,"analysis") as worktree:
-            status["stage"]="overlay";save();child,overlay=isolated.prepare_runtime_overlay(repo,worktree)
+        with volatile_repository(repo,volatile,source_commit) as local, isolated.owned_worktree(local,source_commit,"analysis") as worktree:
+            status["stage"]="overlay";save()
+            child,overlay=isolated.prepare_runtime_overlay(repo,worktree,workspace_repo=local)
+            scratch=worktree.parent/"runtime-tmp"
+            scratch.mkdir(mode=0o700)
+            for key in ("HOME","TMPDIR","TEMP","TMP","XDG_CACHE_HOME","MPLCONFIGDIR","PYTHONPYCACHEPREFIX"):
+                child[key]=str(scratch)
+            child["PYTHONDONTWRITEBYTECODE"]="1"
             for key in list(child):
                 if key.startswith(("LT_ANALYSIS_JOINT_D_","LT_JOINT_D_")) or key=="LT_ANALYSIS_ESTIMATOR":child.pop(key)
             child.update(env)
             child["LT_JOINT_D_ISOLATED_MERGE"] = "1"
             status["path_probes"]=isolated.probe_paths(worktree,child,overlay["baseline_paths"])
-            status["external_links"]=isolated.external_symlink_preflight(worktree,status["path_probes"][0]["paths"])
+            paths=status["path_probes"][0]["paths"]
+            require(Path(paths["VOLATILEPATH"]).resolve(strict=True)==volatile,
+                    "volatile_path_changed")
+            for path in (volatile/"log", volatile/"OUTPUT"/"Analysis"/(paths["ANATYPE"]+"LT")):
+                require(path.resolve().is_relative_to(volatile), "volatile_link_escape")
+            status["external_links"]=isolated.external_symlink_preflight(worktree,paths)
+            for link in status["external_links"]["links"]:
+                if Path(link["path"]).name in ("OUTPUTS", "worksim"):
+                    require(Path(link["resolved_target"]).is_relative_to(volatile),
+                            "simc_writable_link_outside_volatile")
             sys.path.insert(0,str(worktree/"src/utility"))
             from background_config import resolve_joint_d_selection
             selection=resolve_joint_d_selection(environ=child);status["selection"]=selection
@@ -142,7 +212,7 @@ def execute(repo,source_commit,environment,output):
             check.write_text(json.dumps(dict(source_commit=source_commit,selection=selection,products=records,inputs=inputs,scientific_admission="separate review; not implied by owner success"),indent=2)+"\n")
             records.append(dict(basename=check.name,sha256=sha256(check),bytes=check.stat().st_size))
             status["stage"]="collector";save()
-            with isolated.owned_worktree(repo,source_commit,"source") as source:
+            with isolated.owned_worktree(local,source_commit,"source") as source:
                 with isolated.collection_module(source) as collector:
                     collect_checked_bundle(collector,source,attempt,pending,source_commit,records)
             verify_zip(pending,records);private_inputs(environment);isolated.verify_ltsep_preservation(overlay)
@@ -166,7 +236,7 @@ def execute(repo,source_commit,environment,output):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo",type=Path,required=True);p.add_argument("--source-commit",required=True)
-    p.add_argument("--environment",type=Path,required=True);p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--environment",type=Path,required=True);p.add_argument("--output",type=Path,help="Fresh ZIP under installed ltsep VOLATILEPATH (default: timestamped there)")
     a=p.parse_args(argv)
     try: print(execute(a.repo,a.source_commit,a.environment,a.output))
     except Exception as exc:print("Joint D owner failed: "+str(exc),file=sys.stderr);return 1

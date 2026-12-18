@@ -1137,22 +1137,77 @@ class SelectedAdditionalGates(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"incomplete"):
                 owner.collect_checked_bundle(collector,ROOT,attempt,root/"failed.zip","f"*40,records,command_runner=source_io)
 
+    def test_joint_d_volatile_only_destinations(self):
+        sys.path.insert(0, str(ROOT / "testing"))
+        import run_joint_d_production_gate as owner
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repo, home, vol = root / "group" / "repo", root / "home", root / "volatile"
+            for path in (repo, home, vol):
+                path.mkdir(parents=True)
+            with mock.patch.object(owner.isolated, "path_fields", return_value={"VOLATILEPATH": str(vol)}):
+                self.assertEqual(owner.volatile_destination(repo, None)[1].parent, vol)
+                self.assertEqual(owner.volatile_destination(repo, vol / "ok.zip")[1], vol / "ok.zip")
+                for dest in (home, repo, repo.parent):
+                    with self.assertRaisesRegex(ValueError, "under_ltsep_volatile"):
+                        owner.execute(repo, "f"*40, home / "private.json", dest / "bad.zip")
+                    self.assertFalse((dest / "bad.attempt").exists())
+                if os.name == "posix":
+                    (vol / "escape").symlink_to(home, target_is_directory=True)
+                    with self.assertRaisesRegex(ValueError, "under_ltsep_volatile"):
+                        owner.volatile_destination(repo, vol / "escape/bad.zip")
+
+    @unittest.skipUnless(os.name == "posix", "farm worktree ownership requires POSIX")
+    def test_volatile_worktree_admin_and_failure_cleanup(self):
+        sys.path.insert(0, str(ROOT / "testing"))
+        import run_joint_d_production_gate as owner
+        git = owner.isolated.git
+        commit = git(ROOT, "rev-parse", "HEAD")
+        before = git(ROOT, "worktree", "list", "--porcelain")
+        with tempfile.TemporaryDirectory() as directory:
+            vol = Path(directory).resolve()
+            with self.assertRaisesRegex(RuntimeError, "simulated child failure"):
+                with owner.volatile_repository(ROOT, vol, commit) as local:
+                    with owner.isolated.owned_worktree(local, commit, "analysis") as work:
+                        with owner.isolated.owned_worktree(local, commit, "source") as source:
+                            for tree in (work, source):
+                                self.assertTrue(tree.is_relative_to(vol))
+                                for key in ("--git-dir", "--git-common-dir"):
+                                    admin = git(tree, "rev-parse", "--path-format=absolute", key)
+                                    self.assertTrue(Path(admin).resolve().is_relative_to(vol))
+                                self.assertEqual(git(tree, "rev-parse", "HEAD"), commit)
+                            self.assertEqual(git(ROOT, "worktree", "list", "--porcelain"), before)
+                            raise RuntimeError("simulated child failure")
+            self.assertEqual(list(vol.iterdir()), [])
+        self.assertEqual(git(ROOT, "worktree", "list", "--porcelain"), before)
+
     def test_owner_rejects_child_partial_and_collector_failures(self):
         sys.path.insert(0,str(ROOT/"testing"))
         import run_joint_d_production_gate as owner
         from contextlib import contextmanager
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);repo=root/"repo";repo.mkdir();work=root/"analysis";work.mkdir()
+            root=Path(directory);repo=root/"repo";repo.mkdir()
             (repo/"index").write_bytes(b"original fixture index")
             state=dict(head="f"*40,origin_test="f"*40,branch="test",porcelain="",farm_local_sha256={})
             @contextmanager
             def owned(*args):yield work
-            def child(worktree,path,env):path.write_text("Low Epsilon Completed!\n");return child.code
+            def child(worktree,path,env):
+                volatile = target.parent.resolve()
+                for location in (path, worktree, env["HOME"], env["TMPDIR"], env["XDG_CACHE_HOME"]):
+                    self.assertTrue(Path(location).resolve().is_relative_to(volatile))
+                self.assertEqual(Path(tempfile.gettempdir()), volatile)
+                path.write_text("Low Epsilon Completed!\n")
+                return child.code
             envfile=root/"environment.json";original=root/"input";original.write_bytes(b"original")
             envfile.write_text(json.dumps(dict(environment={"LT_ANALYSIS_ESTIMATOR":"joint_d"},inputs={str(original):hashlib.sha256(original.read_bytes()).hexdigest()})))
             for code in (4,0):
-                child.code=code;target=root/(str(code)+".zip")
-                with mock.patch.object(owner.isolated,"snapshot",return_value=state),mock.patch.object(owner.isolated,"git",return_value="index"),mock.patch.object(owner.isolated,"owned_worktree",owned),mock.patch.object(owner.isolated,"prepare_runtime_overlay",return_value=({},dict(baseline_paths={}))),mock.patch.object(owner.isolated,"probe_paths",return_value=[dict(paths={})]),mock.patch.object(owner.isolated,"external_symlink_preflight",return_value={}),mock.patch.object(owner.isolated,"run_analysis",side_effect=child),mock.patch.object(owner.isolated,"verify_preservation",return_value={"passed":True}),mock.patch.object(owner.isolated,"verify_ltsep_preservation",return_value={"passed":True}):
+                child.code=code
+                paths={"VOLATILEPATH":str(root/"volatile"),"ANATYPE":"Kaon"}
+                target=Path(paths["VOLATILEPATH"])/(str(code)+".zip")
+                target.parent.mkdir(exist_ok=True)
+                work=target.parent/str(code)/"analysis"
+                work.mkdir(parents=True)
+                with mock.patch.object(owner.isolated,"path_fields",return_value=paths),mock.patch.object(owner,"volatile_repository",owned),mock.patch.object(owner.isolated,"snapshot",return_value=state),mock.patch.object(owner.isolated,"git",return_value="index"),mock.patch.object(owner.isolated,"owned_worktree",owned),mock.patch.object(owner.isolated,"prepare_runtime_overlay",return_value=({},dict(baseline_paths={}))),mock.patch.object(owner.isolated,"probe_paths",return_value=[dict(paths=paths)]),mock.patch.object(owner.isolated,"external_symlink_preflight",return_value={"links":[]}),mock.patch.object(owner.isolated,"run_analysis",side_effect=child),mock.patch.object(owner.isolated,"verify_preservation",return_value={"passed":True}),mock.patch.object(owner.isolated,"verify_ltsep_preservation",return_value={"passed":True}):
                     with self.assertRaises(ValueError):owner.execute(repo,"f"*40,envfile,target)
                 self.assertFalse(target.exists());status=json.loads(target.with_suffix(".attempt").joinpath("status.json").read_text())
                 self.assertFalse(status["complete"]);self.assertEqual(status["stage"],"ordinary_launcher")
