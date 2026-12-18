@@ -664,6 +664,94 @@ class SelectedAdditionalGates(unittest.TestCase):
             self.assertIn("_open_joint_d_kaon_inputs(", src[src.index("def rand_sub("):])
             self.assertIn("n_windows=pion_nWindows", src)
 
+    def test_pion_bundle_survives_from_open_to_authoritative_consumers(self):
+        source = ROOT / "src/cuts/rand_sub.py"
+        tree = ast.parse(source.read_bytes())
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+        def project(statements):
+            """Keep the real bundle writes, consumers, and their branch guards."""
+            kept = []
+            for stmt in statements:
+                if isinstance(stmt, (ast.If, ast.Try)):
+                    stmt.body = project(stmt.body)
+                    stmt.orelse = project(stmt.orelse)
+                    if stmt.body or stmt.orelse:
+                        stmt.body = stmt.body or [ast.copy_location(ast.Pass(), stmt)]
+                        kept.append(stmt)
+                elif isinstance(stmt, ast.Assign):
+                    target = ast.unparse(stmt.targets[0])
+                    if target in {"sub_tree_bundle", "pion_control_cache",
+                                  "histDict['_joint_d_runtime_context']"}:
+                        kept.append(stmt)
+                elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                    if ast.unparse(stmt.value.func) == "build_setting_t_bin_pion_parents":
+                        kept.append(stmt)
+            return kept
+
+        body = functions["rand_sub"].body
+        through_parents = next(i for i, stmt in enumerate(body) if any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "build_setting_t_bin_pion_parents" for node in ast.walk(stmt)
+        ))
+        routing = compile(ast.Module(body=project(body[:through_parents + 1]), type_ignores=[]),
+                          str(source), "exec")
+        # Run the authoritative cache's real input checks before leaving the
+        # ROOT-dependent portion of that consumer outside this unit test.
+        guard = functions["_build_authoritative_pion_control_source_cache"]
+        through_check = next(i for i, stmt in enumerate(guard.body) if any(
+            isinstance(node, ast.Constant)
+            and node.value == "pion_control_cache_requires_subtracted_particle_tree_bundle"
+            for node in ast.walk(stmt)
+        ))
+        guard.body = guard.body[:through_check + 1]
+        checked = {"validate_kaon_data_coordinate_contract": lambda value: value}
+        exec(compile(ast.Module(body=[guard], type_ignores=[]), str(source), "exec"), checked)
+
+        for estimator in ("legacy", "joint_d"):
+            with self.subTest(estimator=estimator):
+                selected = estimator == "joint_d"
+                inputs = {"POL": "+1", "joint_d_selection": {
+                    "estimator": estimator, "profile": "native", "draws": 128, "seed": 1,
+                }}
+                hist = {}
+                bundle = dict.fromkeys(("prompt_tree", "rand_tree", "dummy_prompt_tree", "dummy_rand_tree"), object())
+                calls = mock.Mock()
+                calls.open_bundle.return_value = bundle
+                calls.cache.side_effect = checked[guard.name]
+                values = dict.fromkeys((
+                    "hole_contains", "evaluate_data_event", "get_shifted_t", "pion_hgcer_delta_edges",
+                    "scope_payload", "kaon_signal_shape_payload", "kaon_sigma0_shape_payload",
+                    "_build_parent_diagnostic_application",
+                ))
+                values.update(
+                    selected_joint_d=selected, inpDict=inputs, histDict=hist, ParticleType="kaon",
+                    SubtractedParticle="pion", EPSSET="low", phi_setting="Left", OUTPATH="fixture",
+                    InDATAFilename="data", InDUMMYFilename="dummy", frozen_t_bins=(.4, .6, .9),
+                    frozen_phi_bins=(-180, 180), proton_t_products=[{}, {}], proton_cleaning_result={},
+                    proton_cleaning_tree_bundle={}, parent_inputs=[{}, {}], component_fit_result={},
+                    coordinate_contract={"coordinate_fingerprint": "fixture"}, MM_offset_DATA=0.,
+                    mm_min=1.1, mm_max=1.16, norm_factor_data=1., norm_factor_dummy=1., pion_nWindows=6.,
+                    resolve_particle_subtraction_mode=lambda inp: "simc_shape_components",
+                    resolve_pion_subtraction_scope=lambda inp: "t_bin",
+                    resolve_joint_d_selection=bg.resolve_joint_d_selection,
+                    _open_subtracted_particle_tree_bundle=calls.open_bundle,
+                    _build_authoritative_pion_control_source_cache=calls.cache,
+                    build_setting_t_bin_pion_parents=calls.build_parents,
+                )
+                exec(routing, values)
+
+                self.assertEqual([call[0] for call in calls.mock_calls],
+                                 ["open_bundle", "cache", "build_parents"])
+                self.assertEqual(calls.open_bundle.call_args.args, ("fixture", "Left", "pion", "data", "dummy", "low"))
+                self.assertEqual(calls.open_bundle.call_args.kwargs, {"selected_input": inputs} if selected else {})
+                self.assertIs(calls.cache.call_args.args[0], bundle)
+                parent_hist = calls.build_parents.call_args.args[0]
+                if selected:
+                    self.assertIs(parent_hist["_joint_d_runtime_context"]["pion_bundle"], bundle)
+                else:
+                    self.assertNotIn("_joint_d_runtime_context", parent_hist)
+
     def test_genuine_five_sigma_inputs_need_no_historical_validation_receipt(self):
         import zipfile
         archive=Path(os.environ["LT_JOINT_D_TEST_SIGMA_ARCHIVE"])

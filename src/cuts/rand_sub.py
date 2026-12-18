@@ -3125,6 +3125,7 @@ def rand_sub(
 
     rootFileData = f"{OUTPATH}/{phi_setting}_{ParticleType}_{InDATAFilename}.root"
     rootFileDummy = f"{OUTPATH}/{phi_setting}_{ParticleType}_{InDUMMYFilename}.root"
+    sub_tree_bundle = None
     selected_views = None
     if selected_joint_d:
         InFile_DATA, InFile_DUMMY, selected_views = _open_joint_d_kaon_inputs(
@@ -4711,7 +4712,6 @@ def rand_sub(
     component_fit_result = None
     component_subtraction_payload = None
     component_diagnostic_payload = None
-    sub_tree_bundle = None
     proton_cleaning_result = None
     proton_cleaning_application = None
     pion_hgcer_tdelta_diagnostic = None
