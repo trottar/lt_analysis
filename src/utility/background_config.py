@@ -450,7 +450,11 @@ def joint_d_hgcer_cut(inp_dict, phi_setting, ordinary_cut):
     row=joint_d_colleague_configuration(inp_dict,phi_setting)
     from ROOT import TCutG
     vertices=row["scientific_configuration"]["analysis"]["hgcer_hole"]
-    cut=TCutG("joint_d_colleague_"+str(phi_setting)+str(inp_dict["EPSSET"]),len(vertices))
+    # A named TCutG deletes the previous object of that name, even while
+    # rand_sub holds its IsInside callback during nested SIMC loads.
+    from uuid import uuid4
+    name = f"joint_d_colleague_{phi_setting}_{inp_dict['EPSSET']}_{uuid4().hex}"
+    cut = TCutG(name, len(vertices))
     for index,(x,y) in enumerate(vertices): cut.SetPoint(index,float(x),float(y))
     return cut
 

@@ -243,6 +243,43 @@ class IntegrationBoundaries(unittest.TestCase):
 
 
 class SelectedAdditionalGates(unittest.TestCase):
+    def test_colleague_cut_survives_same_setting_simc_loads(self):
+        # ROOT 6.24/08 TCutG(name, n) deletes a same-name registered object.
+        registry = {}
+
+        class Cut:
+            def __init__(self, name, count):
+                self.name = name
+                self.points = [None] * count
+                registry[name] = self
+
+            def SetPoint(self, index, x, y):
+                self.points[index] = [x, y]
+
+            def IsInside(self, x, y):
+                if registry[self.name] is not self:
+                    raise ReferenceError("same-name TCutG invalidated data selection")
+                return (x, y)
+
+        control = dict(estimator="joint_d", profile="colleague_q4p4", draws=128, seed=1)
+        with mock.patch.dict(sys.modules, {"ROOT": mock.Mock(TCutG=Cut)}):
+            for eps, phi in (("low", "Center"), ("low", "Left"), ("high", "Center"),
+                             ("high", "Left"), ("high", "Right")):
+                with self.subTest(epsilon=eps, setting=phi):
+                    inp = dict(EPSSET=eps, joint_d_selection=control)
+                    row = bg.joint_d_colleague_configuration(inp, phi)
+                    points = row["scientific_configuration"]["analysis"]["hgcer_hole"]
+                    data = bg.joint_d_hgcer_cut(inp, phi, None)
+                    contains = data.IsInside
+                    for _ in range(5):  # pi-n, Delta, SIDIS, Lambda and Sigma0
+                        sim = bg.joint_d_hgcer_cut(inp, phi, None)
+                        self.assertEqual(sim.points, points)
+                    self.assertEqual(contains(1., 2.), (1., 2.))
+                    self.assertEqual(data.points, points)
+            native = dict(EPSSET="low", joint_d_selection=dict(control, profile="native"))
+            ordinary = object()
+            self.assertIs(bg.joint_d_hgcer_cut(native, "Center", ordinary), ordinary)
+
     def test_all_released_settings_use_their_own_cuts_and_coordinates(self):
         import apply_cuts
         from data_coordinates import build_kaon_data_coordinate_contract
