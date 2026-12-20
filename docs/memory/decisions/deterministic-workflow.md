@@ -13,9 +13,26 @@ do not establish farm readiness or scientific acceptance.
 
 ### Coverage of the published interface
 
-Preparation checks a declared launcher, mode and option names. Command
-generation and native result ingestion support only the specific full-mode
-route above. The tool has no general debug or failed-attempt receiver.
+Production preparation rejects unsupported owners, modes, argument layouts,
+checker and collector declarations, and incompatible return routes before
+writing a review packet. Only the native full route above supports production
+commands and success admission. Ordinary debug remains available separately
+through an applicable reviewed owner. A missing packet adapter describes
+tool coverage, not a failed run.
+
+Use `diagnose --environment ...` with either a production packet (`--packet`)
+or an explicit `--owner` and available independent expectations
+(`--source-commit`, `--attempt-sha256`, `--request-id`). Supply only named
+originals. Each of `--status`, `--terminal`, `--log`, `--bundle` and
+`--run-summary` takes a private role and relative path. Native failures can
+leave the original artifact-root status without delivered companions.
+The separate direct owner keeps its final status outside the ZIP in the
+sibling attempt directory. Its receipt supports diagnosis only.
+
+Read the JSON classification, attribution, missing roles and uncertainty
+together. A zero diagnostic exit means a report was produced. A missing
+original identity differs from an omitted delivery. Contradictory timelines
+cannot establish the first failure. Diagnosis grants no review or admission.
 A direct owner's original status may follow another schema. Determine
 compatibility before commissioning a run under [COMMUNICATION](../COMMUNICATION.md).
 Keep independent direct evidence in its original schema. The native companion
@@ -219,7 +236,11 @@ history syntax and unknown placeholders are rejected.
 
 `command --packet ... --environment ...` rechecks source, publication, reviews,
 memory health and exact declared input files before emitting a user tcsh
-command. It never executes that command. Existing owner preflights, source
+command. Production rendering always requires the private environment,
+even with no declared inputs. It checks the repository binding, destination
+roles, resolved attempt digest and fresh original and delivery names.
+Preparation checks these destinations when given an environment. Rendering
+does not verify the eventual shell bindings or execute the command. Existing owner preflights, source
 pins, isolation, validators and scientific admissions remain in force.
 Static declaration checks are not a substitute for independent owner review.
 

@@ -23,7 +23,7 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve(strict=True)
         self.repo = self.base / "repo"
         self.repo.mkdir()
         (self.base / "reviewed-evidence").write_bytes(b"actual fixture review evidence\n")
@@ -88,7 +88,7 @@ class WorkflowTests(unittest.TestCase):
         _, req, _ = w.packet_read(packet)
         for gate in w.required_gates(req["operation"]):
             out = self.out()
-            w.record(packet, gate, self.receipt(packet, gate), out)
+            w.record(packet, gate, self.receipt(packet, gate), out, root=self.repo)
             packet = out
         return packet
 
@@ -106,6 +106,12 @@ class WorkflowTests(unittest.TestCase):
         with self.remote():
             w.synchronize(self.repo, packet, out)
         return out
+
+    def production_environment(self):
+        artifacts = self.base / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        return {"REPO_ROOT": str(self.repo), "ARTIFACT_ROOT": str(artifacts),
+                "BUNDLE_ROOT": str(self.base)}
 
     def retrieval(self):
         req = copy.deepcopy(self.req)
@@ -148,7 +154,8 @@ class WorkflowTests(unittest.TestCase):
         self.write(w.NATIVE_PROFILE, json.dumps(profile))
         self.write(w.NATIVE_AUTHORITY, (root / w.NATIVE_AUTHORITY).read_text(encoding="utf-8"))
         self.write("src/main.py", "# fixture producer, never executed\n")
-        self.write("testing/collect_pion_hgcer_validation_bundle.py", "# fixture collector, never executed\n")
+        for path in (w.NATIVE_COLLECTOR, w.NATIVE_HELPER):
+            self.write(path, (root / path).read_text(encoding="utf-8"))
         self.g("add", "."); self.g("commit", "-qm", "native receipt source fixture")
         self.head = self.g("rev-parse", "HEAD").strip()
         req = self.production()
@@ -205,10 +212,10 @@ class WorkflowTests(unittest.TestCase):
                     else:
                         content = w.encode({"fixture_artifact": name})
                     raw[prefix + "/" + name] = content
+        path = w.collection_destination({"BUNDLE_ROOT": self.base}, self.base / "returned.zip").as_posix()
         p["native"] = {"configuration_sha256": {eps: c["sha256"] for eps, c in approved.items()},
-                       "attempt_sha256": w.sha((self.base / "returned.zip").as_posix().encode())}
+                       "attempt_sha256": w.sha(path.encode())}
         checks = [{"name": n, "returncode": 0, "stdout": "", "stderr": ""} for n in sorted(w.NATIVE_CHECKS)]
-        path = (self.base / "returned.zip").as_posix()
         worktree = {"head": self.head, "detached": True, "owner_created": True,
                     "path": "/fixture/execution-A/analysis"}
         log = b"LOCAL fixture owner log; no launcher execution\n"
@@ -341,7 +348,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(p.read_text(), "still pending\n")
 
     def test_review_requires_order(self):
-        packet = self.prepare(self.production())
+        packet = self.prepare(self.native_fixture()["request"])
         with self.assertRaisesRegex(w.Blocked, "review_prerequisite:work_review"):
             w.record(packet, "diff_review", self.receipt(packet, "diff_review"), self.out())
 
@@ -386,9 +393,11 @@ class WorkflowTests(unittest.TestCase):
             self.prepare(req)
 
     def test_owner_must_declare_actual_launcher(self):
-        self.write("testing/owner.py", "COMMAND=['other.sh']\n")
+        req = self.native_fixture()["request"]
+        owner = self.repo / w.NATIVE_OWNER
+        self.write(w.NATIVE_OWNER, owner.read_text().replace("./run_Prod_Analysis.sh", "./other.sh"))
         with self.assertRaisesRegex(w.Blocked, "production_owner_launcher_not_declared"):
-            self.prepare(self.production())
+            self.prepare(req)
 
     def test_sync_needs_reviews(self):
         with self.assertRaisesRegex(w.Blocked, "review_missing"):
@@ -415,18 +424,159 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(w.Blocked, "analysis_cannot_run_farm"):
             w.command(self.repo, self.prepare())
 
-    def test_unsupported_owner_cannot_generate_production_command(self):
-        packet = self.ready(self.production())
-        with self.remote(), self.assertRaisesRegex(w.Blocked, "native_production_command_unsupported"):
-            w.command(self.repo, packet)
+    def test_unsupported_owner_cannot_prepare_reviewable_packet(self):
+        output = self.out()
+        with self.assertRaisesRegex(w.Blocked, "native_owner_unsupported:testing/owner.py"):
+            w.prepare(self.repo, self.production(), output)
+        self.assertFalse(output.exists())
+        req = self.production()
+        req["production"]["owner"] = req["production"]["chain"]["invocation"] = w.DIRECT_OWNER
+        with self.assertRaisesRegex(w.Blocked, "production_packet_adapter_missing"):
+            w.prepare(self.repo, req, output)
+        self.assertFalse(output.exists())
+
+    def test_production_capabilities_checked_independently_before_packet_write(self):
+        req = self.native_fixture()["request"]
+        replacements = (
+            (w.NATIVE_OWNER, '"4p4", "2p74"]', '"4p4", "2p74", "-d"]',
+             "production_mode_does_not_match_owner"),
+            (w.NATIVE_OWNER, '"4p4", "2p74"]', '"5p5", "3p02"]',
+             "production_launcher_command_unsupported"),
+            (w.NATIVE_OWNER, "def verify_artifacts(", "def missing_verify_artifacts(",
+             "production_checker_unavailable"),
+            (w.NATIVE_COLLECTOR, "def collect_validation_bundle(", "def missing_collect_validation_bundle(",
+             "production_support_entry_missing"),
+            (w.NATIVE_HELPER, "def gate_status_path(", "def missing_gate_status_path(",
+             "production_support_entry_missing"),
+        )
+        for path, original, replacement, reason in replacements:
+            with self.subTest(path=path, reason=reason):
+                before = (self.repo / path).read_text(encoding="utf-8")
+                self.assertIn(original, before)
+                self.write(path, before.replace(original, replacement, 1))
+                try:
+                    output = self.out()
+                    with self.assertRaisesRegex(w.Blocked, reason):
+                        w.prepare(self.repo, req, output)
+                    self.assertFalse(output.exists())
+                finally:
+                    self.write(path, before)
+        for reader, reason in (("read_native_evidence", "production_success_reader_missing"),
+                               ("diagnose_result", "production_diagnostic_reader_missing")):
+            with self.subTest(reader=reader), patch.object(w, reader, None):
+                output = self.out()
+                with self.assertRaisesRegex(w.Blocked, reason):
+                    w.prepare(self.repo, req, output)
+                self.assertFalse(output.exists())
+
+    def test_native_packet_rechecks_capability_source_and_inputs(self):
+        req = self.native_fixture()["request"]
+        inputs = self.base / "inputs"
+        inputs.mkdir()
+        environment = {**self.production_environment(), "INPUT": str(inputs)}
+        artifacts = Path(environment["ARTIFACT_ROOT"])
+        data = inputs / "binding.json"
+        data.write_bytes(b"original")
+        req["inputs"] = [{"role": "INPUT", "path": data.name, "sha256": w.sha(data.read_bytes()),
+                          "producer": "original-input-source", "cohort": "fixture"}]
+        packet = self.ready(req)
+        with self.remote():
+            self.assertEqual(w.command(self.repo, packet, environment),
+                             'cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
+                             '"${KAONLT_PYTHON}" -B "' + w.NATIVE_OWNER + '" '
+                             '"--source-commit" "' + self.head + '" "--repo" "${KAONLT_REPO_ROOT}" '
+                             '"--outdir" "${KAONLT_ARTIFACT_ROOT}" "--output" "${KAONLT_BUNDLE_ROOT}/returned.zip" '
+                             '"--candidate-materialization-dir" "${KAONLT_ARTIFACT_ROOT}/candidate"\n')
+            with self.assertRaisesRegex(w.Blocked, "native_delivery_collides_with_original_status"):
+                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(artifacts)))
+            with self.assertRaisesRegex(w.Blocked, "native_destination_attempt_mismatch"):
+                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(inputs)))
+            data.write_bytes(b"changed")
+            with self.assertRaisesRegex(w.Blocked, "input_hash_mismatch"):
+                w.command(self.repo, packet, environment)
+        members, _, source = w.packet_read(packet)
+        members["native/source/collector.py"] = b"raise RuntimeError('must never run')\n"
+        source["handoff_digest"] = w.handoff_digest(members, source)
+        members["source.json"] = w.encode(source)
+        forged = self.out()
+        w.archive_write(forged, members)
+        with self.assertRaisesRegex(w.Blocked, "native_reviewed_source_mismatch"):
+            w.packet_read(forged)
+        self.write(w.NATIVE_COLLECTOR, "# drift after review\n")
+        with self.remote(), self.assertRaisesRegex(w.Blocked, "source_or_current_drift"):
+            w.command(self.repo, packet, environment)
 
     def test_publication_advance_invalidates_command(self):
-        packet = self.ready(self.production())
+        packet = self.ready(self.native_fixture()["request"])
         self.write("unrelated.txt", "fixture\n")
         self.g("add", "unrelated.txt")
         self.g("commit", "-qm", "fixture publication advance")
         with self.remote(), self.assertRaisesRegex(w.Blocked, "publication_changed_since_review"):
-            w.command(self.repo, packet)
+            w.command(self.repo, packet, self.production_environment())
+
+    def test_production_command_requires_destination_bindings_without_inputs(self):
+        request = self.native_fixture()["request"]
+        self.assertEqual(request["inputs"], [])
+        packet = self.ready(request)
+        environment = self.production_environment()
+        with self.remote():
+            with self.assertRaisesRegex(w.Blocked, "command_production_environment_missing"):
+                w.command(self.repo, packet)
+            for role in ("REPO_ROOT", "ARTIFACT_ROOT", "BUNDLE_ROOT"):
+                with self.subTest(role=role), self.assertRaisesRegex(w.Blocked, "role_missing:" + role):
+                    w.command(self.repo, packet, {k: v for k, v in environment.items() if k != role})
+            with self.assertRaisesRegex(w.Blocked, "production_repository_role_mismatch"):
+                w.command(self.repo, packet, dict(environment, REPO_ROOT=str(self.base)))
+            with self.assertRaisesRegex(w.Blocked, "native_delivery_collides_with_original_status"):
+                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=environment["ARTIFACT_ROOT"]))
+            alternative = self.base / "other-destination"
+            alternative.mkdir()
+            with self.assertRaisesRegex(w.Blocked, "native_destination_attempt_mismatch"):
+                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(alternative)))
+            (self.base / "returned.log").write_bytes(b"pre-existing companion")
+            with self.assertRaisesRegex(w.Blocked, "native_delivery_destination_exists"):
+                w.command(self.repo, packet, environment)
+            (self.base / "returned.log").unlink()
+            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment))
+
+    def test_native_original_and_delivered_destinations_are_exclusive(self):
+        request = self.native_fixture()["request"]
+        packet = self.ready(request)
+        environment = self.production_environment()
+        for role, label, suffixes in (
+                ("ARTIFACT_ROOT", "original", (".log", "-gate-status.json")),
+                ("BUNDLE_ROOT", "delivery", (".log", "-run-summary.json", "-gate-status.json"))):
+            for suffix in suffixes:
+                with self.subTest(role=role, suffix=suffix):
+                    occupied = Path(environment[role]) / ("returned" + suffix)
+                    occupied.write_bytes(b"old owner bytes")
+                    reason = "native_" + label + "_destination_exists:" + suffix
+                    try:
+                        with self.remote(), self.assertRaisesRegex(w.Blocked, reason):
+                            w.command(self.repo, packet, environment)
+                        output = self.out()
+                        with self.assertRaisesRegex(w.Blocked, reason):
+                            w.prepare(self.repo, request, output, environment)
+                        self.assertFalse(output.exists())
+                        self.assertEqual(occupied.read_bytes(), b"old owner bytes")
+                    finally:
+                        occupied.unlink()
+        with self.remote():
+            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment))
+
+    def test_native_fixture_attempt_uses_resolved_destination_spelling(self):
+        request = self.native_fixture()["request"]
+        environment = self.production_environment()
+        packet = self.ready(request)
+        root = Path(environment["BUNDLE_ROOT"])
+        spelling = Path(str(root).lower()) if os.name == "nt" else root / "artifacts" / ".."
+        resolved = w.collection_destination({"BUNDLE_ROOT": spelling}, spelling / "returned.zip")
+        self.assertEqual(resolved.as_posix(), (root / "returned.zip").as_posix())
+        self.assertEqual(w.sha(resolved.as_posix().encode()),
+                         request["production"]["native"]["attempt_sha256"])
+        with self.remote():
+            self.assertIn(w.NATIVE_OWNER, w.command(
+                self.repo, packet, dict(environment, BUNDLE_ROOT=str(spelling))))
 
     def test_command_rejects_shell_injection(self):
         for value in ("$(touch bad)", "x;exit", "!history", "{UNKNOWN}", "x\ny"):
@@ -519,15 +669,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(packet.read_bytes(), before)
 
     def test_owner_failure_not_hidden_by_child_success(self):
-        packet = self.ready(self.production())
-        status = {"status": "failed", "failure_reason": "checker", "analysis_returncode": 0,
+        packet = self.ready(self.native_fixture()["request"])
+        status = {"schema_version": w.NATIVE_STATUS_SCHEMA,
+                  "status": "failed", "failure_reason": "checker", "analysis_returncode": 0,
                   "source_commit": self.head}
         with self.assertRaisesRegex(w.Blocked, "owner_not_successful"):
             w.ingest_result(packet, status, {}, self.out())
 
     def test_production_result_needs_complete_owner_flags_and_matching_source(self):
-        packet = self.ready(self.production())
-        status = {"status": "success", "failure_reason": None, "analysis_returncode": 0,
+        packet = self.ready(self.native_fixture()["request"])
+        status = {"schema_version": w.NATIVE_STATUS_SCHEMA,
+                  "status": "success", "failure_reason": None, "analysis_returncode": 0,
                   "source_commit": self.head, "artifact_verification_completed": True,
                   "collection_completed": True, "zip_verification_completed": False}
         with self.assertRaisesRegex(w.Blocked, "owner_gate_incomplete"):
@@ -600,12 +752,14 @@ class WorkflowTests(unittest.TestCase):
             w.check_source(self.repo, request, source)
 
     def test_owner_mode_and_option_must_match_declarations(self):
-        req = self.production()
-        req["production"]["mode"] = "debug"
-        with self.assertRaisesRegex(w.Blocked, "production_mode_does_not_match_owner"):
-            self.prepare(req)
+        req = self.native_fixture()["request"]
+        for mode in ("debug", "automated", "iteration"):
+            req["production"]["mode"] = mode
+            with self.subTest(mode=mode), self.assertRaisesRegex(w.Blocked, "production_mode_unsupported"):
+                self.prepare(req)
         req["production"]["mode"] = "full"
-        req["production"]["argv"].append("--invented-option")
+        owner = self.repo / w.NATIVE_OWNER
+        self.write(w.NATIVE_OWNER, owner.read_text().replace('add_argument("--outdir"', 'add_argument("--invented"'))
         with self.assertRaisesRegex(w.Blocked, "production_owner_option_not_declared"):
             self.prepare(req)
 
@@ -623,16 +777,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(output.exists())
 
     def test_production_result_and_review_bind_actual_returned_files(self):
-        packet = self.ready(self.production())
-        artifacts = self.base / "artifacts"
-        artifacts.mkdir()
-        (artifacts / "returned.zip").write_bytes(b"fixture owner output")
-        status = {"status": "success", "failure_reason": None, "analysis_returncode": 0,
-                  "source_commit": self.head, "artifact_verification_completed": True,
-                  "collection_completed": True, "zip_verification_completed": True}
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        status = self.write_native(native)
+        (self.base / "returned.zip").write_bytes(b"fixture owner output substitution")
         output = self.out()
-        with self.assertRaisesRegex(w.Blocked, "production_provenance_unsupported"):
-            w.ingest_result(packet, status, {"ARTIFACT_ROOT": str(artifacts)}, output)
+        with self.assertRaisesRegex(w.Blocked, "input_hash_mismatch"):
+            w.ingest_result(packet, status, native["environment"], output)
         self.assertFalse(output.exists())
 
     def test_result_cannot_claim_a_different_cohort(self):
@@ -666,28 +817,33 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(w.Blocked, "packet_member_set_mismatch"):
             w.packet_read(output)
 
-    def test_production_outputs_can_span_artifact_and_bundle_roots(self):
-        req = self.production()
+    def test_native_rejects_multiple_outputs_across_roots(self):
+        req = self.native_fixture()["request"]
         req["expected_outputs"] = [{"role": "ARTIFACT_ROOT", "path": "status.json"},
                                    {"role": "BUNDLE_ROOT", "path": "returned.zip"}]
-        packet = self.ready(req)
-        artifacts, bundles = self.base / "artifacts", self.base / "bundles"
-        artifacts.mkdir()
-        bundles.mkdir()
-        (artifacts / "status.json").write_bytes(b"fixture status")
-        (bundles / "returned.zip").write_bytes(b"fixture output")
-        status = {"status": "success", "failure_reason": None, "analysis_returncode": 0,
-                  "source_commit": self.head, "artifact_verification_completed": True,
-                  "collection_completed": True, "zip_verification_completed": True}
         output = self.out()
-        with self.assertRaisesRegex(w.Blocked, "production_provenance_unsupported"):
-            w.ingest_result(packet, status, {"ARTIFACT_ROOT": str(artifacts), "BUNDLE_ROOT": str(bundles)}, output)
+        with self.assertRaisesRegex(w.Blocked, "native_output_scope_unsupported"):
+            w.prepare(self.repo, req, output)
+        self.assertFalse(output.exists())
+
+    def test_native_rejects_original_and_delivered_status_collision(self):
+        req = self.native_fixture()["request"]
+        req["expected_outputs"] = ["returned.zip"]
+        argv = req["production"]["argv"]
+        argv[argv.index("--output") + 1] = "{ARTIFACT_ROOT}/returned.zip"
+        output = self.out()
+        with self.assertRaisesRegex(w.Blocked, "native_delivery_collides_with_original_status"):
+            w.prepare(self.repo, req, output)
         self.assertFalse(output.exists())
 
     def test_native_success_ingestion_verify_review_and_independent_replay(self):
         native = self.native_fixture()
-        status = self.write_native(native)
         packet = self.ready(native["request"])
+        with self.remote():
+            command = w.command(self.repo, packet, self.production_environment())
+        self.assertIn(w.NATIVE_OWNER, command)
+        self.assertIn(self.head, command)
+        status = self.write_native(native)
         output = self.out()
         w.ingest_result(packet, status, native["environment"], output, w.encode(status))
         members, _, _ = w.packet_read(output)
@@ -705,10 +861,326 @@ class WorkflowTests(unittest.TestCase):
         reviewed = self.out()
         w.record(replay, "evidence_review", self.receipt(replay, "evidence_review"), reviewed)
         self.assertIn("reviews/evidence_review.json", w.packet_read(reviewed)[0])
+    def test_original_supported_v1_native_packet_can_replay(self):
+        native = self.native_fixture()
+        members, _, source = w.packet_read(self.prepare(native["request"]))
+        for name, _, _ in w.PRODUCTION_SUPPORT_FILES:
+            del members["native/source/" + name]
+        source["handoff_digest"] = w.handoff_digest(members, source)
+        members["source.json"] = w.encode(source)
+        legacy = self.out()
+        w.archive_write(legacy, members)
+        packet, output = self.out(), self.out()
         with self.remote():
-            command = w.command(self.repo, packet)
-        self.assertIn(w.NATIVE_OWNER, command)
-        self.assertIn(self.head, command)
+            w.synchronize(self.repo, self.reviewed(legacy), packet)
+        status = self.write_native(native)
+        with self.assertRaisesRegex(w.Blocked, "legacy_production_requires_reviewed_source"):
+            w.ingest_result(packet, status, native["environment"], output, w.encode(status))
+        w.ingest_result(packet, status, native["environment"], output, w.encode(status), root=self.repo)
+        self.assertTrue(w.decode(w.packet_read(output)[0]["result.json"])["owner_success"])
+
+    def test_diagnose_native_artifact_root_failure_without_delivered_companions(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        private = self.base / "private"
+        private.mkdir()
+        status_path = private / "returned-gate-status.json"
+        evidence = {"status": ["PRIVATE", status_path.name]}
+        env = {"PRIVATE": str(private)}
+        for stage, reason, started, code, failure_stage in (
+                ("candidate_materialization_verification", "materialization_source_or_schema_mismatch",
+                 False, None, "candidate_materialization_verification"),
+                ("completion_markers", "analysis_failed", True, 17, "completion_markers"),
+                ("verify_artifacts", "unclassified: /private/path", True, 0, None)):
+            with self.subTest(stage=stage):
+                status = self.native_diagnostic_record(native, stage, status="failed", failure_reason=reason,
+                    analysis_started=started, analysis_completed=stage == "verify_artifacts",
+                    collector_source_preflight_completed=started, analysis_returncode=code)
+                raw = w.encode(status)
+                status_path.write_bytes(raw)
+                report = w.diagnose_result(env, evidence, packet=packet)
+                self.assertEqual(report["classification"], "failed")
+                self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
+                self.assertEqual(report["last_recorded_stage"], stage)
+                self.assertEqual(report["first_failed_stage"], failure_stage)
+                self.assertEqual(report["child"]["exit"], code)
+                self.assertEqual(report["evidence"]["status"]["sha256"], w.sha(raw))
+                self.assertNotIn("/private/path", json.dumps(report))
+                self.assertEqual(status_path.read_bytes(), raw)
+                self.assertEqual(report["admission"], "diagnostic_only")
+                result_output = self.out()
+                with self.assertRaisesRegex(w.Blocked, "owner_not_successful"):
+                    w.ingest_result(packet, status, env, result_output, raw)
+                self.assertFalse(result_output.exists())
+        with self.assertRaisesRegex(w.Blocked, "result_not_collected"):
+            w.record(packet, "evidence_review", {}, self.out())
+
+    def native_diagnostic_record(self, native, stage, **overrides):
+        original = native["status"]
+        fields = ("schema_version", "source_commit", "expected_zip_path", "kinematic", "settings")
+        return {**{field: original[field] for field in fields},
+                **dict.fromkeys(w.NATIVE_SUCCESS_FLAGS, False),
+                "stage": stage, "status": "running", "failure_reason": None, **overrides}
+
+    def test_diagnose_owner_timeline_conflicts_cannot_assert_first_failure(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        evidence = {"status": ("RETURNED", "status.json")}
+        env = {"RETURNED": str(self.base)}
+        status_path = self.base / "status.json"
+        launched = {"analysis_started": True, "collector_source_preflight_completed": True}
+        completed = {**launched, "analysis_completed": True, "analysis_returncode": 0}
+        for stage, fields, issue in (
+                ("preflight", {"status": "failed", "failure_reason": "analysis_failed"},
+                 "owner_failure_stage_conflict"),
+                ("analysis", {**launched, "analysis_returncode": 0}, "owner_child_stage_conflict"),
+                ("analysis", {**launched, "failure_reason": "analysis_failed"}, "owner_outcome_conflict"),
+                ("completion_markers", {**launched, "status": "failed", "failure_reason": "analysis_failed",
+                                        "analysis_returncode": 0}, "owner_failure_exit_conflict"),
+                ("completion_markers", {**completed, "status": "failed",
+                                        "failure_reason": "full_analysis_completion_missing"},
+                 "owner_failure_completion_conflict"),
+                ("verify_artifacts", {**completed, "analysis_returncode": 22}, "owner_completion_exit_conflict"),
+                ("companion_delivery", {**completed, "artifact_verification_completed": True,
+                                        "collection_completed": True, "zip_verification_completed": False},
+                 "owner_flag_stage_conflict:zip_verification_completed"),
+                ("collection", {**completed, "artifact_verification_completed": True, "status": "failed",
+                                "failure_reason": "collection_failed", "collection_completed": True},
+                 "owner_failure_completion_conflict"),
+                ("verify_zip", {**completed, "artifact_verification_completed": True,
+                                "collection_completed": True, "zip_verification_completed": True},
+                 "owner_flag_stage_conflict:zip_verification_completed")):
+            with self.subTest(stage=stage, issue=issue):
+                status_path.write_bytes(w.encode(self.native_diagnostic_record(native, stage, **fields)))
+                report = w.diagnose_result(env, evidence, packet=packet)
+                self.assertEqual(report["classification"], "conflicting")
+                self.assertIn(issue, report["uncertainty"])
+                self.assertEqual(report["last_recorded_stage"], stage)
+                self.assertEqual(report["attribution"], "unestablished")
+                self.assertIsNone(report["first_failed_stage"])
+                self.assertIsNone(report["first_failed_check"])
+        # A completed ZIP and failed final delivery are consistent.
+        delivery = dict(native["status"], status="failed", stage="complete", analysis_returncode=0,
+                        failure_reason="OSError: /private/late-copy")
+        status_path.write_bytes(w.encode(delivery))
+        report = w.diagnose_result(env, evidence, packet=packet)
+        self.assertEqual(report["classification"], "failed")
+        self.assertIsNone(report["first_failed_stage"])
+        # The direct owner records a zero exit before entering science checks.
+        direct = {"schema": w.DIRECT_STATUS_SCHEMA, "source_commit": self.head, "complete": False}
+        for stage, code, reason in (("inputs", 3, "analysis_failed"),
+                                    ("ordinary_launcher", 3, "ordinary_launcher_command_drift"),
+                                    ("ordinary_launcher", 0, "analysis_failed"),
+                                    ("science_checks", 3, "selected_consumer_identity_invalid"),
+                                    ("collector", 0, "analysis_failed")):
+            with self.subTest(direct_stage=stage, reason=reason):
+                status_path.write_bytes(w.encode(dict(direct, stage=stage, child_returncode=code,
+                                                       error="RuntimeError: " + reason)))
+                report = w.diagnose_result(env, evidence, owner=w.DIRECT_OWNER)
+                self.assertEqual(report["classification"], "conflicting")
+                self.assertIsNone(report["first_failed_check"])
+                self.assertIsNone(report["first_failed_stage"])
+
+    def test_diagnose_success_requires_original_zip_and_companion_identities(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        status = self.write_native(native)
+        path = self.base / "returned-gate-status.json"
+        env = {"RETURNED": str(self.base)}
+        files = {kind: ("RETURNED", "returned" + suffix) for kind, suffix in
+                 (("status", "-gate-status.json"), ("bundle", ".zip"), ("log", ".log"),
+                  ("run-summary", "-run-summary.json"))}
+        for identity in (None, {}, {"sha256": status["zip_identity"]["sha256"]},
+                         dict(status["zip_identity"], bytes=True),
+                         dict(status["zip_identity"], sha256="invalid"),
+                         dict(status["zip_identity"], sha256=int("1" * 64)),
+                         dict(status["zip_identity"], path=None)):
+            with self.subTest(identity=identity):
+                path.write_bytes(w.encode(dict(status, zip_identity=identity)))
+                report = w.diagnose_result(env, files, packet=packet)
+                self.assertEqual(report["classification"], "incomplete")
+                self.assertEqual(report["attribution"], "unestablished")
+                self.assertEqual(report["attempt_binding"], "matched")
+                self.assertIn("original_zip_identity_missing_or_invalid", report["uncertainty"])
+        path.write_bytes(w.encode(dict(status, companion_evidence={})))
+        report = w.diagnose_result(env, files, packet=packet)
+        self.assertEqual(report["classification"], "incomplete")
+        self.assertEqual(report["attribution"], "unestablished")
+        path.write_bytes(w.encode(status))
+        report = w.diagnose_result(env, files, owner=w.NATIVE_OWNER)
+        self.assertEqual(report["classification"], "success_unattributed")
+        with self.subTest("complete identity but missing delivered ZIP"):
+            report = w.diagnose_result(env, {k: v for k, v in files.items() if k != "bundle"}, packet=packet)
+            self.assertEqual(report["classification"], "transfer_incomplete")
+            self.assertEqual(report["missing_roles"], ["bundle"])
+    def test_diagnose_contradictory_native_success_flags(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        status = self.write_native(native)
+        status_path = self.base / "returned-gate-status.json"
+        environment = {"RETURNED": str(self.base)}
+        files = {"status": ["RETURNED", status_path.name],
+                 "bundle": ["RETURNED", "returned.zip"],
+                 "log": ["RETURNED", "returned.log"],
+                 "run-summary": ["RETURNED", "returned-run-summary.json"]}
+        control = w.diagnose_result(environment, files, packet=packet)
+        self.assertEqual(control["classification"], "success_reported")
+        self.assertEqual(control["attribution"], "matched_expected_source_and_attempt")
+        for flag in ("analysis_started", "analysis_completed", "artifact_verification_completed",
+                     "collector_source_preflight_completed", "collection_completed",
+                     "zip_verification_completed", "worktree_cleanup_completed"):
+            for variant in ("false", "missing", "integer"):
+                with self.subTest(flag=flag, variant=variant):
+                    contradictory = dict(status)
+                    if variant == "missing":
+                        del contradictory[flag]
+                    else:
+                        contradictory[flag] = False if variant == "false" else 1
+                    raw = w.encode(contradictory)
+                    status_path.write_bytes(raw)
+                    report = w.diagnose_result(environment, files, packet=packet)
+                    self.assertEqual(report["classification"], "conflicting")
+                    self.assertEqual(report["attribution"], "unestablished")
+                    self.assertEqual(report["evidence"]["status"]["binding"], "unestablished")
+                    self.assertEqual(report["source_binding"], "matched")
+                    self.assertEqual(report["attempt_binding"], "matched")
+                    self.assertIn("owner_gate_incomplete:" + flag, report["uncertainty"])
+                    self.assertIsNone(report["first_failed_check"])
+                    output = self.out()
+                    with self.assertRaisesRegex(w.Blocked, "owner_gate_incomplete:" + flag):
+                        w.ingest_result(packet, contradictory, native["environment"], output, raw)
+                    self.assertFalse(output.exists())
+
+    def test_diagnose_direct_exit_preservation_and_separate_transfer(self):
+        status_path = self.base / "status.json"
+        bundle = self.base / "partial.zip"
+        bundle.write_bytes(b"partial")
+        attempt = "/original/private/returned.zip"
+        env = {"DIRECT": str(self.base)}
+        files = {"status": ["DIRECT", status_path.name], "bundle": ["DIRECT", bundle.name]}
+        expected = {"owner": w.DIRECT_OWNER, "source_commit": self.head,
+                    "attempt_sha256": w.sha(attempt.encode()), "request_id": "direct-fixture"}
+        status = {"schema": w.DIRECT_STATUS_SCHEMA, "source_commit": self.head, "complete": False,
+                  "stage": "ordinary_launcher", "child_returncode": 9,
+                  "error": "RuntimeError: analysis_failed",
+                  "preservation_error": "ordinary_index_bytes_changed: /private/file",
+                  "inadmissible_partial_zip": "/must/not/be/opened.zip"}
+        for code, stage, error in ((9, "ordinary_launcher", "analysis_failed"),
+                                  (0, "science_checks", "selected_consumer_identity_invalid")):
+            with self.subTest(exit=code):
+                status.update(child_returncode=code, stage=stage, error="RuntimeError: " + error)
+                status_path.write_bytes(w.encode(status))
+                report = w.diagnose_result(env, files, **expected)
+                self.assertEqual(report["classification"], "failed")
+                self.assertEqual(report["first_failed_check"], error)
+                self.assertEqual(report["first_failed_stage"], stage)
+                self.assertEqual(report["child"]["exit"], code)
+                self.assertEqual(report["preservation_errors"][0]["check"], "ordinary_index_bytes_changed")
+                self.assertEqual(report["source_binding"], "matched")
+                self.assertEqual(report["attempt_binding"], "unavailable")
+                self.assertEqual(report["attribution"], "unestablished")
+                self.assertNotIn("/private/", json.dumps(report))
+        status = {"schema": w.DIRECT_STATUS_SCHEMA, "source_commit": self.head, "complete": True,
+                  "stage": "verified", "child_returncode": 0, "zip_path": attempt,
+                  "zip_sha256": w.sha(bundle.read_bytes()), "zip_bytes": bundle.stat().st_size}
+        status_path.write_bytes(w.encode(status))
+        self.assertEqual(w.diagnose_result(env, files, **expected)["classification"], "unsupported")
+        without_identity = {key: value for key, value in status.items() if key != "zip_bytes"}
+        status_path.write_bytes(w.encode(without_identity))
+        incomplete = w.diagnose_result(env, files, **expected)
+        self.assertEqual(incomplete["classification"], "incomplete")
+        self.assertEqual(incomplete["attribution"], "unestablished")
+        self.assertIn("original_zip_identity_missing_or_invalid", incomplete["uncertainty"])
+        self.assertEqual(incomplete["packet_adapter_issue"], "production_packet_adapter_missing")
+        status_path.write_bytes(w.encode(status))
+        missing = w.diagnose_result(env, {"bundle": files["bundle"]}, **expected)
+        self.assertEqual(missing["classification"], "transfer_incomplete")
+        self.assertEqual(missing["missing_roles"], ["status"])
+        self.assertEqual(missing["packet_adapter_issue"], "production_packet_adapter_missing")
+        packet = self.ready(self.native_fixture()["request"])
+        with self.assertRaisesRegex(w.Blocked, "production_packet_adapter_missing"):
+            w.ingest_result(packet, status, env, self.out())
+        self.assertEqual(w.diagnose_result(env, files, packet=packet)["classification"], "conflicting")
+
+    def test_diagnose_incomplete_wrong_attempt_and_preflight_records(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        path = self.base / "diagnosis.json"
+        files = {"status": ["PRIVATE", path.name]}
+        env = {"PRIVATE": str(self.base)}
+        path.write_bytes(b'{"stage":')
+        self.assertEqual(w.diagnose_result(env, files, packet=packet)["classification"], "incomplete")
+        for changes, classification in (
+                ({"schema_version": "unknown/v2"}, "unsupported"),
+                (self.native_diagnostic_record(native, "analysis", analysis_started=True,
+                                               collector_source_preflight_completed=True), "incomplete"),
+                ({"source_commit": "0" * 40}, "conflicting"),
+                ({"expected_zip_path": "/unapproved/returned.zip"}, "conflicting"),
+                ({"mode": "lineage-preflight-only", "expected_zip_path": None, "zip_identity": None,
+                  "analysis_started": False, "analysis_completed": False,
+                  "analysis_returncode": None}, "unsupported")):
+            with self.subTest(changes=changes):
+                original = native["status"] if changes.get("status") != "running" else {}
+                path.write_bytes(w.encode(dict(original, **changes)))
+                report = w.diagnose_result(env, files, packet=packet)
+                self.assertEqual(report["classification"], classification)
+                self.assertIsNone(report["first_failed_check"])
+        path.write_bytes(b'{"schema_version":"truncated"}')
+        terminal = self.base / "terminal.txt"
+        terminal.write_bytes(b"Canonical-five gate failed: output_directory_missing: /private/path\n")
+        environment_path = self.base / "environment.json"
+        environment_path.write_bytes(w.encode(env))
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(w.main(["--root", str(self.repo), "diagnose", "--owner", w.NATIVE_OWNER,
+                                     "--environment", str(environment_path),
+                                     "--terminal", "PRIVATE", terminal.name]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["classification"], "terminal_failure_unbound")
+        self.assertEqual(report["terminal_error"]["check"], "output_directory_missing")
+        self.assertIsNone(report["last_recorded_stage"])
+        self.assertIsNone(report["observed_attempt_sha256"])
+        self.assertEqual(report["child"]["state"], "unknown")
+        self.assertNotIn("/private/path", out.getvalue())
+
+    def test_diagnose_streams_large_log_and_rejects_collision_traversal_and_mutation(self):
+        path = self.base / "original.log"
+        chunk = b"x" * (1024 * 1024)
+        expected = hashlib.sha256()
+        with path.open("wb") as stream:
+            for _ in range(33):
+                stream.write(chunk)
+                expected.update(chunk)
+        env = {"PRIVATE": str(self.base)}
+        evidence = {"log": ["PRIVATE", path.name]}
+        report = w.diagnose_result(env, evidence, owner=w.NATIVE_OWNER)
+        self.assertEqual(report["evidence"]["log"]["bytes"], 33 * len(chunk))
+        self.assertEqual(report["evidence"]["log"]["sha256"], expected.hexdigest())
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_evidence_role_collision"):
+            w.diagnose_result(env, {**evidence, "bundle": evidence["log"]}, owner=w.NATIVE_OWNER)
+        with self.assertRaisesRegex(w.Blocked, "relative_path_invalid"):
+            w.diagnose_result(env, {"log": ["PRIVATE", "../outside"]}, owner=w.NATIVE_OWNER)
+        stream_digest = w.digest_stream
+        def mutate(stream, destination=None):
+            result = stream_digest(stream, destination)
+            with path.open("ab") as changed:
+                changed.write(b"mutated")
+            return result
+        with patch.object(w, "digest_stream", side_effect=mutate), \
+                self.assertRaisesRegex(w.Blocked, "input_changed_during_collection"):
+            w.diagnose_result(env, evidence, owner=w.NATIVE_OWNER)
+
+    def test_diagnose_rejects_alias_escape(self):
+        private = self.base / "private"
+        private.mkdir()
+        outside = self.base / "outside.log"
+        outside.write_bytes(b"outside role")
+        try:
+            (private / "alias.log").symlink_to(outside)
+        except OSError:
+            self.skipTest("OS does not permit fixture symlinks")
+        with self.assertRaisesRegex(w.Blocked, "file_missing_or_outside_role"):
+            w.diagnose_result({"PRIVATE": str(private)}, {"log": ["PRIVATE", "alias.log"]},
+                              owner=w.NATIVE_OWNER)
 
     def test_fresh_science_approved_before_two_distinct_execution_observations(self):
         resolver = w.native_expected_configuration
@@ -734,7 +1206,7 @@ class WorkflowTests(unittest.TestCase):
         approved_hashes = dict(first["request"]["production"]["native"]["configuration_sha256"])
         self.assertFalse((self.base / "returned.zip").exists())
         with self.remote():
-            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet_first))
+            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet_first, self.production_environment()))
         output_first = self.out()
         status = self.write_native(first)
         w.ingest_result(packet_first, status, first["environment"], output_first, w.encode(status))
@@ -886,10 +1358,13 @@ class WorkflowTests(unittest.TestCase):
                     req["production"]["argv"][-3] = "{BUNDLE_ROOT}/wrong.zip"
                 else:
                     req["production"]["chain"]["checker"] = "testing/checker.py"
-                packet = self.ready(req)
                 output = self.out()
                 with self.assertRaisesRegex(w.Blocked, reason):
-                    w.ingest_result(packet, status, native["environment"], output, w.encode(status))
+                    if change == "configuration":
+                        packet = self.ready(req)
+                        w.ingest_result(packet, status, native["environment"], output, w.encode(status))
+                    else:
+                        w.prepare(self.repo, req, output)
                 self.assertFalse(output.exists())
         summary = copy.deepcopy(native["summary"])
         summary["setting_verification"] = summary["setting_verification"][:-1]
@@ -963,14 +1438,9 @@ class WorkflowTests(unittest.TestCase):
         self.head = self.g("rev-parse", "HEAD").strip()
         req["production"]["owner"] = owner
         req["production"]["chain"]["invocation"] = owner
-        packet = self.ready(req)
-        status = {"schema_version": "e8_2_baseline_five_yield_gate_status/v1", "status": "success",
-                  "failure_reason": None, "analysis_returncode": 0, "source_commit": self.head,
-                  "artifact_verification_completed": True, "collection_completed": True,
-                  "zip_verification_completed": True}
         output = self.out()
         with self.assertRaisesRegex(w.Blocked, "native_identity_missing:e8_2_owner_status.zip_identity"):
-            w.ingest_result(packet, status, {}, output)
+            w.prepare(self.repo, req, output)
         self.assertFalse(output.exists())
 
     def test_native_zip_structure_failure_cases(self):
@@ -1152,8 +1622,21 @@ class WorkflowTests(unittest.TestCase):
                 self.assertFalse(reviewed.exists())
 
     def test_legacy_or_self_consistent_forged_production_packet_is_not_admitted(self):
-        packet = self.ready(self.production())
-        members, request, source = w.packet_read(packet)
+        members, _, source = w.packet_read(self.prepare())
+        request = self.production()
+        members["request.json"] = w.encode(request)
+        source["handoff_digest"] = w.handoff_digest(members, source)
+        members["source.json"] = w.encode(source)
+        legacy = self.out()
+        w.archive_write(legacy, members)
+        with self.assertRaisesRegex(w.Blocked, "native_owner_unsupported"):
+            w.record(legacy, "work_review", {}, self.out())
+        with self.assertRaisesRegex(w.Blocked, "native_owner_unsupported"):
+            w.synchronize(self.repo, legacy, self.out())
+        with self.assertRaisesRegex(w.Blocked, "native_owner_unsupported"):
+            w.command(self.repo, legacy)
+        with self.assertRaisesRegex(w.Blocked, "native_owner_unsupported"):
+            w.ingest_result(legacy, {}, {}, self.out())
         members["result.json"] = w.encode({**w.binding(request, source),
             "owner_success": True, "operation": "production", "outputs": []})
         forged = self.out()

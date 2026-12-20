@@ -39,10 +39,19 @@ HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
 NATIVE_OWNER = "testing/run_e8_4_fix5_canonical_five_plot_gate.py"
+NATIVE_HELPER = "testing/run_e8_4_fix5_left_lowe_plot_gate.py"
+NATIVE_COLLECTOR = "testing/collect_pion_hgcer_validation_bundle.py"
+NATIVE_STATUS_SCHEMA = "e8_4_fix5_canonical_five_owner_gate_status/v1"
+DIRECT_OWNER = "testing/run_joint_d_production_gate.py"
+DIRECT_STATUS_SCHEMA = "joint_d_production_owner/v1"
+E82_OWNER = "testing/run_e8_2_canonical_five_baseline_yield_gate.py"
+NATIVE_COMMAND = ["./run_Prod_Analysis.sh", "4p4", "2p74"]
 NATIVE_PROFILE = "testing/pion_hgcer_validation_bundle_profile_e8_4_canonical_five.json"
 NATIVE_AUTHORITY = "src/utility/background_config.py"
 NATIVE_SOURCE_FILES = (("owner.py", NATIVE_OWNER), ("profile.json", NATIVE_PROFILE),
                        ("background_config.py", NATIVE_AUTHORITY))
+PRODUCTION_SUPPORT_FILES = (("diagnostic-owner.py", NATIVE_HELPER, "gate_status_path"),
+                            ("collector.py", NATIVE_COLLECTOR, "collect_validation_bundle"))
 # Closed schema of resolve_analysis_runtime_config(), background_config.py:245.
 NATIVE_RUNTIME_KEYS = frozenset({"Q2", "W", "source", "config_hash", "mm_min", "mm_max",
     "ratio_threshold_spread_percent", "auto_rebin_phi", "min_phi_bins", "t_phi_support_policy",
@@ -79,6 +88,9 @@ NATIVE_CHECKS = {"required_analysis_commit_ancestor", "committed_files_after_req
                  "method_a_acceptance_contract_unittest", "phase_f_runtime_contract_unittest",
                  "validation_bundle_collector_unittest", "git_diff_check",
                  "git_diff_check_required_analysis_commit_range"}
+NATIVE_SUCCESS_FLAGS = ("analysis_started", "analysis_completed", "artifact_verification_completed",
+                        "collector_source_preflight_completed", "collection_completed",
+                        "zip_verification_completed", "worktree_cleanup_completed")
 
 
 def file_signature(info):
@@ -306,9 +318,11 @@ def validate_request(request):
                 "production_mode")
         require(isinstance(p["argv"], list) and all(isinstance(a, str) for a in p["argv"]),
                 "production_argv")
-        require(isinstance(p["chain"], dict) and set(p["chain"]) == {
-            "launcher", "producer", "checker", "collector", "invocation"},
-                "production_chain_incomplete")
+        chain_fields = {"launcher", "producer", "checker", "collector", "invocation"}
+        require(isinstance(p["chain"], dict), "production_chain_incomplete")
+        missing = sorted(chain_fields - set(p["chain"]))
+        require(not missing, "production_chain_incomplete:missing=" + ",".join(missing))
+        require(set(p["chain"]) == chain_fields, "production_chain_incomplete:unexpected_fields")
         require(p["chain"]["launcher"] == "run_Prod_Analysis.sh"
                 and p["chain"]["invocation"] == p["owner"], "production_chain_wrong_owner")
         for value in p["chain"].values():
@@ -497,17 +511,22 @@ def review_binding(request, source, gate, members):
     return result
 
 
+def reviewed_native_bytes(members, source, name, path):
+    raw = members.get("native/source/" + name)
+    require(isinstance(raw, bytes), "native_reviewed_source_missing:" + path)
+    canonical = raw.replace(b"\r\n", b"\n")
+    blob = hashlib.sha1(b"blob " + str(len(canonical)).encode() + b"\0" + canonical).hexdigest()
+    identity = source["entries"].get(path)
+    require(isinstance(identity, dict) and identity.get("mode") in {"100644", "100755"}
+            and identity.get("blob") == blob, "native_reviewed_source_mismatch:" + path)
+    return raw, blob
+
+
 def native_sources(members, source):
     """Read declarations from the reviewed source bytes, never import an owner."""
     declarations = {}
     for name, path in NATIVE_SOURCE_FILES:
-        raw = members.get("native/source/" + name)
-        require(isinstance(raw, bytes), "native_reviewed_source_missing:" + path)
-        canonical = raw.replace(b"\r\n", b"\n")
-        blob = hashlib.sha1(b"blob " + str(len(canonical)).encode() + b"\0" + canonical).hexdigest()
-        identity = source["entries"].get(path)
-        require(isinstance(identity, dict) and identity.get("blob") == blob,
-                "native_reviewed_source_mismatch:" + path)
+        raw, blob = reviewed_native_bytes(members, source, name, path)
         if "native_producer_source" in source:
             original = source["native_producer_source"]
             require(isinstance(original, dict) and isinstance(original.get("blobs"), dict)
@@ -659,24 +678,166 @@ def native_identity(payload, record, label, size_key="bytes"):
 
 def native_invocation(request):
     p = request["production"]
-    require(p["chain"] == {"launcher": "run_Prod_Analysis.sh", "producer": "src/main.py",
-            "checker": NATIVE_OWNER, "collector": "testing/collect_pion_hgcer_validation_bundle.py",
-            "invocation": NATIVE_OWNER}, "native_execution_chain_mismatch")
+    for field, expected in {"launcher": "run_Prod_Analysis.sh", "producer": "src/main.py",
+                            "checker": NATIVE_OWNER, "collector": NATIVE_COLLECTOR,
+                            "invocation": NATIVE_OWNER}.items():
+        observed = p["chain"][field]
+        require(observed == expected,
+                f"native_execution_chain_mismatch:{field}:expected={expected}:observed={observed}")
     outputs = output_declarations(request)
-    require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip"),
+    require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip")
+            and outputs[0]["role"] in {"ARTIFACT_ROOT", "BUNDLE_ROOT"}
+            and PurePosixPath(outputs[0]["path"]).stem,
             "native_output_scope_unsupported:one_native_zip_required")
+    require(outputs[0]["role"] != "ARTIFACT_ROOT" or "/" in outputs[0]["path"],
+            "native_delivery_collides_with_original_status:ARTIFACT_ROOT")
     argv = p["argv"]
     required = {"--source-commit", "--repo", "--outdir", "--output", "--candidate-materialization-dir"}
     require(len(argv) == 2 * len(required) and set(argv[::2]) == required,
             "native_invocation_mismatch")
     args = dict(zip(argv[::2], argv[1::2]))
-    require(args["--source-commit"] == "{SOURCE_COMMIT}" and args["--repo"] == "{REPO_ROOT}"
-            and args["--outdir"] == "{ARTIFACT_ROOT}"
-            and args["--output"] == "{" + outputs[0]["role"] + "}/" + outputs[0]["path"]
-            and args["--candidate-materialization-dir"].startswith("{ARTIFACT_ROOT}/")
-            and p["mode"] == "full", "native_invocation_mismatch")
-    relative(args["--candidate-materialization-dir"].removeprefix("{ARTIFACT_ROOT}/"))
+    for option, expected in {"--source-commit": "{SOURCE_COMMIT}", "--repo": "{REPO_ROOT}",
+                             "--outdir": "{ARTIFACT_ROOT}",
+                             "--output": "{" + outputs[0]["role"] + "}/" + outputs[0]["path"]}.items():
+        require(args[option] == expected, "native_invocation_mismatch:" + option)
+    materialization = args["--candidate-materialization-dir"]
+    require(materialization.startswith("{ARTIFACT_ROOT}/"),
+            "native_invocation_mismatch:--candidate-materialization-dir")
+    relative(materialization.removeprefix("{ARTIFACT_ROOT}/"))
+    for token in argv:
+        tcsh_token(token, "0" * 40)
     return outputs
+
+
+def production_route(request, source, members, *, root=None):
+    """Check one supported packet route using the same reviewed bytes at every gate."""
+    p = request["production"]
+    owner = p["owner"]
+    if owner == E82_OWNER:
+        raise Blocked("native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes")
+    if owner == DIRECT_OWNER:
+        raise Blocked("production_packet_adapter_missing:" + owner)
+    require(owner == NATIVE_OWNER, "native_owner_unsupported:" + owner)
+    require(p["mode"] == "full",
+            f"production_mode_unsupported:{owner}:expected=full:observed={p['mode']}")
+    outputs = native_invocation(request)
+    for role, path in p["chain"].items():
+        identity = source["entries"].get(path)
+        require(isinstance(identity, dict) and identity.get("mode") in {"100644", "100755"}
+                and HEX40.fullmatch(str(identity.get("blob", "")))
+                and path not in request.get("new_files", []),
+                f"production_source_missing:{role}:{path}")
+    _, declarations = native_sources(members, source)
+    module = ast.parse(members["native/source/owner.py"])
+    launcher = declarations.get("COMMAND")
+    require(isinstance(launcher, (list, tuple)) and launcher
+            and launcher[0] == NATIVE_COMMAND[0], "production_owner_launcher_not_declared:" + owner)
+    mode = ("debug" if "-d" in launcher else "automated" if "-a" in launcher else
+            "iteration" if any(isinstance(a, str) and a.startswith("-i") for a in launcher[1:])
+            else "full")
+    require(mode == p["mode"],
+            f"production_mode_does_not_match_owner:{owner}:expected={p['mode']}:observed={mode}")
+    require(list(launcher) == NATIVE_COMMAND,
+            f"production_launcher_command_unsupported:{owner}:expected={NATIVE_COMMAND!r}")
+    declared_options = {a.value for node in ast.walk(module)
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "add_argument" for a in node.args
+                        if isinstance(a, ast.Constant) and isinstance(a.value, str)}
+    for option in p["argv"][::2]:
+        require(option in declared_options, "production_owner_option_not_declared:" + option)
+    functions = {node.name for node in module.body if isinstance(node, ast.FunctionDef)}
+    execute = next((node for node in module.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "execute_gate"), None)
+    calls = {node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+             for node in ast.walk(execute) if isinstance(node, ast.Call)
+             and isinstance(node.func, (ast.Attribute, ast.Name))} if execute else set()
+    gate_class = next((node for node in module.body if isinstance(node, ast.ClassDef)
+                       and node.name == "GateStatus"), None)
+    status_calls = {node.func.attr for node in ast.walk(gate_class) if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)} if gate_class else set()
+    schemas = {value.value for node in ast.walk(gate_class) if isinstance(node, ast.Dict)
+               for key, value in zip(node.keys, node.values) if isinstance(key, ast.Constant)
+               and key.value == "schema_version" and isinstance(value, ast.Constant)} if gate_class else set()
+    require({"verify_artifacts", "verify_completion", "verify_zip"} <= functions
+            and {"verify_artifacts", "verify_completion", "verify_zip"} <= calls,
+            "production_checker_unavailable:" + owner)
+    require("collect_validation_bundle" in calls, "production_collector_unavailable:" + NATIVE_COLLECTOR)
+    require(callable(validate_native) and callable(read_native_evidence)
+            and schemas == {NATIVE_STATUS_SCHEMA} and "deliver_evidence" in calls,
+            "production_success_reader_missing:" + owner)
+    require(callable(diagnose_result) and callable(native_diagnostic) and "gate_status_path" in status_calls,
+            "production_diagnostic_reader_missing:" + owner)
+    require("native" in p, "native_configuration_expectations_missing")
+    # Original v1 packets embedded only the owner/profile/authority. Replay
+    # their original evidence with those bindings. A live gate can additionally
+    # read the reviewed dependency bytes from the live source, as prepare does.
+    if root is not None or production_support_embedded(members):
+        support = dict(members)
+        for name, path, function in PRODUCTION_SUPPORT_FILES:
+            locator = "native/source/" + name
+            if root is not None:
+                require(source["entries"].get(path) and path not in request.get("new_files", []),
+                        "production_support_source_missing:" + path)
+                support[locator] = contained(root, path).read_bytes()
+            raw, _ = reviewed_native_bytes(support, source, name, path)
+            require(any(isinstance(node, ast.FunctionDef) and node.name == function
+                        for node in ast.parse(raw).body),
+                    f"production_support_entry_missing:{path}:{function}")
+    return outputs
+
+
+def production_support_embedded(members):
+    return any("native/source/" + name in members for name, _, _ in PRODUCTION_SUPPORT_FILES)
+
+
+def require_legacy_production_source(root, members, request, source):
+    if request["operation"] == "production" and not production_support_embedded(members):
+        require(root is not None, "legacy_production_requires_reviewed_source")
+        production_route(request, source, members, root=root)
+        paths = {*request["production"]["chain"].values(), *(p for _, p in NATIVE_SOURCE_FILES)}
+        for path in sorted(paths):
+            require(git(root, "hash-object", "--", path).decode().strip()
+                    == source["entries"][path]["blob"], "legacy_production_source_mismatch:" + path)
+
+
+def native_status_schema(status):
+    require(isinstance(status, dict), "native_owner_record_invalid")
+    require(not ("schema" in status and "schema_version" in status), "native_owner_schema_conflict")
+    require(status.get("schema") != DIRECT_STATUS_SCHEMA,
+            "production_packet_adapter_missing:" + DIRECT_OWNER)
+    require(status.get("schema_version") == NATIVE_STATUS_SCHEMA and "schema" not in status,
+            "native_owner_schema_unsupported:expected=" + NATIVE_STATUS_SCHEMA)
+
+
+def check_production_destinations(root, request, environment):
+    item = output_declarations(request)[0]
+    require("REPO_ROOT" in environment, "production_repository_role_missing:REPO_ROOT")
+    repository = Path(environment["REPO_ROOT"])
+    require(repository.is_absolute() and repository.is_dir()
+            and repository.resolve(strict=True) == Path(root).resolve(strict=True),
+            "production_repository_role_mismatch:REPO_ROOT")
+    for role in sorted({"ARTIFACT_ROOT", item["role"]}):
+        require(role in environment and Path(environment[role]).is_absolute()
+                and Path(environment[role]).is_dir(),
+                "production_destination_role_missing:" + role)
+    artifact = Path(environment["ARTIFACT_ROOT"]).resolve(strict=True)
+    role_root = Path(environment[item["role"]])
+    output = collection_destination({"BUNDLE_ROOT": role_root}, role_root / item["path"])
+    require(output.parent != artifact, "native_delivery_collides_with_original_status:" + item["role"])
+    require(sha(output.as_posix().encode("utf-8")) == request["production"]["native"]["attempt_sha256"],
+            "native_destination_attempt_mismatch:" + item["role"])
+    # The owner opens the original status and log under --outdir. The copies
+    # near --output have their own independent freshness requirements.
+    for suffix in (".log", "-gate-status.json"):
+        require(not os.path.lexists(artifact / (output.stem + suffix)),
+                "native_original_destination_exists:" + suffix)
+    for suffix in (".log", "-run-summary.json", "-gate-status.json"):
+        require(not os.path.lexists(output.with_name(output.stem + suffix)),
+                "native_delivery_destination_exists:" + suffix)
+    argv = request["production"]["argv"]
+    candidate = dict(zip(argv[::2], argv[1::2]))["--candidate-materialization-dir"]
+    require((artifact / candidate.removeprefix("{ARTIFACT_ROOT}/")).resolve().is_relative_to(artifact),
+            "native_materialization_outside_artifact_role")
 
 
 def validate_native(members, request, source):
@@ -688,11 +849,7 @@ def validate_native(members, request, source):
     retrieval = request["operation"] == "retrieval"
     p = ({"owner": NATIVE_OWNER, "native": request["retrieval_evidence"], "mode": "full"}
          if retrieval else request["production"])
-    if p["owner"] == "testing/run_e8_2_canonical_five_baseline_yield_gate.py":
-        raise Blocked("native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes")
-    require(p["owner"] == NATIVE_OWNER, "native_owner_unsupported:" + p["owner"])
-    if not retrieval:
-        native_invocation(request)
+    outputs = request["inputs"] if retrieval else production_route(request, source, members)
     require("native" in p, "native_configuration_expectations_missing")
     require("publication.json" in members, "publication_review_missing")
     reviews_pass(members, request, source)
@@ -706,21 +863,16 @@ def validate_native(members, request, source):
     status_raw = members.get("native/result/owner-status.json")
     require(isinstance(status_raw, bytes), "native_original_owner_status_missing")
     status = decode(status_raw)
-    require(isinstance(status, dict), "native_owner_record_invalid")
-    require(status.get("schema_version") == "e8_4_fix5_canonical_five_owner_gate_status/v1",
-            "native_owner_schema_unsupported")
+    native_status_schema(status)
     require(status.get("status") == "success" and status.get("stage") == "complete"
             and status.get("failure_reason") is None, "owner_not_successful")
     require(status.get("source_commit") == commit, "owner_source_mismatch")
     require(type(status.get("analysis_returncode")) is int and status["analysis_returncode"] == 0,
             "analysis_not_successful")
-    for flag in ("analysis_started", "analysis_completed", "artifact_verification_completed",
-                 "collector_source_preflight_completed", "collection_completed",
-                 "zip_verification_completed", "worktree_cleanup_completed"):
+    for flag in NATIVE_SUCCESS_FLAGS:
         require(status.get(flag) is True, "owner_gate_incomplete:" + flag)
     require(status.get("kinematic") == "Q4p4W2p74" and status.get("settings") == NATIVE_SETTINGS,
             "native_owner_setting_mismatch")
-    outputs = request["inputs"] if retrieval else output_declarations(request)
     require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip"),
             "native_output_scope_unsupported:one_native_zip_required")
     output = outputs[0]
@@ -893,13 +1045,15 @@ def validate_native(members, request, source):
             "provenance_status": "ORIGINAL RECORDS CHECKED / SCIENTIFIC ACCEPTANCE NOT VERIFIED"}
 
 
-def packet_read(path):
+def packet_read(path, *, diagnostic_only=False):
     members = archive_read(path)
     require({"request.json", "source.json"} <= set(members), "packet_missing_records")
     request = validate_request(decode(members["request.json"]))
     source = decode(members["source.json"])
     require(source.get("digest") == sha(encode(source.get("entries"))), "source_digest_mismatch")
     require(source.get("handoff_digest") == handoff_digest(members, source), "handoff_content_changed")
+    if request["operation"] == "production" and not diagnostic_only:
+        production_route(request, source, members)
     expected_inputs = {"payload/" + i["role"] + "/" + i["path"] for i in request.get("inputs", [])}
     if request["operation"] == "analysis":
         require(set(source.get("input_members", [])) == expected_inputs, "analysis_input_inventory_mismatch")
@@ -1011,6 +1165,9 @@ def packet_read(path):
                 "owner-status.json", "analysis.log", "run-summary.json"))
     if request.get("production", {}).get("owner") == NATIVE_OWNER or "retrieval_evidence" in request:
         permitted.update("native/source/" + n for n, _ in NATIVE_SOURCE_FILES)
+    if request["operation"] == "production":
+        permitted.update("native/source/" + n for n, _, _ in PRODUCTION_SUPPORT_FILES
+                         if "native/source/" + n in members)
     require(set(members) == permitted, "packet_member_set_mismatch")
     return members, request, source
 
@@ -1038,39 +1195,19 @@ def prepare(root, request, output, environment=None):
             require(blobs.get(path) == (source["entries"].get(path) or {}).get("blob")
                     and path in blobs, "native_original_owner_source_incompatible:" + path)
         source["native_producer_source"] = {"commit": producer, "blobs": blobs}
-    if request["operation"] == "production":
-        p = request["production"]
-        require(all(source["entries"].get(n) for n in p["chain"].values()),
-                "production_chain_not_in_source_scope")
-        # Existing owners declare their production launcher command explicitly.
-        module = ast.parse(contained(root, p["owner"]).read_text(encoding="utf-8"))
-        commands = []
-        for node in module.body:
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "COMMAND"
-                                                   for t in node.targets):
-                try:
-                    commands.append(ast.literal_eval(node.value))
-                except (ValueError, TypeError):
-                    pass
-        launcher_commands = [c for c in commands if isinstance(c, (list, tuple)) and c
-                             and c[0] == "./run_Prod_Analysis.sh"]
-        require(len(launcher_commands) == 1, "production_owner_launcher_not_declared")
-        launcher = launcher_commands[0]
-        require(all(isinstance(a, str) for a in launcher), "production_launcher_argv_invalid")
-        mode = ("debug" if "-d" in launcher else "automated" if "-a" in launcher else
-                "iteration" if any(a.startswith("-i") for a in launcher[1:]) else "full")
-        require(mode == p["mode"], "production_mode_does_not_match_owner")
-        declared_options = {a.value for node in ast.walk(module)
-                            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                            and node.func.attr == "add_argument" for a in node.args
-                            if isinstance(a, ast.Constant) and isinstance(a.value, str)}
-        require(all(a in declared_options for a in p["argv"] if a.startswith("--")),
-                "production_owner_option_not_declared")
     members = {"request.json": encode(request), "source.json": encode(source)}
     if request.get("production", {}).get("owner") == NATIVE_OWNER or "retrieval_evidence" in request:
         for name, path in NATIVE_SOURCE_FILES:
             require(source["entries"].get(path), "native_source_not_reviewed:" + path)
             members["native/source/" + name] = contained(root, path).read_bytes()
+    if request["operation"] == "production":
+        production_route(request, source, members, root=root)
+        for name, path, _ in PRODUCTION_SUPPORT_FILES:
+            members["native/source/" + name] = contained(root, path).read_bytes()
+        production_route(request, source, members)
+        if environment is not None:
+            collect_files(request, environment)
+            check_production_destinations(root, request, environment)
     source["input_members"] = []
     if request["operation"] == "analysis" and request.get("inputs"):
         require(environment is not None, "analysis_inputs_environment_missing")
@@ -1125,8 +1262,9 @@ def check_receipt(receipt, gate, expected):
         relative(item["reference"])
 
 
-def record(packet, gate, receipt, output, evidence_root=None):
+def record(packet, gate, receipt, output, evidence_root=None, *, root=None):
     members, request, source = packet_read(packet)
+    require_legacy_production_source(root, members, request, source)
     require(gate in REVIEW_CHECKS, "review_gate_invalid")
     gates = required_gates(request["operation"])
     if gate == "evidence_review":
@@ -1189,6 +1327,8 @@ def synchronize(root, packet, output):
     members, request, source = packet_read(packet)
     reviews_pass(members, request, source)
     check_source(root, request, source)
+    if request["operation"] == "production":
+        production_route(request, source, members, root=root)
     require(request["operation"] != "analysis", "analysis_has_no_farm_publication_gate")
     require("publication.json" not in members, "publication_already_recorded")
     members["publication.json"] = encode(publication(root, request, source))
@@ -1200,6 +1340,8 @@ def farm_ready(root, packet):
     require(request["operation"] in {"production", "retrieval"}, "analysis_cannot_run_farm")
     reviews_pass(members, request, source)
     check_source(root, request, source)
+    if request["operation"] == "production":
+        production_route(request, source, members, root=root)
     memory_health(root)
     require("publication.json" in members, "publication_review_missing")
     observed = publication(root, request, source)
@@ -1224,6 +1366,8 @@ def tcsh_token(value, commit):
 def command(root, packet, environment=None):
     members, request, source, observed = farm_ready(root, packet)
     commit = observed["commit"]
+    if request["operation"] == "production":
+        require(environment is not None, "command_production_environment_missing")
     if request.get("inputs"):
         require(environment is not None, "command_inputs_environment_missing")
         payload, _ = collect_files(request, environment)
@@ -1233,13 +1377,9 @@ def command(root, packet, environment=None):
             validate_native({**members, **payload, **read_native_evidence(
                 original, environment[item["role"]])}, request, source)
     if request["operation"] == "production":
+        check_production_destinations(root, request, environment)
         p = request["production"]
-        require(p["owner"] == NATIVE_OWNER and "native" in p,
-                "native_production_command_unsupported")
-        native_sources(members, source)
-        native_invocation(request)
         argv = [p["owner"], *p["argv"]]
-        require("{SOURCE_COMMIT}" in p["argv"], "production_source_argument_missing")
     else:
         argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve",
                 "--packet", "{PACKET}", "--environment", "{ENVIRONMENT}",
@@ -1257,26 +1397,35 @@ def environment_read(path):
     return env
 
 
+def stable_payload(root, name):
+    root = Path(root).resolve(strict=True)
+    path = contained(root, name)
+    resolved = path.resolve(strict=True)
+    require(resolved.is_relative_to(root), "file_missing_or_outside_role:" + name)
+    path_before = file_signature(resolved.stat())
+    with resolved.open("rb") as stream:
+        before = os.fstat(stream.fileno())
+        digest, size = digest_stream(stream)
+        after = os.fstat(stream.fileno())
+    # Windows fstat and stat may expose different inode representations.
+    require(file_signature(before) == file_signature(after)
+            and path_before == file_signature(resolved.stat()) and size == before.st_size
+            and contained(root, name).resolve(strict=True) == resolved,
+            "input_changed_during_collection:" + name)
+    return FilePayload(path, digest, size, path_before)
+
+
 def collect_files(request, environment):
     """Read only exact requested files. No subprocess, scan, staging or analysis."""
     payload, records = {}, []
     for item in request.get("inputs", []):
         role, name = item["role"], item["path"]
         require(role in environment, "environment_role_missing:" + role)
-        path = contained(environment[role], name)
-        path_before = file_signature(path.stat())
-        with path.open("rb") as stream:
-            before = os.fstat(stream.fileno())
-            digest, size = digest_stream(stream)
-            after = os.fstat(stream.fileno())
-        # Windows fstat and stat may expose different inode representations;
-        # compare each observation with its own earlier observation.
-        require(file_signature(before) == file_signature(after)
-                and path_before == file_signature(path.stat()) and size == before.st_size,
-                "input_changed_during_collection:" + name)
+        file = stable_payload(environment[role], name)
+        digest, size = file.digest, file.size
         require(item["sha256"] is None or digest == item["sha256"], "input_hash_mismatch:" + name)
         member = "payload/" + role + "/" + name
-        payload[member] = FilePayload(path, digest, size, path_before)
+        payload[member] = file
         records.append({**item, "sha256": digest, "observed_sha256": digest,
                         "historical_sha256": item["sha256"],
                         "provenance_status": "DECLARED / NOT VERIFIED",
@@ -1330,36 +1479,421 @@ def read_native_evidence(original, role_root, raw_status=None):
     return result
 
 
-def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None):
+NATIVE_DIAGNOSTIC_STAGES = (
+    "preflight", "candidate_materialization_verification", "collector_source_preflight",
+    "candidate_staging", "path_isolation", "external_symlink_preflight", "f6_3_lineage_preflight",
+    "analysis", "ordinary_checkout_preservation", "completion_markers", "verify_artifacts",
+    "collection", "source_recheck", "verify_zip", "worktree_cleanup", "companion_delivery",
+    "complete",
+)
+DIRECT_DIAGNOSTIC_STAGES = ("inputs", "overlay", "ordinary_launcher", "science_checks",
+                            "collector", "verified")
+# Each flag changes at a particular persisted stage, or during that stage
+# before the next stage is written. Lineage-only bypasses this full-run path.
+NATIVE_FLAG_STAGES = {
+    "collector_source_preflight_completed": ("collector_source_preflight", "candidate_staging"),
+    "analysis_started": ("analysis", "analysis"),
+    "analysis_completed": ("completion_markers", "verify_artifacts"),
+    "artifact_verification_completed": ("verify_artifacts", "collection"),
+    "collection_completed": ("source_recheck", "source_recheck"),
+    "zip_verification_completed": ("worktree_cleanup", "worktree_cleanup"),
+    "worktree_cleanup_completed": ("worktree_cleanup", "companion_delivery"),
+}
+COMPLETION_FAILURES = {"analysis_failed", "full_analysis_completion_missing",
+                       "debug_analysis_not_canonical_five"}
+FAILURE_STAGES = {
+    NATIVE_OWNER: {**dict.fromkeys(COMPLETION_FAILURES, "completion_markers"),
+                   "collection_failed": "collection",
+                   "companion_copy_identity_mismatch": "companion_delivery",
+                   "canonical_five_lineage_preflight_failed": "f6_3_lineage_preflight",
+                   "materialization_source_or_schema_mismatch": "candidate_materialization_verification",
+                   "output_zip_already_exists": "preflight",
+                   "output_directory_missing": "preflight",
+                   "run_log_already_exists": "candidate_materialization_verification"},
+    DIRECT_OWNER: {**dict.fromkeys(COMPLETION_FAILURES, "ordinary_launcher"),
+                   "ordinary_launcher_command_drift": "ordinary_launcher",
+                   "collector_returned_incomplete": "collector",
+                   "collector_zip_integrity_failed": "collector",
+                   "selected_consumer_identity_invalid": "science_checks"},
+}
+# Only source-owned codes may be printed. Original error text can include paths,
+# private inputs and child diagnostics. Keep its identity even for unknown codes.
+DIAGNOSTIC_CHECKS = {
+    "analysis_failed", "ordinary_launcher_command_drift", "ordinary_index_bytes_changed",
+    "canonical_five_lineage_preflight_failed", "collector_source_check_failed",
+    "collector_returned_incomplete", "collector_zip_integrity_failed",
+    "collector_member_missing_or_duplicate", "collector_member_hash_mismatch",
+    "collection_failed", "collector_incomplete", "output_zip_already_exists",
+    "output_directory_missing", "run_log_already_exists", "worktree_cleanup_incomplete",
+    "worktree_parent_cleanup_incomplete", "worktree_cleanup_path_invalid",
+    "missing_absolute_volatile_path", "invalid_volatile_root",
+    "output_must_be_under_ltsep_volatile", "reviewed_pushed_source_mismatch",
+    "reviewed_implementation_commit_required", "output_must_be_fresh_and_external",
+    "analysis_artifact_root_mismatch", "volatile_path_changed", "volatile_link_escape",
+    "simc_writable_link_outside_volatile", "selected_consumer_identity_invalid",
+    "materialization_source_or_schema_mismatch", "ltsep_probe_failed",
+    "ordinary_checkout_changed", "installed_ltsep_changed",
+    "original_input_hash_mismatch", "original_input_bindings_missing",
+    "private_environment_controls_invalid", "selected_setting_identity_invalid",
+    "selected_payload_identity_invalid", "consumer_source_payload_mismatch",
+    "companion_destination_exists", "companion_copy_identity_mismatch",
+} | COMPLETION_FAILURES
+TERMINAL_PREFIX = {NATIVE_OWNER: "Canonical-five gate failed: ",
+                   DIRECT_OWNER: "Joint D owner failed: "}
+DIAGNOSTIC_FILES = ("status", "terminal", "log", "bundle", "run-summary")
+
+
+def diagnostic_error(message):
+    if not isinstance(message, str) or not message.strip():
+        return None
+    code = message.split(":", 1)[0].strip()
+    if code in {"RuntimeError", "ValueError", "OSError", "FileNotFoundError", "Blocked"}:
+        code = message.partition(":")[2].split(":", 1)[0].strip()
+    return {"check": code if code in DIAGNOSTIC_CHECKS else None,
+            "message_sha256": sha(message.encode("utf-8", errors="surrogatepass"))}
+
+
+def native_diagnostic(status):
+    if status.get("mode") == "lineage-preflight-only" or status.get("canonical_five_runtime_validation") is False:
+        scope = "lineage_preflight_only"
+    else:
+        scope = "full"
+    identity = status.get("zip_identity")
+    return {"scope": scope, "outcome": status.get("status"),
+            "stage": status.get("stage"), "error": diagnostic_error(status.get("failure_reason")),
+            "preservation_error": None, "exit": status.get("analysis_returncode"),
+            "started": status.get("analysis_started"), "completed": status.get("analysis_completed"),
+            "attempt": status.get("expected_zip_path"),
+            "bundle": identity if isinstance(identity, dict) else {},
+            "companions": status.get("companion_evidence"),
+            "stages": (*NATIVE_DIAGNOSTIC_STAGES, "success") if scope != "full" else NATIVE_DIAGNOSTIC_STAGES}
+
+
+def direct_diagnostic(status):
+    error = diagnostic_error(status.get("error"))
+    preservation = diagnostic_error(status.get("preservation_error"))
+    outcome = ("success" if status.get("complete") is True else
+               "failed" if status.get("complete") is False and (error or preservation) else None)
+    # The producer does not persist an original output path on early failures.
+    return {"scope": "full", "outcome": outcome, "stage": status.get("stage"),
+            "error": error, "preservation_error": preservation,
+            "exit": status.get("child_returncode"), "completed": None,
+            "started": False if status.get("stage") in ("inputs", "overlay") else None,
+            "attempt": status.get("zip_path"),
+            "bundle": {"sha256": status.get("zip_sha256"), "bytes": status.get("zip_bytes")},
+            "companions": None,
+            "stages": DIRECT_DIAGNOSTIC_STAGES}
+
+
+def diagnostic_identity(identity):
+    if not isinstance(identity, dict):
+        return False
+    digest, size = identity.get("sha256"), identity.get("bytes")
+    return isinstance(digest, str) and HEX64.fullmatch(digest) is not None and type(size) is int and size >= 0
+
+
+def diagnostic_timeline(owner, status, data, stage):
+    """Check persisted owner transitions without inferring a cause from an exit."""
+    conflicts = []
+    exit_code = data["exit"]
+    observed_exit = type(exit_code) is int
+    if exit_code is not None and not observed_exit:
+        conflicts.append("owner_child_exit_invalid")
+    recorded_check = data["error"]["check"] if data["error"] else None
+    failure_stage = FAILURE_STAGES[owner].get(recorded_check)
+    if failure_stage is not None and stage is not None and failure_stage != stage:
+        conflicts.append("owner_failure_stage_conflict")
+    if recorded_check in COMPLETION_FAILURES and (
+            not observed_exit or (exit_code != 0) != (recorded_check == "analysis_failed")):
+        conflicts.append("owner_failure_exit_conflict")
+    if owner == DIRECT_OWNER:
+        if stage in {"inputs", "overlay"} and observed_exit:
+            conflicts.append("owner_child_state_conflict")
+        if stage in {"science_checks", "collector", "verified"} and (
+                not observed_exit or exit_code != 0):
+            conflicts.append("owner_child_state_conflict")
+        if recorded_check == "ordinary_launcher_command_drift" and observed_exit:
+            conflicts.append("owner_failure_exit_conflict")
+        if status.get("complete") is not None and type(status["complete"]) is not bool:
+            conflicts.append("owner_outcome_conflict")
+        return conflicts, failure_stage
+
+    outcome = data["outcome"]
+    if (outcome == "running" and status.get("failure_reason") is not None
+            or outcome == "running" and stage in {"complete", "success"}
+            or status.get("failure_reason") is not None and not isinstance(status["failure_reason"], str)):
+        conflicts.append("owner_outcome_conflict")
+    if data["started"] is False and (observed_exit or data["completed"] is True):
+        conflicts.append("owner_child_state_conflict")
+    if data["scope"] != "full":
+        if observed_exit or data["started"] is True or data["completed"] is True:
+            conflicts.append("owner_preflight_child_conflict")
+        return conflicts, failure_stage
+    if data["completed"] is True and (not observed_exit or exit_code != 0):
+        conflicts.append("owner_completion_exit_conflict")
+    if recorded_check in COMPLETION_FAILURES and data["completed"] is not False:
+        conflicts.append("owner_failure_completion_conflict")
+    if recorded_check in COMPLETION_FAILURES and data["started"] is not True:
+        conflicts.append("owner_failure_child_conflict")
+    if recorded_check == "collection_failed" and status.get("collection_completed") is True:
+        conflicts.append("owner_failure_completion_conflict")
+    if stage in NATIVE_DIAGNOSTIC_STAGES:
+        position = NATIVE_DIAGNOSTIC_STAGES.index(stage)
+        exit_stage = NATIVE_DIAGNOSTIC_STAGES.index("completion_markers")
+        if (position >= exit_stage) != observed_exit:
+            conflicts.append("owner_child_stage_conflict")
+        if position > exit_stage and observed_exit and exit_code != 0:
+            conflicts.append("owner_completion_exit_conflict")
+        if data["bundle"] and position < NATIVE_DIAGNOSTIC_STAGES.index("worktree_cleanup"):
+            conflicts.append("owner_zip_stage_conflict")
+        if data["companions"] and stage != "complete":
+            conflicts.append("owner_companions_stage_conflict")
+        for flag, (possible, required) in NATIVE_FLAG_STAGES.items():
+            value = status.get(flag)
+            if flag in status and type(value) is not bool:
+                conflicts.append("owner_flag_invalid:" + flag)
+            elif (value is True and position < NATIVE_DIAGNOSTIC_STAGES.index(possible)
+                  or value is not True and position >= NATIVE_DIAGNOSTIC_STAGES.index(required)):
+                conflicts.append("owner_flag_stage_conflict:" + flag)
+    return conflicts, failure_stage
+
+
+def diagnostic_file(environment, spec, kind):
+    role, name = spec
+    require(role in environment, "diagnostic_role_missing:" + role)
+    try:
+        item = stable_payload(environment[role], name)
+    except Blocked as exc:
+        raise Blocked(str(exc).partition(":")[0] + ":diagnostic_" + kind) from exc
+    record = {"role": role, "bytes": item.size, "sha256": item.digest, "binding": "unestablished"}
+    raw = None
+    if kind in {"status", "terminal"} and item.size <= 1024 * 1024:
+        with item.open() as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        require(len(raw) == item.size and sha(raw) == item.digest, "diagnostic_evidence_changed:" + kind)
+    return record, raw, item
+
+
+def diagnose_result(environment, files, *, packet=None, owner=None, source_commit=None,
+                    attempt_sha256=None, request_id=None):
+    """Report explicitly named original evidence. This path cannot write a result."""
+    require(files and set(files) <= set(DIAGNOSTIC_FILES),
+            "diagnostic_evidence_required")
+    adapter = None
+    if packet is not None:
+        require(all(value is None for value in (owner, source_commit, attempt_sha256, request_id)),
+                "diagnostic_packet_expectations_cannot_be_overridden")
+        members, request, source = packet_read(packet, diagnostic_only=True)
+        require(request["operation"] == "production", "diagnostic_requires_production_request")
+        owner, request_id = request["production"]["owner"], request["id"]
+        attempt_sha256 = request["production"].get("native", {}).get("attempt_sha256")
+        # Only an externally reviewed and synchronized packet supplies expected
+        # source. An earlier packet identifies a request, but cannot bind a run.
+        if "publication.json" in members:
+            reviews_pass(members, request, source)
+            source_commit = decode(members["publication.json"])["commit"]
+        try:
+            production_route(request, source, members)
+        except Blocked as exc:
+            adapter = str(exc).split(":", 1)[0]
+    else:
+        require(owner in {NATIVE_OWNER, DIRECT_OWNER}, "diagnostic_owner_unsupported")
+        require(source_commit is None or HEX40.fullmatch(source_commit), "diagnostic_source_invalid")
+        require(attempt_sha256 is None or HEX64.fullmatch(attempt_sha256), "diagnostic_attempt_invalid")
+        require(request_id is None or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", request_id),
+                "diagnostic_request_id_invalid")
+    if owner == DIRECT_OWNER:
+        adapter = "production_packet_adapter_missing"
+
+    evidence, captured, opened = {}, {}, []
+    for kind, spec in sorted(files.items()):
+        evidence[kind], captured[kind], item = diagnostic_file(environment, spec, kind)
+        require(not any(os.path.samefile(item.path, earlier.path) for earlier in opened),
+                "diagnostic_evidence_role_collision:" + kind)
+        opened.append(item)
+    for item in opened:
+        require(file_signature(item.path.stat()) == item.signature, "diagnostic_evidence_changed")
+
+    report = {"schema": "kaonlt_workflow_diagnosis/v1", "request_id": request_id, "owner": owner,
+              "expected_source_commit": source_commit, "expected_attempt_sha256": attempt_sha256,
+              "observed_source_commit": None, "observed_attempt_sha256": None,
+              "owner_schema": None, "schema_field_sha256": {},
+              "packet_adapter_issue": adapter, "evidence": evidence,
+              "missing_roles": [] if "status" in evidence else ["status"],
+              "source_binding": "unavailable", "attempt_binding": "unavailable",
+              "attribution": "unestablished", "first_failed_check": None, "first_failed_stage": None,
+              "recorded_failure": None, "last_recorded_stage": None, "preservation_errors": [],
+              "child": {"state": "unknown", "exit": None, "completion_verified": None},
+              "terminal_error": None, "uncertainty": [], "admission": "diagnostic_only"}
+    terminal = captured.get("terminal")
+    if terminal is not None and owner in TERMINAL_PREFIX:
+        prefix = TERMINAL_PREFIX[owner]
+        for line in terminal.decode("utf-8", errors="replace").splitlines():
+            if line.startswith(prefix):
+                report["terminal_error"] = diagnostic_error(line[len(prefix):])
+                break
+    status = None
+    if captured.get("status") is not None:
+        try:
+            status = decode(captured["status"])
+        except (Blocked, ValueError):
+            pass
+    if not isinstance(status, dict):
+        report["classification"] = "transfer_incomplete" if (
+            "status" not in evidence and "bundle" in evidence) else "incomplete"
+        report["uncertainty"].append("owner_status_unavailable_or_unreadable")
+        if report["terminal_error"] is not None:
+            report["classification"] = "terminal_failure_unbound"
+        return report
+
+    schemas = {"schema_version": NATIVE_STATUS_SCHEMA, "schema": DIRECT_STATUS_SCHEMA}
+    report["schema_field_sha256"] = {field: sha(encode(status[field]))
+                                     for field in schemas if field in status}
+    observed = [value for field, value in schemas.items() if status.get(field) == value]
+    if len(observed) == 1:
+        report["owner_schema"] = observed[0]
+    readers = {NATIVE_OWNER: ("schema_version", native_diagnostic),
+               DIRECT_OWNER: ("schema", direct_diagnostic)}
+    route = readers.get(owner)
+    if route is None or not observed:
+        report.update(classification="unsupported", uncertainty=["owner_schema_unsupported"])
+        return report
+    field, reader = route
+    if set(status) & set(schemas) != {field} or observed != [schemas[field]]:
+        report.update(classification="conflicting", uncertainty=["owner_schema_conflict"])
+        return report
+
+    data = reader(status)
+    report["scope"] = data["scope"]
+    commit = status.get("source_commit")
+    attempt = data["attempt"]
+    stage = data["stage"]
+    if isinstance(commit, str) and HEX40.fullmatch(commit):
+        report["observed_source_commit"] = commit
+    if isinstance(attempt, str) and attempt and not any(0xD800 <= ord(c) <= 0xDFFF for c in attempt):
+        report["observed_attempt_sha256"] = sha(attempt.encode("utf-8"))
+    for field, expected in (("source", source_commit), ("attempt", attempt_sha256)):
+        actual = report["observed_" + field + ("_commit" if field == "source" else "_sha256")]
+        if actual is not None and expected is not None:
+            report[field + "_binding"] = "matched" if actual == expected else "conflict"
+        else:
+            report["uncertainty"].append(field + "_binding_unavailable")
+    bindings = {report["source_binding"], report["attempt_binding"]}
+    if bindings == {"matched"} and data["scope"] == "full":
+        report["attribution"] = "matched_expected_source_and_attempt"
+    report["last_recorded_stage"] = stage if isinstance(stage, str) and stage in data["stages"] else None
+    if report["last_recorded_stage"] is None:
+        report["uncertainty"].append("owner_stage_unknown")
+    if type(data["exit"]) is int:
+        report["child"].update(state="exit_recorded", exit=data["exit"])
+    elif type(data["started"]) is bool:
+        report["child"]["state"] = "start_recorded" if data["started"] else "not_started"
+    if type(data["completed"]) is bool:
+        report["child"]["completion_verified"] = data["completed"]
+    if data["error"]:
+        report["recorded_failure"] = data["error"]
+    if data["preservation_error"]:
+        report["preservation_errors"].append(data["preservation_error"])
+    conflicts, failure_stage = diagnostic_timeline(owner, status, data, report["last_recorded_stage"])
+    companions = data["companions"] if isinstance(data["companions"], dict) else {}
+    bundle = data["bundle"]
+    complete_identity = diagnostic_identity(bundle) and report["observed_attempt_sha256"] is not None
+    if owner == NATIVE_OWNER:
+        complete_identity = complete_identity and bundle.get("path") == attempt
+        worktree = status.get("analysis_worktree")
+        if isinstance(worktree, dict) and worktree.get("head") not in (None, commit):
+            conflicts.append("owner_worktree_source_conflict")
+        if data["bundle"].get("path") not in (None, attempt):
+            conflicts.append("owner_attempt_identity_conflict")
+    else:
+        opening = status.get("opening")
+        if isinstance(opening, dict) and any(opening.get(field) not in (None, commit)
+                                            for field in ("head", "origin_test")):
+            conflicts.append("owner_opening_source_conflict")
+    for kind, identity in (("bundle", bundle), ("log", companions.get("log")),
+                           ("run-summary", companions.get("run_summary"))):
+        if kind not in evidence:
+            continue
+        if diagnostic_identity(identity):
+            if any(evidence[kind][key] != identity[key] for key in ("bytes", "sha256")):
+                conflicts.append(kind + "_identity_conflict")
+                evidence[kind]["binding"] = "conflict"
+            else:
+                evidence[kind]["binding"] = "matched_owner_record"
+        else:
+            report["uncertainty"].append(kind + "_identity_unbound")
+    if report["child"]["state"] in {"exit_recorded", "start_recorded"} and "log" not in evidence:
+        report["missing_roles"].append("log")
+    missing_identities = []
+    if data["outcome"] == "success" and data["scope"] == "full":
+        required = {"bundle", "log", "run-summary"} if owner == NATIVE_OWNER else {"bundle"}
+        report["missing_roles"] = sorted(required - set(evidence))
+        if data["error"] or data["preservation_error"] or stage != (
+                "complete" if owner == NATIVE_OWNER else "verified") or (
+                type(data["exit"]) is not int or data["exit"] != 0):
+            conflicts.append("owner_outcome_conflict")
+        if owner == NATIVE_OWNER:
+            conflicts.extend("owner_gate_incomplete:" + flag for flag in NATIVE_SUCCESS_FLAGS
+                             if status.get(flag) is not True)
+            if status.get("failure_reason") is not None and not data["error"]:
+                conflicts.append("owner_outcome_conflict")
+            for role in ("log", "run_summary"):
+                if not diagnostic_identity(companions.get(role)):
+                    missing_identities.append("original_companion_identity_missing_or_invalid:" + role)
+        if not complete_identity:
+            missing_identities.append("original_zip_identity_missing_or_invalid")
+        if missing_identities:
+            report["attribution"] = "unestablished"
+            report["uncertainty"].extend(missing_identities)
+    if "conflict" in bindings or conflicts:
+        report["classification"] = "conflicting"
+        report["uncertainty"].extend(conflicts)
+        report["attribution"] = "unestablished"
+    elif data["scope"] != "full":
+        report["classification"] = "unsupported"
+        report["uncertainty"].append("preflight_only_receipt")
+    elif data["outcome"] == "failed" and (data["error"] or data["preservation_error"]):
+        report["classification"] = "failed"
+        # The producer can retain a final reason after earlier exceptions.
+        # Only source-defined checks at a consistent recorded stage can locate it.
+        if failure_stage is not None and failure_stage == report["last_recorded_stage"]:
+            report["first_failed_check"] = data["error"]["check"]
+            report["first_failed_stage"] = failure_stage
+        else:
+            report["uncertainty"].append("first_failed_stage_unproven")
+    elif data["outcome"] == "success":
+        report["classification"] = ("incomplete" if missing_identities else
+                                    "transfer_incomplete" if report["missing_roles"] else
+                                    "unsupported" if adapter else
+                                    "success_reported" if bindings == {"matched"} else "success_unattributed")
+    else:
+        report["classification"] = "incomplete"
+        report["uncertainty"].append("terminal_owner_outcome_unproven")
+    evidence["status"]["binding"] = report["attribution"]
+    return report
+
+
+def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None, *, root=None):
     """Package supplied production results; never start or repeat a run."""
     members, request, source = packet_read(packet)
     require(request["operation"] == "production", "result_requires_production_request")
+    require_legacy_production_source(root, members, request, source)
     reviews_pass(members, request, source)
     require("publication.json" in members, "publication_review_missing")
     published = decode(members["publication.json"])
     require(all(published.get(k) == v for k, v in binding(request, source).items()),
             "publication_binding_mismatch")
     require("result.json" not in members, "result_already_collected")
-    require(isinstance(owner_status, dict), "native_owner_record_invalid")
+    native_status_schema(owner_status)
     require(owner_status.get("status") == "success" and owner_status.get("failure_reason") is None,
             "owner_not_successful")
     require(owner_status.get("source_commit") == published["commit"], "owner_source_mismatch")
     require(owner_status.get("analysis_returncode") == 0
             and not isinstance(owner_status.get("analysis_returncode"), bool), "analysis_not_successful")
-    for flag in ("artifact_verification_completed", "collection_completed", "zip_verification_completed"):
+    for flag in NATIVE_SUCCESS_FLAGS:
         require(owner_status.get(flag) is True, "owner_gate_incomplete:" + flag)
-    require(request.get("expected_outputs"), "expected_outputs_missing")
-    owner = request["production"]["owner"]
-    if owner == "testing/run_e8_2_canonical_five_baseline_yield_gate.py":
-        raise Blocked("native_identity_missing:e8_2_owner_status.zip_identity.sha256_and_bytes")
-    require(owner == NATIVE_OWNER, "production_provenance_unsupported:owner_schema")
-    require(owner_status.get("schema_version") == "e8_4_fix5_canonical_five_owner_gate_status/v1",
-            "native_owner_schema_unsupported")
-    require("native" in request["production"], "native_configuration_expectations_missing")
     output = collection_destination(environment, output)
     declarations = output_declarations(request)
-    require(len(declarations) == 1 and declarations[0]["path"].endswith(".zip"),
-            "native_output_scope_unsupported:one_native_zip_required")
     item = declarations[0]
     require(item["role"] in environment, "environment_role_missing:" + item["role"])
     original = contained(environment[item["role"]], item["path"])
@@ -1425,6 +1959,15 @@ def main(argv=None):
     p.add_argument("--owner-status", required=True, type=Path)
     p.add_argument("--environment", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)
+    p = commands.add_parser("diagnose", help="Report named original evidence without admission")
+    p.add_argument("--environment", required=True, type=Path)
+    p.add_argument("--packet", type=Path)
+    p.add_argument("--owner", choices=(NATIVE_OWNER, DIRECT_OWNER))
+    p.add_argument("--source-commit")
+    p.add_argument("--attempt-sha256")
+    p.add_argument("--request-id")
+    for kind in DIAGNOSTIC_FILES:
+        p.add_argument("--" + kind, nargs=2, metavar=("ROLE", "RELATIVE_PATH"))
     args = parser.parse_args(argv)
     try:
         root = args.root.resolve(strict=True)
@@ -1441,7 +1984,7 @@ def main(argv=None):
             result = {"source_binding": "PASS", **binding(request, source)}
         elif args.action == "record":
             record(args.packet, args.gate, decode(args.receipt.read_bytes()), args.output,
-                   args.evidence_root or args.receipt.parent)
+                   args.evidence_root or args.receipt.parent, root=root)
             result = {"recorded_attestation": args.gate, "identity_authenticated": False}
         elif args.action == "sync":
             synchronize(root, args.packet, args.output)
@@ -1453,10 +1996,16 @@ def main(argv=None):
         elif args.action == "retrieve":
             retrieve(root, args.packet, environment_read(args.environment), args.output)
             result = {"retrieval_integrity": "PASS", "scientific_acceptance": "NOT VERIFIED"}
+        elif args.action == "diagnose":
+            files = {kind: getattr(args, kind.replace("-", "_")) for kind in DIAGNOSTIC_FILES
+                     if getattr(args, kind.replace("-", "_")) is not None}
+            result = diagnose_result(environment_read(args.environment), files, packet=args.packet,
+                                     owner=args.owner, source_commit=args.source_commit,
+                                     attempt_sha256=args.attempt_sha256, request_id=args.request_id)
         else:
             raw_status = args.owner_status.read_bytes()
             ingest_result(args.packet, decode(raw_status),
-                          environment_read(args.environment), args.output, raw_status)
+                          environment_read(args.environment), args.output, raw_status, root=root)
             result = {"production_result_packaged": True, "scientific_acceptance": "NOT VERIFIED"}
         print(json.dumps(result, sort_keys=True))
         return 0

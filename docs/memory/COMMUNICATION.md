@@ -60,8 +60,9 @@ and terminal output for diagnosis only. Identify the earliest failed stage,
 expected and observed values, child state and separate cleanup errors.
 Before storage admission preserve the terminal error. Leave unknowns explicit.
 Distinguish an incomplete transfer or unsupported schema from a failed run.
-The current packet reader has no general diagnostic return. Never pass a
-failure to success admission. Work performs the ChatGPT reviews below.
+Use the [diagnostic reader](decisions/deterministic-workflow.md#coverage-of-the-published-interface)
+for named native and direct-owner evidence. Preserve original terminal output
+when no status exists. Never pass a failure to success admission. Work performs the ChatGPT reviews below.
 
 ## Requested-operation boundary
 

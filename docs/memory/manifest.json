@@ -11,9 +11,9 @@
       "sha256": "d4a5fb68a9f3905e27069ffd4eec613997e400e768a1c75b08cf1055399c5821"
     },
     {
-      "bytes": 8142,
+      "bytes": 8284,
       "path": "docs/memory/COMMUNICATION.md",
-      "sha256": "5b5db6f4d3daa403618c906b919ac966d21b496f77aafa2de935bcfe560fae7b"
+      "sha256": "eaa6233e6f5e374c5640abc4fd06c7b9335d3beda72484e8e1a43945716fc4b8"
     },
     {
       "bytes": 8161,
@@ -66,9 +66,9 @@
       "sha256": "f5f137a9fa0ead5086fc6f7ab3ce25a82d1c7816a1d58ec00bfda16adc553af4"
     },
     {
-      "bytes": 19902,
+      "bytes": 21282,
       "path": "docs/memory/decisions/deterministic-workflow.md",
-      "sha256": "5bf8e959c1fe4a799b1a98788daab04d99e990d334661b1f6fab3481ebafbe51"
+      "sha256": "f7ef58445afa1fc9fb59527f8695a967734c529155e6e1885aa4640037ce1366"
     },
     {
       "bytes": 10901,
