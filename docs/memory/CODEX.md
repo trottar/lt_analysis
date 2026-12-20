@@ -1,5 +1,11 @@
 # KaonLT Codex workflow
 
+Work is the scientific analysis and planning lead and performs every
+independent ChatGPT review below. Codex owns detailed implementation and
+local verification. The user decides scope and adoption. Work can perform
+one-off calculations directly on sufficient retained evidence. Substantial
+code work goes to Codex even when the deliverable is an offline tool.
+
 This record owns source-changing Codex workflow. Codex may inspect live source
 and targeted repository memory, work one allowlisted phase or fix contract at a
 time, run deterministic local checks, trace relevant source/runtime paths,
@@ -29,13 +35,30 @@ within its operational allowlist without activating or changing physics.
 Do not substitute a proposed document/ZIP for an authorized implementation.
 The tool never performs a production run, Git publication or scientific admission.
 
-ChatGPT supplies one standalone Markdown task contract placed in the repository,
-then one short inline Codex launch prompt to read memory and that contract.
-The contract is the durable scoped authority; the prompt only launches it.
-No second standalone prompt artifact is created by default; require an explicit
-user request. Never use a giant shell heredoc as the normal transfer method.
-Contract placement uses external/session-specific configuration; do not guess
-or publish personal filesystem values in public repository memory.
+Work writes and reads back one standalone Markdown contract in the target
+repository using the [existing template](templates/CODEX_CONTRACT.md).
+Give one short inline prompt directing Codex to the startup core and contract,
+with its stop point and a task-specific model and reasoning recommendation.
+No second prompt file or ordinary Chat relay is needed. Use a transfer only
+when direct access is unavailable. Keep concrete personal paths external.
+
+1. Work verifies the target checkout, live test, local HEAD, tracking ref,
+   index and pending inventory. Identify any shared-file edits by their
+   original bytes. If they cannot be separated, stop that edit and preserve
+   both versions. Identify the exact inputs, governing decision, exclusions,
+   required checks, failure evidence and destination for review.
+2. Codex checks the same baseline and contract before editing. Reproduce the
+   defect when possible, then test the correction and adjacent failure paths.
+   Return a scientific decision, material change of scope or unresolved
+   conflict to Work. Do not expand the allowlist or start a farm operation.
+3. Work distinguishes a prepared task from a confirmed launch and from a
+   completed return. Use the same contract for an in-scope correction. On
+   interruption, recheck identities and resume at the first unresolved gate.
+
+A contract commissions implementation. A production packet binds the actual
+candidate after implementation. Rebuild affected bindings for changed bytes.
+Do not reuse stale receipts or invent approval. Reuse valid evidence within
+its scope. A source-only task never requires a fictitious production request.
 
 Before this handoff, perform the full in-chat health check in
 [MAINTENANCE.md](MAINTENANCE.md). Actual-diff review remains mandatory, including
@@ -71,7 +94,12 @@ checks do not require NumPy-dependent owner regressions. A separately required
 owner/farm gate remains unverified until its own applicable checks pass.
 User-owned Git publication and farm execution rules remain unchanged.
 
-The next bounded source task for KaonLT must both finish the approved
+### Existing scientific integration contract only
+
+The following requirements apply only to the existing integration contract.
+They do not assign scientific work to a workflow-only task.
+
+That integration must both finish the approved
 experimental and finite-SIMC U3/U5 treatments and run the explicitly
 selected Joint D mode through `run_Prod_Analysis.sh` (user-facing
 `run_Analysis.sh`). U5 is the primary conditional statistical uncertainty.
@@ -137,19 +165,20 @@ readiness review, not a separate process or phase. The
 [October 22 incident](investigations/kaonlt-matched-cohort-farm-readiness-failure-2026-10-22.md)
 attributes the repeated inadequate readiness approvals to assistant judgment.
 
-1. Codex implements locally and stops before commit/push.
-2. ChatGPT reviews the actual diff, not the Codex summary.
-3. For a small diff, terminal output may be pasted directly.
-4. For a large diff, create one review bundle directly in the repository root
-   with a clearly temporary name such as `kaonlt_review.diff`, and have the
-   user upload it to ChatGPT. Remove that review file before commit/push unless
-   it is explicitly intended to be tracked.
-5. Review material must include every tracked file changed by the task contract.
-6. It must also include complete proposed additions for new/untracked
-   implementation or memory files; ordinary `git diff` does not show them.
-7. ChatGPT gives PASS, one narrow repair, or blocker before the user-controlled
-   commit/push.
-8. After push, ChatGPT reviews the pushed repository before farm validation.
+1. Codex stops before publication and returns the opening and closing
+   identities, changed paths, exact checks and environment, outcomes, skips
+   and limitations. On failure include the earliest supported invariant,
+   stage, available evidence and any separate cleanup errors.
+2. Work inspects the actual worktree or one verified review bundle if transfer
+   is needed. Include the complete tracked diff, full intended additions,
+   before/after identities and the change relative to any prior pending work.
+   Account for unrelated paths without transferring their private contents.
+   No staging, terminal transcription or manual upload when directly readable.
+3. Work checks the contract against the changed bytes, caller and consumer
+   paths, evidence and omissions. Return PASS, one bounded repair or the
+   first blocker. Only the user commits and pushes.
+4. Work compares the actual publication with the reviewed candidate before
+   any farm instruction. Review the original return independently.
 
 CURRENT must already have a materially correct, push-stable NEXT: the sole
 ordinary NEXT cannot be the commit/push itself. State the substantive next

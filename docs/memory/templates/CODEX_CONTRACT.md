@@ -1,6 +1,11 @@
 # <phase or fix> Codex contract
 
 - **Objective and exact starting HEAD:**
+- **Target checkout and baseline:** Identify the worktree by role, local and
+  published revisions, staged and unstaged deltas, untracked additions and
+  any overlapping edits. Keep private paths in the session.
+- **Work decision:** State the question, evidence, approved behavior, limits
+  and decisions that must return to Work. Include model and reasoning effort.
 - **Allowed files / frozen files:**
 - **Scientific ownership:**
 - **Before and after behavior:**
@@ -46,5 +51,10 @@
   -> ChatGPT pushed-state synchronization review -> user farm run when required
   -> ChatGPT evidence review. Commit/push and pushed-state review are mandatory
   synchronization stages, not independent scientific phases.
+- **Return to Work on success or failure:** Include opening and closing state,
+  complete tracked diff and intended additions, task delta versus prior edits,
+  before/after identities, reproducible checks, environment, skips, first failed
+  invariant, secondary errors and any missing evidence. Identify the exact
+  review location. Work performs the independent ChatGPT reviews above.
 - **Diff audit and acceptance criteria:**
 - **Hard stop:**

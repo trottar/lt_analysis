@@ -1,24 +1,24 @@
 {
   "files": [
     {
-      "bytes": 4961,
+      "bytes": 5115,
       "path": "docs/memory/AGENTS.md",
-      "sha256": "a312a39eb40562e9bd01131d641251d231b30e38e2dfc1bd6cf7ab5652bb727d"
+      "sha256": "8b28b99bd5d6ca2673dfaf58fbe677e65c1c13f9f1ca38418718f35ce8dff5db"
     },
     {
-      "bytes": 14245,
+      "bytes": 16043,
       "path": "docs/memory/CODEX.md",
-      "sha256": "4c448b79e5b3683bf044c468af961a0ffc587238f8c48ac218a3faeafa8b29ae"
+      "sha256": "d4a5fb68a9f3905e27069ffd4eec613997e400e768a1c75b08cf1055399c5821"
     },
     {
-      "bytes": 6614,
+      "bytes": 8142,
       "path": "docs/memory/COMMUNICATION.md",
-      "sha256": "7105c4d8c4bc823f0959588471214f8779399eb3b9c96e602147c9becc9bb507"
+      "sha256": "5b5db6f4d3daa403618c906b919ac966d21b496f77aafa2de935bcfe560fae7b"
     },
     {
-      "bytes": 8642,
+      "bytes": 8161,
       "path": "docs/memory/CURRENT.md",
-      "sha256": "4555be33ae6c0fc141afe0a74696edb91eadd495bcd974794687d0f427d223ac"
+      "sha256": "8697675e66007d1a1c8ae1aa1e322028f09698d11b510dd2b7bed1bdaed4d133"
     },
     {
       "bytes": 11186,
@@ -26,14 +26,14 @@
       "sha256": "62413d59520df7daef71f7c8f37ebd5752d5f284d58cf2faaa36f33a04c66103"
     },
     {
-      "bytes": 14311,
+      "bytes": 14994,
       "path": "docs/memory/MAINTENANCE.md",
-      "sha256": "633bd49c84c85865b8e92b0035dd7dd89a8ed05ea2734a1a6fa2040b80348255"
+      "sha256": "b35a8d500e6b76966d7e65d4b05255882504f8e16dd1a4fda2e4fe2f8936d701"
     },
     {
-      "bytes": 30858,
+      "bytes": 30548,
       "path": "docs/memory/MEMORY.md",
-      "sha256": "378ee546edc1fbadde5e4f302b047db501eeaddc2979acae15dbf63ea83a75cd"
+      "sha256": "022441880033aeab5b0773d11ce9bd0f8ae80aef4e3d305d8bb17a841607511e"
     },
     {
       "bytes": 3606,
@@ -41,14 +41,14 @@
       "sha256": "6227eac9e4c874bff2e25ce661d48af7b157aff0c23d2042eef9372355d265a1"
     },
     {
-      "bytes": 3951,
+      "bytes": 5047,
       "path": "docs/memory/TOOLS.md",
-      "sha256": "dab7d9792fbac694cea85a86e3becd7385682bc05df5b5793ed2c7c07afecd85"
+      "sha256": "e2c3d2ca6ce9a857f24816bf3c8b2096aec2df3482212b5a0c891040792adc2d"
     },
     {
-      "bytes": 23073,
+      "bytes": 21774,
       "path": "docs/memory/USER.md",
-      "sha256": "0c88a3752017fee03d8ef2980ae9c6b8042c832f2bcdac4190f8c2d6c369e984"
+      "sha256": "a8684a7de2613c6dc10b1a83fb3724f65e004f09dd2cde45778fbdebe34baa91"
     },
     {
       "bytes": 1157,
@@ -66,9 +66,9 @@
       "sha256": "f5f137a9fa0ead5086fc6f7ab3ce25a82d1c7816a1d58ec00bfda16adc553af4"
     },
     {
-      "bytes": 19233,
+      "bytes": 19902,
       "path": "docs/memory/decisions/deterministic-workflow.md",
-      "sha256": "2481da9cc4680774b2c535e4170daf77d52010fcc07c9f662cbee1226c3e1448"
+      "sha256": "5bf8e959c1fe4a799b1a98788daab04d99e990d334661b1f6fab3481ebafbe51"
     },
     {
       "bytes": 10901,
@@ -1816,9 +1816,9 @@
       "sha256": "9d13f472a9fa20d45a58367f5bd2908985ef120c0725d0b27b45a227f72b3393"
     },
     {
-      "bytes": 3082,
+      "bytes": 3835,
       "path": "docs/memory/templates/CODEX_CONTRACT.md",
-      "sha256": "f6dc4bbea793d59e53114e2ad1184199628b60ba9a8fa79bbda98d3de64fd0fa"
+      "sha256": "163f32570d5e31bd8acefd2402f1916a2481aea52a7463312cdb3cf0ce386301"
     },
     {
       "bytes": 387,

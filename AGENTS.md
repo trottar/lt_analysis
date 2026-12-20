@@ -48,6 +48,24 @@ exists only on the Jefferson Lab farm. Do not claim ROOT/PyROOT, full `main.py`,
 procedure-PDF rendering, farm integration, production behavior or full kinematic
 validation without direct applicable farm evidence.
 
+## Work, Codex and the researcher
+
+Work is the scientific analysis and planning lead. Work inspects original
+evidence, performs offline analysis, specifies the question and acceptance
+criteria, manages authorized memory updates and independently reviews code,
+publication and farm returns. Start in Work. No ordinary Chat relay is needed.
+
+Codex owns detailed implementation, reusable analysis code, debugging and
+deterministic local tests under one scoped contract. Return unresolved
+scientific choices to Work. The researcher decides scope and adoption and
+alone commits, pushes and runs the farm. In older instructions, "ChatGPT
+audit" and "ChatGPT review" refer to Work's independent review.
+
+Verify access and identify the actual checkout at each transfer. A shared
+project name or matching memory cannot establish matching source. Use the
+[handoff procedure](docs/memory/CODEX.md) and read available files directly.
+Retrieval tools are advisory. Open missing required records at their source.
+
 ## Workflow and observability
 
 Use `tools/kaonlt_workflow.py` and the
@@ -60,7 +78,7 @@ explicitly requested controls rather than stopping at another proposal.
 
 Normal flow: audit -> one standalone repository Markdown task contract -> one
 short inline Codex launch prompt -> Codex implementation/local checks ->
-ChatGPT actual-diff review -> user commit/push -> ChatGPT pushed-state
+Work actual-diff review -> user commit/push -> Work pushed-state
 synchronization -> user farm validation when required -> evidence review.
 Codex does not commit, push, update remote refs or run the farm. Preserve
 unrelated local state; return `BLOCKED` at a contract hard stop without

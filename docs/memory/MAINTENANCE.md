@@ -38,6 +38,16 @@ substantive gate. A push alone requires no new source-change contract or broad
 memory reconciliation. Cosmetic/historical wording drift is recorded and
 batched unless it makes active meaning ambiguous.
 
+Work owns each independent ChatGPT review in this sequence. During one
+unchanged task reuse the verified source and evidence references after startup.
+Recheck affected identities at transfers. Record the first failure, evidence,
+excluded explanations, remaining uncertainty and conditions for reopening in
+the appropriate existing record. At interruption use the exceptional handoff
+only for missing transfer details such as the contract, last verified step,
+pending action, responsible party and evidence locations. Resume from CURRENT.
+Neither a retrieval score nor a structural health pass proves source alignment.
+All startup, gate and re-anchor requirements below still apply.
+
 The default loop is opening memory checkpoint -> substantive science/
 implementation -> deterministic local checks -> ChatGPT actual-diff review ->
 user commit/push -> ChatGPT pushed-state synchronization review -> narrow

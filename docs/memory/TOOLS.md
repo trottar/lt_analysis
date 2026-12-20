@@ -66,6 +66,26 @@ Farm runtime remains farm-only; do not represent ROOT/PyROOT or full-analysis
 behavior as locally validated. A project-wide farm Python executable is not
 assumed here.
 
+## Launcher scope
+
+`run_Prod_Analysis.sh` is authoritative. The user invokes the reviewed
+operation from tcsh. The launcher itself uses Bash. Select by required evidence.
+
+- Standard full analysis performs paired capture and processes both epsilons.
+  Its cleanup and link setup require isolation.
+- Ordinary kaon `-d` skips launcher Git cleanup but still sets up links and
+  needs both epsilon inputs for shared preflight. It runs all available low
+  settings (normally Left and Center here), announces the high skip and exits.
+  Verify actual requested coverage. A historical Left-only marker is insufficient.
+- A separately guarded comparison can continue into high after the low debug
+  marker. Check the explicit owner and authorization, then the ordered markers.
+  Never infer its scope from the flag alone.
+- Exact retained-file retrieval does not invoke the launcher.
+
+Check installed ltsep at the real caller and resolve every writable target,
+including temporary storage, under its volatile root before delivery.
+These are review requirements. The packet tool alone cannot prove them.
+
 ## E.8.4 tracked-owner diagnostics
 
 The Left/lowe owner uses one timestamped output stem for the intended ZIP,

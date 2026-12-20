@@ -14,25 +14,19 @@ defaults and formal scientific admissions.
 
 **ACTIVE — December 17 immediate Joint D infrastructure correction.** The
 [existing December 8–9 contract](phases/joint-d-u3-u5-production-integration-2026-12-08-task-contract.md#december-17-immediate-infrastructure-correction-binding-user-amendment)
-now supersedes invasive merge/metadata requirements. Published source observed
-at `fb7819bc28e6b5232c9674dc19eccd49daedd634`. User-reported farm failure:
-`Joint D data merged tree inventory mismatch: Uncut_Kaon_Events` during charge
-binding. This is an introduced validator failure; its precise underlying ROOT
-condition is unverified. Restore the original merge blob and eliminate its
-custom-metadata dependencies; keep ordinary charge/run selection and apply
-colleague cuts in existing analysis owners. See the
+supersedes invasive merge/metadata requirements. The original merger restored
+in `c56a74261` matches `4b838525e`. Check remaining work against published
+source and evidence. See the
 [December 17 accountability correction](investigations/kaonlt-assistant-roadmap-displacement-2026-11-03.md#december-17-infrastructure-restoration-and-integration-accountability).
 Paper ratios remain DEFERRED; matched extracted yields come first.
 
 ## Verified State
 
-- December 9 correction published at `fb7819bc...`; 29 focused local tests
-  (supplied) and independent launcher-prefix/patch review do not establish
-  farm readiness. The December 17 user-reported run reached Right/high charge
-  binding and stopped at the added merged-tree inventory check. Restore the
-  original merge; no ROOT autosave diagnosis established. Numerical kernels
-  and the accepted conditional statistical evidence retain their bounded scope.
-
+- December 17 user report at Right/high charge binding
+  `Joint D data merged tree inventory mismatch: Uncut_Kaon_Events`.
+  ROOT cause unknown. The December 9 review, 29 local tests
+  and later publication do not prove farm readiness. Numerical kernels and
+  conditional statistics retain their bounded scope.
 - December 8 retained local evidence: 1900/1920 U3 and 1897/1920 U5 fit
   availability, 60 producer/model states, 135/67 support, 54/53 combined cells
   and 15 exact default replays pass. Details, prior integration checks and

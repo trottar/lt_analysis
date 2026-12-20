@@ -7,6 +7,21 @@ for detailed packaging.
 
 ## Request and return pattern
 
+Work selects the least costly operation that answers the question. Inspect
+retained evidence first. For fresh analysis the definitive launcher is
+`run_Prod_Analysis.sh`. Prefer ordinary `-d` for covered targeted questions.
+Use full production when the required observations extend beyond debug.
+See [TOOLS](TOOLS.md) for mode boundaries. An orchestration owner must
+preserve the selected launcher behavior.
+
+Before review, Work maps the exact mode and inputs to the owner, checker,
+collector, original success evidence and diagnostic failure route. Identify
+unsupported automation immediately. A separately reviewed direct route can
+stand on its own within its proven scope. No generic fallback is authorized.
+Verify private role bindings, installed ltsep resolution and confinement of
+all analysis and runtime writes to installed volatile storage, including
+temporary files, caches, Git administration, logs and transfer output.
+
 Use the implemented [deterministic workflow](decisions/deterministic-workflow.md)
 to prepare and verify the handoff packet. Production command generation requires
 recorded reviews, matching published source and current input checks. Retained
@@ -37,8 +52,16 @@ Farm commands must be valid `tcsh`. Communicate a simple operation as:
 3. one exact `tcsh` command block; and
 4. the requested failure output or returned artifact/ZIP.
 
-Return fresh artifacts or a fresh bundle for independent review. On failure,
-return the complete command output needed to diagnose the requested gate.
+For each attempt aim for one reviewed invocation and one identifiable
+return. Work names the original files and their roles, including any external
+final status. On success verify the original identity, checks, preservation
+and final release. On failure use the original status, matching available log
+and terminal output for diagnosis only. Identify the earliest failed stage,
+expected and observed values, child state and separate cleanup errors.
+Before storage admission preserve the terminal error. Leave unknowns explicit.
+Distinguish an incomplete transfer or unsupported schema from a failed run.
+The current packet reader has no general diagnostic return. Never pass a
+failure to success admission. Work performs the ChatGPT reviews below.
 
 ## Requested-operation boundary
 

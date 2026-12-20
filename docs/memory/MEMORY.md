@@ -8,10 +8,9 @@ repository memory, or supplied farm evidence. `CURRENT.md` is the sole
 ordinary active-state authority. The handoff records exceptional transfer state
 only and cannot override CURRENT.
 
-Work implements authorized memory/accountability updates directly: preserve
-pending work; audit diff, manifest and health. Source changes require Codex;
-only the user publishes/runs farm. Inspect branch/HEAD/worktree at startup;
-source/diff outrank summaries; runtime acceptance requires farm evidence.
+[Work](../../AGENTS.md) leads science, planning, independent review and
+authorized memory updates. Codex implements detailed code and local tests.
+Only the user publishes or runs the farm. [CODEX](CODEX.md) governs transfer.
 
 D2.a NEW NumPy paired fits are independently numerically reviewed, not ROOT/farm
 accepted. Same events/settings, D1.a off; only the population builder changes.
@@ -449,34 +448,32 @@ is EXTERNAL LITERATURE and planning inference, not KaonLT runtime evidence:
 
 ### Full-analysis runtime isolation
 
-The ordinary full launcher intentionally mutates repository-local working
-state through `git clean`, symlink setup, `set_sig_fortran` model rewrites and
-generated model/cache files. Canonical validation must execute it only inside
-an owner-created detached disposable analysis worktree under a sibling temporary
-root, never in the ordinary farm checkout. Copy the actually imported ltsep
-package to a separate PYTHONPATH overlay; uniquely match its PATH_TO_DIR config
-against the ordinary baseline and change only copied LTANAPATH. Caller changes
-alone do not override fixed config values. Prove overlay import identity and
-equal launcher/set-sig/link-setup path dictionaries before execution. Preserve
-external environment except the three debug/bypass variables; source background
-config with resolved ltsep USER and require external links need no repair.
-Record and recheck ordinary identity/status/farm-local bytes and original ltsep
-path/config hashes even after child failure; never restore mismatches or copy
-runtime mutations back. Cleanup is bounded to owner-created siblings. The
-canonical-five owner/profile is a
-local orchestration candidate, not runtime acceptance or production promotion.
+The definitive `run_Prod_Analysis.sh` can clean untracked files, set links
+and rewrite models and caches. Keep all analysis and runtime writes under
+installed volatile storage. Use an owner-created disposable detached worktree
+with isolated Git administration. Verify actual writable targets, including
+temporary files. See [TOOLS](TOOLS.md) for debug and full scope.
+
+For the canonical overlay, copy the imported ltsep package to a separate
+PYTHONPATH overlay, uniquely match the ordinary PATH_TO_DIR configuration
+and change only copied LTANAPATH. Caller changes alone cannot override
+fixed configuration values. Prove overlay import and matching launcher,
+set-sig and link-setup paths. Preserve the external environment except the
+three debug/bypass variables. Resolve background config with ltsep USER and
+require no external link repairs. Recheck ordinary identity and status,
+farm-local bytes and installed package/config hashes even on failure. Never
+restore mismatches or copy mutations back. Clean only owner-created temporary
+siblings. Verify each owner's actual isolation before use. The canonical-five
+profile has no implied runtime acceptance or production promotion.
 
 ## Canonical record ownership
 
-- [CURRENT.md](CURRENT.md) owns the sole active objective, blockers, and exact
-  next action; the handoff is exceptional transfer state only.
-- `evidence/` owns accepted farm/runtime gate facts and artifacts; `phases/`
-  owns implementation and fix chronology; `decisions/` owns scientific and
-  architectural contracts.
-- `roadmap/STATUS.md` owns approved dependency/status structure, not the
-  exact active action. `LEARNINGS.md` owns generalized reusable lessons.
-- `TOOLS.md`, `COMMUNICATION.md`, and `CODEX.md` own operational references,
-  farm-delivery communication, and source-changing workflow respectively.
+See the [memory map](README.md) for record roles. CURRENT alone owns the
+active objective, blockers and next action. Keep the handoff exceptional.
+Use [COMMUNICATION](COMMUNICATION.md) for farm requests and returns, TOOLS
+for operations and CODEX for source work. Keep runtime facts in evidence,
+chronology in phases, contracts in decisions, dependencies in roadmap/STATUS
+and reusable lessons in LEARNINGS.
 
 Use the authoritative [farm validation-bundle procedure](decisions/farm-validation-bundle-procedure.md)
 for Jefferson Lab `tcsh` packaging rather than duplicating its procedure here.

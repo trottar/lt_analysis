@@ -28,7 +28,12 @@ implement handoffs, source synchronization or file retrieval as permission to
 integrate an estimator or alter uncertainty treatment. The user reaffirmed
 this boundary during the December 7 workflow audit continuation.
 
-Use Work as the preferred environment for substantial offline KaonLT scientific development, numerical experiments, statistical validation, prototyping, and genuine-data diagnostic plots. Establish scientific feasibility and test failure modes before requesting farm-oriented integration. Use Codex for narrowly scoped tracked implementation changes when Jefferson Lab farm integration becomes necessary. Preserve independent source review, user-only Git publication, user-only farm execution, and applicable runtime validation. This separation is intended to minimize repeated costly farm attempts and speculative infrastructure development; offline tests never substitute for actual farm evidence.
+Work leads scientific analysis and planning, including offline calculations,
+validation and interpretation of genuine evidence. Send detailed implementation,
+reusable scripts and test harnesses to Codex under [CODEX.md](CODEX.md).
+Work independently evaluates the result. The user decides scope and adoption,
+publishes accepted changes and runs the farm. Use existing evidence first.
+Prefer one direct handoff over repeated prompts, uploads or manual bookkeeping.
 
 For forthcoming E.8 quick-debug science, use **Left/lowe + Center/lowe**
 together by default: adjacent low-epsilon runs are quick to analyze. Left/lowe
@@ -74,16 +79,10 @@ nonblocking drift while continuing the active milestone, then batch cleanup
 at meaningful milestones; standalone repairs require concrete active-state
 ambiguity. See the [workflow decision](decisions/memory-bracketed-scientific-throughput.md).
 
-After Codex completes a local source-changing task, ChatGPT must inspect the
-actual diff before the user commits or pushes. If the diff is too large to
-review comfortably in terminal output, Codex must provide an exact command that
-writes one complete review bundle directly in the `lt_analysis` repository
-root, using a clearly temporary filename such as `kaonlt_review.diff`, for the
-user to upload. The review file must be removed before commit/push unless it is
-explicitly intended to be tracked. Do not require manual terminal copy/paste or
-staging merely to make a diff reviewable. A review bundle must include both the
-tracked diff and complete `git diff --no-index /dev/null ...` representations
-for every intended new/untracked file.
+Work reviews the actual diff and complete additions before publication.
+Read them directly when accessible. Otherwise use one verified review bundle
+under [CODEX.md](CODEX.md). Preserve pending changes and distinguish them from
+this task. Never require staging or pasted terminal output just for review.
 
 Tracked KaonLT analysis/procedure plots are implemented through the normal
 source-changing Codex workflow and farm-rendered from repository source.
@@ -111,9 +110,9 @@ for genuinely missing information. A user correction requires an immediate
 professional re-anchor and the shortest justified action, not rationalization.
 A comprehensive durable memory correction must update the appropriate governing
 records as well as the investigation; a standalone incident write-up is incomplete.
-For source-changing tasks, supply the exact direct task-contract move command
-using active external configuration and one short inline Codex launch prompt;
-keep personal paths out of tracked memory. Authorized Work memory-only updates
+For source changes, follow the contract placement rules under Delivery preferences
+and provide one short inline Codex launch prompt. Keep personal paths out of
+tracked memory. Authorized Work memory-only updates
 need neither a Codex launch nor a farm operation.
 
 ### Work owns authorized memory updates too
@@ -286,21 +285,12 @@ model and reasoning-effort recommendation. Balance scientific reliability,
 implementation complexity and Plus usage limits. Escalate model capability or
 reasoning effort only when the task warrants it.
 
-For a source-changing task, ChatGPT provides exactly one standalone Markdown
-**task contract**, placed in the repository, followed by one short **inline
-Codex launch prompt** telling Codex to read repository memory and that contract.
-The contract is the durable scoped implementation authority; the inline prompt
-is only the launch instruction. Do not create a second standalone Codex-prompt
-Markdown file unless the user explicitly asks. The contract file, not a shell
-heredoc, is the normal transfer artifact. After Codex completes, ChatGPT reviews
-the actual diff rather than accepting the Codex summary.
-
-When ChatGPT generates the single task contract as a downloadable file, provide
-the exact direct move command from the configured Downloads location into the
-exact repository contract path, using active external environment values. Do
-not ask the user to place it manually or insert unnecessary file-existence
-checks when a direct scoped move suffices. Concrete personal paths remain
-external and must not be stored in public repository memory.
+Work places and reads back one standalone Markdown task contract in the
+verified target repository, then supplies one short inline Codex prompt.
+Do not create a second prompt file. Use a downloadable contract only across
+an actual access boundary. In that case supply the exact move command using
+the configured Downloads and repository locations. Keep private paths external.
+A prepared handoff is distinct from an observed Codex launch or completion.
 
 For farm work, provide concise, exact instructions appropriate to the established
 JLab environment, with reproducible commands and supplied paths. Preserve

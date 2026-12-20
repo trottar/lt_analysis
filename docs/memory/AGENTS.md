@@ -49,6 +49,8 @@ dependency/status structure without owning the exact next action.
 
 ## Execution authority
 
+Work owns scientific planning, interpretation and independent review under
+[root AGENTS](../../AGENTS.md). All ChatGPT review steps below belong to Work.
 Work may directly implement authorized repository-memory and incident updates.
 Memory-only work requires preservation, actual-diff review, manifest and health
 checks; it requires no separate Codex task/contract/launch or farm run. Source

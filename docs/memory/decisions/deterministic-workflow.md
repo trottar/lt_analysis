@@ -7,9 +7,20 @@ is independently source-reviewed within its bounded scope, as supplied by the
 user. The continuation replaces universal production rejection with a native
 adapter for `testing/run_e8_4_fix5_canonical_five_plot_gate.py` and its existing
 `e8_4_fix5_canonical_five_owner_gate_status/v1` receipt, run summary and generic
-collector manifest. This is a local candidate pending independent actual-diff
-review, publication and applicable runtime gates. Local fixtures prove neither
-farm readiness nor scientific acceptance. CURRENT and its NEXT are unchanged.
+collector manifest. The adapter was published in
+`0e0efb3bbe0325d3dd02164a893d90b8f699038e`. Publication and local fixtures
+do not establish farm readiness or scientific acceptance.
+
+### Coverage of the published interface
+
+Preparation checks a declared launcher, mode and option names. Command
+generation and native result ingestion support only the specific full-mode
+route above. The tool has no general debug or failed-attempt receiver.
+A direct owner's original status may follow another schema. Determine
+compatibility before commissioning a run under [COMMUNICATION](../COMMUNICATION.md).
+Keep independent direct evidence in its original schema. The native companion
+reader and packet metadata reader each impose a 32 MiB limit affecting logs.
+Verify size and transfer scope before relying on that path.
 
 Unsupported owners and incomplete evidence still stop admission. In particular,
 the E.8.2 baseline-five owner never records the final ZIP's original SHA-256 and
@@ -22,7 +33,7 @@ as E.8.4 already does. The scientific owners and profiles are frozen here; that
 extension is reported, not implemented. This utility limitation does not fail an
 independently valid existing scientific gate or authorize a rerun. The existing
 [correction contract](../phases/deterministic-workflow-provenance-correction-2026-12-07-task-contract.md)
-remains the sole implementation contract.
+governs that December 7 correction only.
 
 For retrieval, producer/cohort supplied in a request are declarations until
 supported by original evidence. A newly observed hash proves the retrieved
@@ -33,7 +44,7 @@ needs no new source-change contract. Collection records now retain
 field is observed identity. Without original native evidence, `provenance_status` is
 `DECLARED / NOT VERIFIED`, even when a historical checksum matches: matching bytes do not authenticate a
 producer. Retrieval output must be a new path under configured `BUNDLE_ROOT`.
-The descriptions below document the bounded candidate interface, with native
+The descriptions below document the bounded published interface, with native
 production admission restricted to the supported original evidence schema.
 
 `tools/kaonlt_workflow.py` implements portable handoffs and exact-file retrieval.
@@ -45,7 +56,7 @@ scientific objective, blockers and NEXT. This procedure changes no science gate.
 
 | Operation | Route | Required recorded reviews before a farm handoff |
 | --- | --- | --- |
-| analysis | Chat to Work, with exact source/context and supplied inputs | Work result review; no farm command |
+| analysis | Work analysis with exact source, context and supplied inputs | Work result review; no farm command |
 | production | Approved Work procedure to Codex integration in the existing launcher infrastructure, independent diff review, user publication, synchronization, user-run existing owner | Work review, user procedure approval, diff review |
 | retrieval | Exact existing retained files to Work; no analyzer, refit, rerender or cache staging | User request approval and applicable collector/source review |
 
@@ -213,10 +224,11 @@ pins, isolation, validators and scientific admissions remain in force.
 Static declaration checks are not a substitute for independent owner review.
 
 Ordinary launch mutates state. `-c` combines and continues into analysis.
-`-d` avoids launcher git clean but still needs both epsilon capture inputs;
-it finishes available low-epsilon processing and stops before full high
-processing. It is neither read-only nor full-extraction validation. The
-separate Python display flag is not this scientific execution mode.
+Ordinary `-d` avoids launcher git clean but still needs both epsilon capture
+inputs. It finishes available low-epsilon processing and stops before full
+high processing. The separately authorized comparison in [TOOLS](../TOOLS.md)
+has a different completion check. Debug alone cannot validate full extraction.
+The separate Python display flag is not this scientific execution mode.
 
 ## Exact retrieval and returned production evidence
 
