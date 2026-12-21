@@ -443,7 +443,8 @@ class OwnerTests(unittest.TestCase):
             owner.verify_pages(pages(), "Right", "lowe")
 
     def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False,
-                 packet_edge=None):
+                 packet_edge=None, *, child_exit=None, child_error=None, resolver_changed=False,
+                 boundary_observations=None, fail_status_at=None, fail_cleanup=False):
         root = Path(directory).resolve()
         repo = root / "ordinary"; repo.mkdir()
         outdir = root / "volatile/OUTPUT/Analysis/KaonLT"; outdir.mkdir(parents=True)
@@ -466,6 +467,12 @@ class OwnerTests(unittest.TestCase):
             (outdir / name).write_text('{"synthetic": true}')
             candidates[name] = owner.sha256(outdir / name)
         events, calls = [], []
+        installed = root / "installed-resolver.py"
+        installed_before = {}
+        if resolver_changed:
+            installed.write_bytes(b"installed resolver fixture")
+            installed_before[str(installed)] = owner.sha256(installed)
+        original_status = owner.accepted.gate_status_path(outdir, output)
         ran = False
         def materialization(directory):
             if defect == "materialization": raise ValueError("synthetic_materialization_failure")
@@ -491,6 +498,8 @@ class OwnerTests(unittest.TestCase):
                 path.parent.mkdir(parents=True); path.write_bytes(b"committed model")
             if args[:2] == ("worktree", "remove"):
                 shutil.rmtree(args[-1])
+                if fail_cleanup and ran:
+                    raise ValueError("synthetic_cleanup_failure")
             if args[0] == "branch": return "other" if defect == "branch" and cwd == repo else "test" if cwd == repo else ""
             if args[0] == "rev-parse":
                 if cwd == repo and ((defect == "head" and args[1] == "HEAD") or
@@ -518,6 +527,10 @@ class OwnerTests(unittest.TestCase):
             text = "Low Epsilon Completed!\nHigh Epsilon Completed!\n"
             if defect == "markers": text = "Left / lowe debug analysis completed.\n"
             log.write_text(text)
+            if resolver_changed:
+                installed.write_bytes(b"modified installed resolver fixture")
+            if child_error is not None:
+                raise child_error
             for name in owner.artifact_names(profile) - {owner.SUMMARY} - set(candidates):
                 if name.endswith("-manifest.json"):
                     setting = next(s for s in owner.CANONICAL_SETTINGS if owner.pdf_name(**s).replace('.pdf', '-manifest.json') == name)
@@ -544,10 +557,14 @@ class OwnerTests(unittest.TestCase):
             if defect == "stale": os.utime(target, (1, 1))
             if defect == "missing": target.unlink()
             if defect == "candidate": (outdir / next(iter(candidates))).write_bytes(b"wrong candidate")
-            return 7 if defect == "analysis" else 0
+            return 7 if defect == "analysis" else 0 if child_exit is None else child_exit
         real_preserve, real_verify, real_zip = owner.verify_preservation, owner.verify_artifacts, owner.verify_zip
+        def observe(role):
+            if boundary_observations is not None and ran:
+                boundary_observations.append((role, json.loads(original_status.read_bytes())))
         def preserve(*args):
             events.append("preservation_check")
+            observe("ordinary_checkout")
             if defect == "final_preservation": raise ValueError("synthetic_final_preservation_failure")
             return real_preserve(*args)
         def verify(*args):
@@ -592,8 +609,15 @@ class OwnerTests(unittest.TestCase):
         real_ltsep_preserve = owner.verify_ltsep_preservation
         def ltsep_preserve(*args):
             if preflight_only: events.append("ltsep_preservation_check")
+            observe("installed_ltsep")
             if defect == "final_ltsep": raise ValueError("synthetic_final_ltsep_failure")
             return real_ltsep_preserve(*args)
+        real_persist = owner.GateStatus._persist
+        def persist(status, *, initial=False):
+            if fail_status_at in (status.record["stage"], status.record["status"]) and (
+                    status.record["stage"] in {"ordinary_checkout_preservation", "completion_markers"}):
+                raise OSError("synthetic private storage failure")
+            return real_persist(status, initial=initial)
         with ExitStack() as stack:
             for name, replacement in {"git": git, "CANDIDATES": candidates, "probe_paths": probes,
                     "verify_candidate_materialization": materialization, "stage_candidates": staging,
@@ -605,6 +629,8 @@ class OwnerTests(unittest.TestCase):
                     "verify_zip": verify_zip, "copy_companion": copy,
                     "verify_ltsep_preservation": ltsep_preserve}.items():
                 stack.enter_context(patch.object(owner, name, replacement))
+            if fail_status_at is not None:
+                stack.enter_context(patch.object(owner.GateStatus, "_persist", persist))
             if packet_edge is not None:
                 class FixtureBlocked(Exception):
                     pass
@@ -657,7 +683,7 @@ class OwnerTests(unittest.TestCase):
                 stack.enter_context(patch.object(owner.shutil, "which", return_value=str(executable)))
                 stack.enter_context(patch.object(owner, "import_identity", return_value=imported))
                 stack.enter_context(patch.object(owner, "prepare_runtime_overlay", return_value=(
-                    {}, {"baseline_paths": {}, "original_source_sha256": {},
+                    {}, {"baseline_paths": {}, "original_source_sha256": installed_before if resolver_changed else {},
                          "overlay_parent": str(overlay), "child_import_identity": imported,
                          "original_package_identity": imported})))
                 if not shutil.rmtree.avoids_symlink_attacks:
@@ -716,6 +742,116 @@ class OwnerTests(unittest.TestCase):
                     self.assertNotIn("collection", events)
         return result, events, outdir
 
+    def test_child_boundary_retains_first_failure_and_checks_both_preservations(self):
+        for child in (0, 7, "raised", "interrupted"):
+            for checkout, resolver in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(child=child, checkout=checkout, resolver=resolver), \
+                        tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()) as stdout, \
+                        redirect_stderr(io.StringIO()) as stderr:
+                    observations = []
+                    error = (OSError("synthetic private child message") if child == "raised" else
+                             KeyboardInterrupt() if child == "interrupted" else None)
+                    result, events, outdir = self.exercise(
+                        root, defect="status_changed" if checkout else None, cli=True, packet_edge="pass",
+                        child_exit=child if error is None else None, child_error=error,
+                        resolver_changed=resolver, boundary_observations=observations)
+                    first = ({7: "analysis_failed", "raised": "analysis_child_exception",
+                              "interrupted": "analysis_child_interrupted"}.get(child)
+                             or ("ordinary_checkout_changed:porcelain" if checkout else
+                                 "installed_ltsep_changed" if resolver else None))
+                    roles = ["ordinary_checkout", "installed_ltsep"]
+                    self.assertEqual([role for role, _ in observations[:2]], roles)
+                    self.assertEqual(observations[0][1], observations[1][1])
+                    checkpoint = observations[0][1]
+                    status_path = outdir / "fresh-gate-status.json"
+                    status = json.loads(status_path.read_bytes())
+                    self.assertEqual(checkpoint["status"], "running")
+                    self.assertEqual(checkpoint["stage"], "ordinary_checkout_preservation")
+                    self.assertTrue(checkpoint["analysis_started"])
+                    self.assertFalse(checkpoint["analysis_completed"])
+                    self.assertEqual(checkpoint["child_boundary"]["checks"], [])
+                    self.assertEqual(checkpoint["child_boundary"]["outcome"], "exited" if error is None else child)
+                    self.assertEqual(checkpoint.get("analysis_returncode"), child if error is None else None)
+                    self.assertEqual("analysis_returncode" in checkpoint, error is None)
+                    for field in ("execution_binding", "source_commit", "expected_zip_path", "analysis_log_path"):
+                        self.assertEqual(checkpoint[field], status[field])
+                    self.assertEqual(status["failure_reason"], first)
+                    if first is None:
+                        self.assertIsNotNone(result)
+                        self.assertTrue(status["analysis_completed"])
+                        continue
+                    self.assertIsNone(result)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn("Canonical-five gate failed: " + first, stderr.getvalue())
+                    self.assertNotIn("synthetic private child message", stderr.getvalue())
+                    self.assertEqual(len(observations), 2)
+                    self.assertNotIn("five_setting_verify", events)
+                    self.assertNotIn("collection", events)
+                    self.assertFalse(status["analysis_completed"])
+                    self.assertFalse((outdir / owner.SUMMARY).exists())
+                    self.assertFalse(Path(status["expected_zip_path"]).exists())
+                    report = workflow.diagnose_result({"PRIVATE": str(outdir)},
+                        {"status": ("PRIVATE", status_path.name)}, owner=workflow.NATIVE_OWNER)
+                    self.assertEqual(report["classification"], "failed")
+                    self.assertEqual(report["child"]["outcome"], checkpoint["child_boundary"]["outcome"])
+                    self.assertEqual(report["first_failed_stage"], "analysis" if child != 0 else
+                                     "ordinary_checkout_preservation")
+                    self.assertEqual(report["first_failed_check"], first.partition(":")[0])
+                    self.assertEqual([row["role"] for row in report["preservation_errors"]],
+                                     [role for role, failed in zip(roles, (checkout, resolver)) if failed])
+
+    def test_child_boundary_storage_failure_and_cleanup_keep_earlier_outcome(self):
+        for fail_at, child, cleanup in (("running", 0, False), ("running", 7, True),
+                                        ("failed", 7, False), (None, 7, True)):
+            with self.subTest(write=fail_at, child=child, cleanup=cleanup), \
+                    tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()) as stderr:
+                observations = []
+                result, events, outdir = self.exercise(root, "status_changed", cli=True, packet_edge="pass",
+                    child_exit=child, resolver_changed=True, boundary_observations=observations,
+                    fail_status_at=fail_at, fail_cleanup=cleanup)
+                self.assertIsNone(result)
+                self.assertEqual([role for role, _ in observations], ["ordinary_checkout", "installed_ltsep"])
+                self.assertNotIn("collection", events)
+                status = json.loads((outdir / "fresh-gate-status.json").read_bytes())
+                terminal = stderr.getvalue()
+                self.assertIn("Canonical-five gate failed: " +
+                              ("analysis_failed" if child == 7 else "owner_status_write_failed"), terminal)
+                if fail_at:
+                    self.assertIn("durable update unconfirmed", terminal)
+                    self.assertIn("owner_status_write_failed:os_error:", terminal)
+                    self.assertIn("ordinary_checkout_changed:porcelain, installed_ltsep_changed", terminal)
+                    self.assertNotIn("synthetic private storage failure", terminal)
+                    self.assertEqual(status["status"], "running")
+                    self.assertIsNone(status["failure_reason"])
+                    self.assertEqual(status.get("analysis_returncode"), 7 if fail_at == "failed" else None)
+                else:
+                    self.assertEqual(status["status"], "failed")
+                    self.assertEqual(status["failure_reason"], "analysis_failed")
+                    self.assertIn("cleanup_exception", status["child_boundary"])
+
+    def test_child_zero_still_requires_markers_and_durable_preservation(self):
+        for fail_at in (None, "completion_markers"):
+            with self.subTest(write=fail_at), tempfile.TemporaryDirectory() as root, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+                result, events, outdir = self.exercise(root, "markers", cli=True, packet_edge="pass",
+                                                        fail_status_at=fail_at)
+                self.assertIsNone(result)
+                self.assertNotIn("five_setting_verify", events)
+                status_path = outdir / "fresh-gate-status.json"
+                status = json.loads(status_path.read_bytes())
+                self.assertEqual(status["analysis_returncode"], 0)
+                self.assertFalse(status["analysis_completed"])
+                if fail_at:
+                    self.assertIn("durable update unconfirmed", stderr.getvalue())
+                    self.assertEqual(status["stage"], "ordinary_checkout_preservation")
+                    self.assertEqual(status["status"], "running")
+                else:
+                    report = workflow.diagnose_result({"PRIVATE": str(outdir)},
+                        {"status": ("PRIVATE", status_path.name)}, owner=workflow.NATIVE_OWNER)
+                    self.assertEqual(report["classification"], "failed")
+                    self.assertEqual(report["first_failed_check"], "full_analysis_completion_missing")
+                    self.assertEqual(report["first_failed_stage"], "completion_markers")
     def test_packet_bound_owner_checks_before_storage_and_again_before_stubbed_child(self):
         for edge in ("entry", "child", "producer", "summary", "pass"):
             with self.subTest(edge=edge), tempfile.TemporaryDirectory() as root, \

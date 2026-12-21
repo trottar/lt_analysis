@@ -1680,6 +1680,87 @@ class WorkflowTests(unittest.TestCase):
         reviewed = self.out()
         w.record(replay, "evidence_review", self.receipt(replay, "evidence_review"), reviewed)
         self.assertIn("reviews/evidence_review.json", w.packet_read(reviewed)[0])
+    def test_native_child_boundary_is_enforced_across_success_routes(self):
+        native = self.native_fixture(bound=True)
+        production = self.ready(native["request"], self.production_environment())
+        published, _, source = w.packet_read(production)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(published["publication.json"]), child_verified=True)
+        preservation = {
+            "ordinary_checkout_preservation": {"passed": True, "snapshot": {"porcelain": ""}},
+            "installed_ltsep_preservation": {"passed": True, "original_source_sha256": {}},
+        }
+        boundary = {"outcome": "exited", "checks": [{"role": "ordinary_checkout"}, {"role": "installed_ltsep"}]}
+        native["summary"].update(preservation)
+        native["status"].update(preservation, child_boundary=boundary)
+        self.refresh_native_inventory(native)
+        bundle_root = Path(native["environment"]["BUNDLE_ROOT"])
+        status = self.write_native(native, directory=bundle_root)
+        status_path = bundle_root / "returned-gate-status.json"
+        request = copy.deepcopy(native["request"])
+        del request["production"]
+        request.update(operation="retrieval", expected_outputs=[], retrieval_evidence={
+            "configuration_sha256": native["request"]["production"]["native"]["configuration_sha256"]},
+            inputs=[{"role": "BUNDLE_ROOT", "path": "returned.zip", "sha256": None, "producer": self.head,
+                     "cohort": w.sha(w.encode(status["zip_identity"]))}])
+        retention = self.ready(request)
+        outputs = None
+        # Both an E1 success and an original v1 record must survive every route.
+        for version in ("historical", "E1"):
+            with self.subTest(control=version):
+                original = dict(status)
+                if version == "historical":
+                    del original["child_boundary"]
+                raw = w.encode(original)
+                status_path.write_bytes(raw)
+                outputs = (self.out(), self.out())
+                w.ingest_result(production, original, native["environment"], outputs[0], raw)
+                with self.remote():
+                    w.retrieve(self.repo, retention, native["environment"], outputs[1])
+                for output in outputs:
+                    self.assertEqual(w.packet_read(output)[0]["native/result/owner-status.json"], raw)
+
+        identity = {"kind": "os_error", "message_sha256": w.sha(b"synthetic preservation failure")}
+        ordinary, installed = boundary["checks"]
+        cases = {
+            "malformed": {"child_boundary": None},
+            "raised despite zero exit": {"child_boundary": dict(boundary, outcome="raised", exception=identity)},
+            "interrupted despite zero exit": {"child_boundary": dict(boundary, outcome="interrupted")},
+            "missing checks": {"child_boundary": dict(boundary, checks=[])},
+            "reversed checks": {"child_boundary": dict(boundary, checks=[installed, ordinary])},
+            "failed preservation": {"child_boundary": dict(boundary, checks=[
+                ordinary, dict(installed, error="installed_ltsep_changed", exception=identity)])},
+            "cleanup exception": {"child_boundary": dict(boundary, cleanup_exception=identity)},
+            "failed mirror": {"ordinary_checkout_preservation": {"passed": False}},
+            "non-boolean mirror": {"installed_ltsep_preservation": {"passed": 1}},
+            "conflicting summary": {"installed_ltsep_preservation": {
+                "passed": True, "original_source_sha256": {"synthetic": w.sha(b"substituted")}}},
+            "preflight-only": {"mode": "lineage-preflight-only"},
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                contradictory = dict(status, **change)
+                raw = w.encode(contradictory)
+                status_path.write_bytes(raw)
+                rejected = self.out()
+                with self.assertRaisesRegex(w.Blocked, "^owner_child_boundary_conflict$"):
+                    w.ingest_result(production, contradictory, native["environment"], rejected, raw)
+                self.assertFalse(rejected.exists())
+                with self.remote(), self.assertRaisesRegex(w.Blocked, "^owner_child_boundary_conflict$"):
+                    w.retrieve(self.repo, retention, native["environment"], rejected)
+                self.assertFalse(rejected.exists())
+                for output in outputs:
+                    members = w.archive_read(output)
+                    members["native/result/owner-status.json"] = raw
+                    result = w.decode(members["result.json"])
+                    if "execution_receipt_sha256" in result["native_provenance"]:
+                        result["native_provenance"]["execution_receipt_sha256"] = w.sha(raw)
+                    members["result.json"] = w.encode(result)
+                    forged = self.out()
+                    w.archive_write(forged, members)
+                    with self.assertRaisesRegex(w.Blocked, "^owner_child_boundary_conflict$"):
+                        w.packet_read(forged)
+
     def test_original_supported_v1_native_packet_can_replay(self):
         native = self.native_fixture()
         members, _, source = w.packet_read(self.prepare(native["request"]))
@@ -1740,6 +1821,86 @@ class WorkflowTests(unittest.TestCase):
         return {**{field: original[field] for field in fields},
                 **dict.fromkeys(w.NATIVE_SUCCESS_FLAGS, False),
                 "stage": stage, "status": "running", "failure_reason": None, **overrides}
+
+    def test_diagnose_native_child_checkpoint_cli_and_inconsistent_evidence(self):
+        native = self.native_fixture()
+        status_path = self.base / "status.json"
+        environment_path = self.base / "environment.json"
+        environment = {"PRIVATE": str(self.base)}
+        environment_path.write_bytes(w.encode(environment))
+        evidence = {"status": ("PRIVATE", status_path.name)}
+        original = self.native_diagnostic_record(native, "ordinary_checkout_preservation",
+            status="failed", failure_reason="analysis_failed", analysis_started=True,
+            collector_source_preflight_completed=True, analysis_returncode=7)
+        identity = {"kind": "value_error", "message_sha256": w.sha(b"fixture")}
+        ordinary = {"role": "ordinary_checkout", "error": "ordinary_checkout_changed:porcelain",
+                    "exception": identity}
+        installed = {"role": "installed_ltsep", "error": "installed_ltsep_changed", "exception": identity}
+        boundary = {"outcome": "exited", "checks": [ordinary, installed]}
+        record = dict(original, child_boundary=boundary)
+        status_path.write_bytes(w.encode(record))
+        attempt = w.sha(record["expected_zip_path"].encode())
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(w.main(["--root", str(self.repo), "diagnose", "--owner", w.NATIVE_OWNER,
+                "--environment", str(environment_path), "--status", "PRIVATE", status_path.name,
+                "--source-commit", record["source_commit"], "--attempt-sha256", attempt]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["classification"], "failed")
+        self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
+        self.assertEqual(report["first_failed_stage"], "analysis")
+        self.assertEqual(report["last_recorded_stage"], "ordinary_checkout_preservation")
+        self.assertEqual([row["role"] for row in report["preservation_errors"]],
+                         ["ordinary_checkout", "installed_ltsep"])
+        self.assertEqual(report["admission"], "diagnostic_only")
+
+        for override in (
+                {"analysis_returncode": True},
+                {"analysis_returncode": None},
+                {"analysis_returncode": 0},
+                {"analysis_started": False},
+                {"analysis_completed": True},
+                {"collection_completed": True},
+                {"stage": "analysis"},
+                {"stage": "completion_markers"},
+                {"stage": []},
+                {"status": "success"},
+                {"mode": "lineage-preflight-only"},
+                {"failure_reason": ordinary["error"]},
+                {"child_boundary": None},
+                {"child_boundary": dict(boundary, exception=identity)},
+                {"child_boundary": dict(boundary, outcome="raised", exception=identity)},
+                {"child_boundary": dict(boundary, checks=[installed, ordinary])},
+                {"child_boundary": dict(boundary, checks=[ordinary, ordinary])},
+                {"child_boundary": dict(boundary, checks=[ordinary])},
+                {"child_boundary": dict(boundary, checks=[ordinary, dict(installed, error="private/path")])},
+                {"child_boundary": dict(boundary, checks=[ordinary, dict(installed, exception={"kind": []})])}):
+            with self.subTest(override=override):
+                status_path.write_bytes(w.encode(dict(record, **override)))
+                report = w.diagnose_result(environment, evidence, owner=w.NATIVE_OWNER)
+                self.assertEqual(report["classification"], "conflicting")
+                self.assertEqual(report["attribution"], "unestablished")
+                self.assertIsNone(report["first_failed_stage"])
+                self.assertIsNone(report["child"]["exit"])
+        # A v1 preservation failure with no checkpoint still cannot establish
+        # a child exit or an earliest cause.
+        legacy = dict(original, failure_reason=ordinary["error"])
+        del legacy["analysis_returncode"]
+        status_path.write_bytes(w.encode(legacy))
+        report = w.diagnose_result(environment, evidence, owner=w.NATIVE_OWNER)
+        self.assertEqual(report["classification"], "failed")
+        self.assertIsNone(report["first_failed_stage"])
+        self.assertIsNone(report["child"]["exit"])
+
+        # Interrupted while the child was running, or just after the exit checkpoint.
+        for stage in ("analysis", "ordinary_checkout_preservation"):
+            running = dict(legacy, stage=stage, status="running", failure_reason=None)
+            if stage != "analysis":
+                running.update(analysis_returncode=7, child_boundary=dict(boundary, checks=[]))
+            status_path.write_bytes(w.encode(running))
+            report = w.diagnose_result(environment, evidence, owner=w.NATIVE_OWNER)
+            self.assertEqual(report["classification"], "incomplete")
+            self.assertIsNone(report["first_failed_stage"])
+            self.assertEqual(report["child"]["exit"], running.get("analysis_returncode"))
 
     def test_diagnose_owner_timeline_conflicts_cannot_assert_first_failure(self):
         native = self.native_fixture()

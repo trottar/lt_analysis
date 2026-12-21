@@ -781,6 +781,112 @@ class GateStatus(accepted.GateStatus):
         super()._persist(initial=initial)
 
 
+def boundary_exception(exc):
+    """Keep an exception identity without publishing an arbitrary message or path."""
+    kind = ("interruption" if not isinstance(exc, Exception) else
+            "os_error" if isinstance(exc, OSError) else
+            "value_error" if isinstance(exc, ValueError) else
+            "runtime_error" if isinstance(exc, RuntimeError) else "exception")
+    return {"kind": kind, "message_sha256": hashlib.sha256(
+        str(exc).encode("utf-8", errors="surrogatepass")).hexdigest()}
+
+
+class ChildBoundary:
+    """Record the child outcome and run both preservation checks before accepting artifacts."""
+
+    def __init__(self, status):
+        self.status = status
+        self.evidence = {"outcome": "exited", "checks": []}
+        self.returncode = None
+        self.failure = None
+        self.cause = None
+        self.storage_error = None
+        self.failure_at_storage = None
+        self.storage_after_checks = None
+        self.raised = None
+
+    def checkpoint(self, stage=None, **fields):
+        try:
+            # Publish a snapshot. Later check attempts must not mutate this record.
+            evidence = {**self.evidence, "checks": list(self.evidence["checks"])}
+            self.status.update(stage, child_boundary=evidence, **fields)
+        except BaseException as exc:
+            self.storage_error = exc
+            self.failure_at_storage = self.failure
+            self.storage_after_checks = len(self.evidence["checks"])
+
+    def preserve(self, role, check, *args):
+        result = {"role": role}
+        try:
+            preservation = check(*args)
+        except BaseException as exc:
+            message = str(exc)
+            if role == "ordinary_checkout":
+                code = (message if message in {
+                    "ordinary_checkout_changed:" + field for field in
+                    ("branch", "head", "origin_test", "porcelain", "farm_local_sha256")
+                } else "ordinary_checkout_preservation_failed")
+            else:
+                code = ("installed_ltsep_changed" if message.startswith("installed_ltsep_changed:")
+                        else "installed_ltsep_preservation_failed")
+            result.update(error=code, exception=boundary_exception(exc))
+            if self.failure is None:
+                self.failure, self.cause = code, exc
+            preservation = None
+        self.evidence["checks"].append(result)
+        return preservation
+
+    def run(self, worktree, log_path, env, repo, provenance, overlay_record):
+        fields = {}
+        try:
+            returncode = run_analysis(worktree, log_path, env)
+            require(type(returncode) is int, "child_returncode_not_integer")
+        except BaseException as exc:
+            identity = boundary_exception(exc)
+            interrupted = identity["kind"] == "interruption"
+            self.evidence.update(outcome="interrupted" if interrupted else "raised", exception=identity)
+            self.failure = "analysis_child_interrupted" if interrupted else "analysis_child_exception"
+            self.cause = exc
+        else:
+            self.returncode = returncode
+            fields["analysis_returncode"] = returncode
+            if returncode != 0:
+                self.failure = "analysis_failed"
+        self.checkpoint("ordinary_checkout_preservation", **fields)
+
+        preservation = self.preserve("ordinary_checkout", verify_preservation, repo, provenance)
+        ltsep_preservation = self.preserve("installed_ltsep", verify_ltsep_preservation, overlay_record)
+        if self.storage_error is None and self.failure is None:
+            self.checkpoint("completion_markers", ordinary_checkout_preservation=preservation,
+                            installed_ltsep_preservation=ltsep_preservation)
+        if self.storage_error is not None:
+            self.raised = self.storage_failure()
+            raise self.raised from self.storage_error
+        if self.failure is not None:
+            self.raised = ValueError(self.failure)
+            raise self.raised from self.cause
+        return returncode, preservation, ltsep_preservation
+
+    def storage_failure(self):
+        child = f"exit={self.returncode}"
+        if self.returncode is None:
+            exception = self.evidence["exception"]
+            child = f"{self.evidence['outcome']}:{exception['kind']}:{exception['message_sha256']}"
+        identity = boundary_exception(self.storage_error)
+        storage = f"owner_status_write_failed:{identity['kind']}:{identity['message_sha256']}"
+        checks = self.evidence["checks"]
+        earlier = [row["error"] for row in checks[:self.storage_after_checks] if "error" in row]
+        later = [row["error"] for row in checks[self.storage_after_checks:] if "error" in row]
+        if "cleanup_exception" in self.evidence:
+            if self.failure_at_storage and self.storage_after_checks == len(checks):
+                earlier.append("worktree_cleanup_failed")
+            else:
+                later.append("worktree_cleanup_failed")
+        problems = [*earlier, storage, *later]
+        return ValueError(f"{self.failure_at_storage or 'owner_status_write_failed'}: child {child}; "
+                          f"{', '.join(problems)}; durable update unconfirmed")
+
+
 def copy_companion(source, destination):
     """Exclusive delivery; a partial copy belongs to this failed attempt only."""
     with source.open("rb") as src, destination.open("xb") as dst:
@@ -920,6 +1026,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                  lineage_preflight_only=False, *, packet_invocation=None):
     repo, outdir, output = Path(repo).resolve(), Path(outdir).resolve(), Path(output).resolve()
     provenance = None
+    boundary = None
     if packet_invocation is None:
         status = GateStatus(outdir, output, source_commit)
     else:
@@ -992,19 +1099,9 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                 started_ns = time.time_ns()
                 status.update("analysis", analysis_started=True, analysis_worktree=identity,
                               isolation_probes=probes, external_symlink_preflight=external)
-                # Always check the primary checkout after the child, including an
-                # exception/failure; never restore it or accept artifacts on mismatch.
-                try:
-                    returncode = run_analysis(worktree, log_path, env)
-                finally:
-                    status.update("ordinary_checkout_preservation")
-                    try:
-                        preservation = verify_preservation(repo, provenance)
-                    finally:
-                        ltsep_preservation = verify_ltsep_preservation(overlay_record)
-                        status.update(installed_ltsep_preservation=ltsep_preservation)
-                    status.update(ordinary_checkout_preservation=preservation)
-                status.update("completion_markers", analysis_returncode=returncode)
+                boundary = ChildBoundary(status)
+                returncode, preservation, ltsep_preservation = boundary.run(
+                    worktree, log_path, env, repo, provenance, overlay_record)
                 verify_completion(log_path, returncode)
                 status.update(analysis_completed=True)
                 status.update("verify_artifacts")
@@ -1074,7 +1171,20 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
         })
         deliver_evidence(status, log_path, summary_path, output)
         return output
-    except Exception as exc:
+    except BaseException as exc:
+        if boundary is not None and boundary.raised is not None:
+            # The worktree context can raise during cleanup. Keep the earlier
+            # child/check failure as the reason even when cleanup also failed.
+            if exc is not boundary.raised:
+                boundary.evidence["cleanup_exception"] = boundary_exception(exc)
+            if boundary.storage_error is not None:
+                raise boundary.storage_failure() from exc
+            boundary.checkpoint(status="failed", failure_reason=boundary.failure)
+            if boundary.storage_error is not None:
+                raise boundary.storage_failure() from exc
+            raise ValueError(boundary.failure) from exc
+        if not isinstance(exc, Exception):
+            raise
         status.update(status="failed", failure_reason=str(exc))
         raise
 

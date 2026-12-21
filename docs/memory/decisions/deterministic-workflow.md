@@ -29,6 +29,19 @@ leave the original artifact-root status without delivered companions.
 The separate direct owner keeps its final status outside the ZIP in the
 sibling attempt directory. Its receipt supports diagnosis only.
 
+The canonical-five owner checkpoints the child outcome before checking
+the ordinary checkout and installed resolver. An exit of zero still requires
+both checks and completion markers. An exception or interruption supplies
+no exit code. Read the first failed check separately from the last recorded
+stage and any later preservation errors. If a status write fails, retain the
+terminal output alongside the last saved status.
+
+When a native success receipt includes `child_boundary`, production ingestion,
+native retrieval and replay require an exit of zero, both ordered checks
+without errors and matching successful preservation records in the status
+and run summary. Historical v1 receipts without this field retain their
+existing checks.
+
 Read the JSON classification, attribution, missing roles and uncertainty
 together. A zero diagnostic exit means a report was produced. A missing
 original identity differs from an omitted delivery. Contradictory timelines

@@ -1292,6 +1292,10 @@ def validate_native(members, request, source):
             "analysis_not_successful")
     for flag in NATIVE_SUCCESS_FLAGS:
         require(status.get(flag) is True, "owner_gate_incomplete:" + flag)
+    has_child_boundary = "child_boundary" in status
+    if has_child_boundary:
+        require(native_child_boundary(status, native_diagnostic(status), status["stage"]) is not None,
+                "owner_child_boundary_conflict")
     require(status.get("kinematic") == "Q4p4W2p74" and status.get("settings") == NATIVE_SETTINGS,
             "native_owner_setting_mismatch")
     require(len(outputs) == 1 and outputs[0]["path"].endswith(".zip"),
@@ -1335,6 +1339,9 @@ def validate_native(members, request, source):
     require(type(summary.get("analysis_returncode")) is int and summary["analysis_returncode"] == 0
             and summary.get("log_sha256") == sha(members["native/result/analysis.log"]),
             "native_summary_log_mismatch")
+    if has_child_boundary:
+        for field in ("ordinary_checkout_preservation", "installed_ltsep_preservation"):
+            require(encode(summary.get(field)) == encode(status[field]), "owner_child_boundary_conflict")
     require(isinstance(summary.get("analysis_worktree"), dict)
             and summary.get("analysis_worktree") == status.get("analysis_worktree")
             and summary.get("analysis_worktree", {}).get("head") == commit
@@ -2085,6 +2092,8 @@ DIAGNOSTIC_CHECKS = {
     "private_environment_controls_invalid", "selected_setting_identity_invalid",
     "selected_payload_identity_invalid", "consumer_source_payload_mismatch",
     "companion_destination_exists", "companion_copy_identity_mismatch",
+    "analysis_child_exception", "analysis_child_interrupted", "owner_status_write_failed",
+    "ordinary_checkout_preservation_failed", "installed_ltsep_preservation_failed",
 } | COMPLETION_FAILURES
 TERMINAL_PREFIX = {NATIVE_OWNER: "Canonical-five gate failed: ",
                    DIRECT_OWNER: "Joint D owner failed: "}
@@ -2140,7 +2149,87 @@ def diagnostic_identity(identity):
     return isinstance(digest, str) and HEX64.fullmatch(digest) is not None and type(size) is int and size >= 0
 
 
-def diagnostic_timeline(owner, status, data, stage):
+def boundary_exception_identity(value):
+    return (isinstance(value, dict) and set(value) == {"kind", "message_sha256"}
+            and value["kind"] in ("interruption", "os_error", "value_error", "runtime_error", "exception")
+            and isinstance(value["message_sha256"], str) and HEX64.fullmatch(value["message_sha256"]) is not None)
+
+
+def native_child_boundary(status, data, stage):
+    """Validate the ordered child-boundary record for attribution and admission."""
+    checkpoint_stage = "ordinary_checkout_preservation"
+    boundary = status["child_boundary"]
+    if (not isinstance(boundary, dict) or not {"outcome", "checks"} <= set(boundary)
+            or set(boundary) - {"outcome", "checks", "exception", "cleanup_exception"}
+            or data["scope"] != "full" or data["started"] is not True
+            or stage not in NATIVE_DIAGNOSTIC_STAGES or data["outcome"] not in ("running", "failed", "success")):
+        return None
+    position = NATIVE_DIAGNOSTIC_STAGES.index(stage)
+    checkpoint = NATIVE_DIAGNOSTIC_STAGES.index(checkpoint_stage)
+    if position < checkpoint:
+        return None
+    child = boundary["outcome"]
+    failure, exception = None, None
+    if child == "exited":
+        if type(data["exit"]) is not int or "exception" in boundary:
+            return None
+        if data["exit"] != 0:
+            failure = ("analysis", "analysis_failed")
+    elif child in ("raised", "interrupted"):
+        exception = boundary.get("exception")
+        if ("analysis_returncode" in status or not boundary_exception_identity(exception)
+                or (exception["kind"] == "interruption") != (child == "interrupted")):
+            return None
+        failure = ("analysis", "analysis_child_exception" if child == "raised" else "analysis_child_interrupted")
+    else:
+        return None
+    checks = boundary["checks"]
+    roles = ("ordinary_checkout", "installed_ltsep")
+    check_errors = (
+        ("ordinary_checkout_preservation_failed", *(
+            "ordinary_checkout_changed:" + field for field in
+            ("branch", "head", "origin_test", "porcelain", "farm_local_sha256"))),
+        ("installed_ltsep_preservation_failed", "installed_ltsep_changed"),
+    )
+    if not isinstance(checks, list) or len(checks) not in (0, 2):
+        return None
+    preservation_errors = []
+    for role, allowed, row in zip(roles, check_errors, checks):
+        if not isinstance(row, dict) or row.get("role") != role:
+            return None
+        if set(row) == {"role"}:
+            continue
+        if (set(row) != {"role", "error", "exception"} or row["error"] not in allowed
+                or not boundary_exception_identity(row["exception"])):
+            return None
+        preservation_errors.append({"role": role, "check": row["error"].partition(":")[0],
+                                    "code": row["error"], **row["exception"]})
+        if failure is None:
+            failure = (checkpoint_stage, row["error"])
+    cleanup = boundary.get("cleanup_exception")
+    if "cleanup_exception" in boundary and (
+            not boundary_exception_identity(cleanup) or data["outcome"] != "failed" or stage != checkpoint_stage):
+        return None
+    if stage == checkpoint_stage:
+        if (data["completed"] is not False or data["outcome"] == "success"
+                or any(field in status for field in ("ordinary_checkout_preservation", "installed_ltsep_preservation"))):
+            return None
+        if data["outcome"] == "failed":
+            if len(checks) != 2 or failure is None or status.get("failure_reason") != failure[1]:
+                return None
+        elif checks:
+            return None
+    else:
+        if len(checks) != 2 or failure is not None:
+            return None
+        for field in ("ordinary_checkout_preservation", "installed_ltsep_preservation"):
+            if not isinstance(status.get(field), dict) or status[field].get("passed") is not True:
+                return None
+    return {"outcome": child, "exception": exception, "failure": failure,
+            "preservation_errors": preservation_errors, "cleanup_exception": cleanup}
+
+
+def diagnostic_timeline(owner, status, data, stage, boundary=None):
     """Check persisted owner transitions without inferring a cause from an exit."""
     conflicts = []
     exit_code = data["exit"]
@@ -2149,7 +2238,8 @@ def diagnostic_timeline(owner, status, data, stage):
         conflicts.append("owner_child_exit_invalid")
     recorded_check = data["error"]["check"] if data["error"] else None
     failure_stage = FAILURE_STAGES[owner].get(recorded_check)
-    if failure_stage is not None and stage is not None and failure_stage != stage:
+    early_boundary = boundary is not None and stage == "ordinary_checkout_preservation"
+    if failure_stage is not None and stage is not None and failure_stage != stage and not early_boundary:
         conflicts.append("owner_failure_stage_conflict")
     if recorded_check in COMPLETION_FAILURES and (
             not observed_exit or (exit_code != 0) != (recorded_check == "analysis_failed")):
@@ -2188,7 +2278,7 @@ def diagnostic_timeline(owner, status, data, stage):
     if stage in NATIVE_DIAGNOSTIC_STAGES:
         position = NATIVE_DIAGNOSTIC_STAGES.index(stage)
         exit_stage = NATIVE_DIAGNOSTIC_STAGES.index("completion_markers")
-        if (position >= exit_stage) != observed_exit:
+        if not early_boundary and (position >= exit_stage) != observed_exit:
             conflicts.append("owner_child_stage_conflict")
         if position > exit_stage and observed_exit and exit_code != 0:
             conflicts.append("owner_completion_exit_conflict")
@@ -2346,7 +2436,13 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
         report["recorded_failure"] = data["error"]
     if data["preservation_error"]:
         report["preservation_errors"].append(data["preservation_error"])
-    conflicts, failure_stage = diagnostic_timeline(owner, status, data, report["last_recorded_stage"])
+    boundary = None
+    if owner == NATIVE_OWNER and "child_boundary" in status:
+        boundary = native_child_boundary(status, data, report["last_recorded_stage"])
+    conflicts, failure_stage = diagnostic_timeline(
+        owner, status, data, report["last_recorded_stage"], boundary)
+    if owner == NATIVE_OWNER and "child_boundary" in status and boundary is None:
+        conflicts.append("owner_child_boundary_conflict")
     companions = data["companions"] if isinstance(data["companions"], dict) else {}
     bundle = data["bundle"]
     complete_identity = diagnostic_identity(bundle) and report["observed_attempt_sha256"] is not None
@@ -2374,8 +2470,9 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
                 evidence[kind]["binding"] = "matched_owner_record"
         else:
             report["uncertainty"].append(kind + "_identity_unbound")
-    if report["child"]["state"] in {"exit_recorded", "start_recorded"} and "log" not in evidence:
-        report["missing_roles"].append("log")
+    if data["started"] is True or report["child"]["state"] in {"exit_recorded", "start_recorded"}:
+        if "log" not in evidence:
+            report["missing_roles"].append("log")
     missing_identities = []
     if owner == NATIVE_OWNER:
         execution_issue = None
@@ -2425,7 +2522,11 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
         report["classification"] = "failed"
         # The producer can retain a final reason after earlier exceptions.
         # Only source-defined checks at a consistent recorded stage can locate it.
-        if failure_stage is not None and failure_stage == report["last_recorded_stage"]:
+        if boundary is not None and boundary["failure"] is not None:
+            first_stage, first_code = boundary["failure"]
+            report["first_failed_stage"] = first_stage
+            report["first_failed_check"] = first_code.partition(":")[0]
+        elif failure_stage is not None and failure_stage == report["last_recorded_stage"]:
             report["first_failed_check"] = data["error"]["check"]
             report["first_failed_stage"] = failure_stage
         else:
@@ -2438,6 +2539,18 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     else:
         report["classification"] = "incomplete"
         report["uncertainty"].append("terminal_owner_outcome_unproven")
+    if owner == NATIVE_OWNER and "child_boundary" in status:
+        if boundary is None or report["classification"] == "conflicting":
+            report["child"] = {"state": "unknown", "exit": None, "completion_verified": None}
+        else:
+            outcome = boundary["outcome"]
+            report["child"]["outcome"] = outcome
+            if outcome != "exited":
+                report["child"]["state"] = "exception_recorded" if outcome == "raised" else "interrupted"
+                report["child"]["exception"] = boundary["exception"]
+            report["preservation_errors"] = boundary["preservation_errors"]
+            if boundary["cleanup_exception"] is not None:
+                report["cleanup_error"] = {"check": "worktree_cleanup_failed", **boundary["cleanup_exception"]}
     evidence["status"]["binding"] = report["attribution"]
     return report
 
