@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -46,6 +47,41 @@ DIRECT_OWNER = "testing/run_joint_d_production_gate.py"
 DIRECT_STATUS_SCHEMA = "joint_d_production_owner/v1"
 E82_OWNER = "testing/run_e8_2_canonical_five_baseline_yield_gate.py"
 NATIVE_COMMAND = ["./run_Prod_Analysis.sh", "4p4", "2p74"]
+EXECUTION_SCHEMA = "kaonlt_native_invocation/v1"
+EXECUTION_TRANSPORT = ("KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")
+EXECUTION_DEPENDENCIES = ("farm_env/print_ltsep_path_fields.py", "farm_env/ltsep_paths.py")
+EXECUTION_PATH_FIELDS = ("VOLATILEPATH", "ANALYSISPATH", "HCANAPATH", "REPLAYPATH",
+    "UTILPATH", "PACKAGEPATH", "OUTPATH", "ROOTPATH", "SKIMPATH", "REPORTPATH", "CUTPATH",
+    "PARAMPATH", "SCRIPTPATH", "ANATYPE", "USER", "HOST", "SIMCPATH", "LTANAPATH")
+PYTHON_PROBE = (
+    "import json,sys,os; print(json.dumps({'executable':sys.executable,"
+    "'prefix':sys.prefix,'base_prefix':sys.base_prefix,'version':sys.version,"
+    "'implementation':sys.implementation.name,'search':sys.path[1:]}))"
+)
+PRODUCER_RESOLVER_PROBE = """
+import inspect
+import json
+import os
+import sys
+
+# Supply the script directory that Python would normally put first.
+sys.path[0] = sys.argv[1]
+if sys.argv[2]:
+    sys.path.append("utility")
+import ltsep
+import ltsep.pathing
+from ltsep import Root
+
+files = {"package": ltsep.__file__, "pathing": ltsep.pathing.__file__,
+         "root": inspect.getfile(Root)}
+if hasattr(ltsep.pathing, "SetPath"):
+    files["set_path"] = inspect.getfile(ltsep.pathing.SetPath)
+result = {"files": files}
+if sys.argv[2]:
+    paths = Root(os.path.realpath(sys.argv[2]), "Plot_LTSep")
+    result["paths"] = {key: str(getattr(paths, key, "")) for key in json.loads(sys.argv[3])}
+print(json.dumps(result))
+"""
 NATIVE_PROFILE = "testing/pion_hgcer_validation_bundle_profile_e8_4_canonical_five.json"
 NATIVE_AUTHORITY = "src/utility/background_config.py"
 NATIVE_SOURCE_FILES = (("owner.py", NATIVE_OWNER), ("profile.json", NATIVE_PROFILE),
@@ -809,7 +845,7 @@ def native_status_schema(status):
             "native_owner_schema_unsupported:expected=" + NATIVE_STATUS_SCHEMA)
 
 
-def check_production_destinations(root, request, environment):
+def check_production_destinations(root, request, environment, *, original_status=None):
     item = output_declarations(request)[0]
     require("REPO_ROOT" in environment, "production_repository_role_missing:REPO_ROOT")
     repository = Path(environment["REPO_ROOT"])
@@ -829,15 +865,380 @@ def check_production_destinations(root, request, environment):
     # The owner opens the original status and log under --outdir. The copies
     # near --output have their own independent freshness requirements.
     for suffix in (".log", "-gate-status.json"):
-        require(not os.path.lexists(artifact / (output.stem + suffix)),
+        original = artifact / (output.stem + suffix)
+        require(original == original_status or not os.path.lexists(original),
                 "native_original_destination_exists:" + suffix)
     for suffix in (".log", "-run-summary.json", "-gate-status.json"):
         require(not os.path.lexists(output.with_name(output.stem + suffix)),
                 "native_delivery_destination_exists:" + suffix)
     argv = request["production"]["argv"]
     candidate = dict(zip(argv[::2], argv[1::2]))["--candidate-materialization-dir"]
-    require((artifact / candidate.removeprefix("{ARTIFACT_ROOT}/")).resolve().is_relative_to(artifact),
-            "native_materialization_outside_artifact_role")
+    candidate = (artifact / candidate.removeprefix("{ARTIFACT_ROOT}/")).resolve()
+    require(candidate.is_relative_to(artifact), "native_materialization_outside_artifact_role")
+    return artifact, output, candidate
+
+
+def native_execution_spec(members, source):
+    """Derive the execution interface from reviewed bytes without executing them."""
+    raw, _ = reviewed_native_bytes(members, source, "owner.py", NATIVE_OWNER)
+    module = ast.parse(raw)
+    assignments = {node.targets[0].id: node.value for node in module.body
+                   if isinstance(node, ast.Assign) and len(node.targets) == 1
+                   and isinstance(node.targets[0], ast.Name)}
+    if "PACKET_EXECUTION_SCHEMA" not in assignments:
+        return None
+    require(ast.literal_eval(assignments["PACKET_EXECUTION_SCHEMA"]) == EXECUTION_SCHEMA,
+            "production_execution_schema_unsupported")
+    functions = {node.name: node for node in module.body if isinstance(node, ast.FunctionDef)}
+    for caller, callee in (("main", "packet_execution"), ("execute_gate", "verify_packet_execution"),
+                           ("verify_packet_execution", "verify_owner_invocation")):
+        require(caller in functions and any(
+            (isinstance(node.func, ast.Name) and node.func.id == callee or
+             isinstance(node.func, ast.Attribute) and node.func.attr == callee)
+            for node in ast.walk(functions[caller]) if isinstance(node, ast.Call)),
+            "production_execution_enforcement_missing:" + caller)
+    for path in EXECUTION_DEPENDENCIES:
+        row = source["entries"].get(path)
+        require(isinstance(row, dict) and row.get("mode") in {"100644", "100755"}
+                and HEX40.fullmatch(str(row.get("blob", ""))),
+                "production_execution_source_missing:" + path)
+    names = assignments["MATERIALIZATION_NAMES"]
+    def kinematic_name(node):
+        require(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                and isinstance(node.left, ast.Name) and node.left.id == "KINEMATIC",
+                "production_materialization_declaration_invalid")
+        return "Q4p4W2p74" + ast.literal_eval(node.right)
+
+    require(isinstance(names, ast.Dict), "production_materialization_declaration_invalid")
+    prefix_text = kinematic_name(assignments["MATERIALIZATION_PREFIX"])
+    results = {}
+    for key, value in zip(names.keys, names.values):
+        require(isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add)
+                and isinstance(value.left, ast.Name) and value.left.id == "MATERIALIZATION_PREFIX",
+                "production_materialization_declaration_invalid")
+        results[ast.literal_eval(key)] = relative(prefix_text + ast.literal_eval(value.right))
+    pins = ast.literal_eval(assignments["MATERIALIZATION_SHA256"])
+    require(set(results) == set(pins) == {"comparison", "manifest", "f2", "f3", "f4"},
+            "production_materialization_declaration_invalid")
+    summary = ast.literal_eval(assignments["SUMMARY"])
+    profile_raw, _ = reviewed_native_bytes(members, source, "profile.json", NATIVE_PROFILE)
+    profile = decode(profile_raw)
+    # Match the fixed owner's artifact_names() projection without importing
+    # or executing reviewed owner code.
+    artifacts = {relative(entry["basename_template"].format(kinematic="Q4p4W2p74", **setting))
+                 for scope in ("global", "settings")
+                 for entry in profile["artifacts"][scope] for setting in NATIVE_SETTINGS}
+    return results, pins, relative(summary), artifacts
+
+
+def python_entry(path):
+    """Keep the executable entry in its environment, even if it is a symlink."""
+    path = Path(path)
+    require(path.is_absolute() and path.is_file() and os.access(path, os.X_OK),
+            "production_python_unavailable:PYTHON")
+    return path.parent.resolve(strict=True) / path.name
+
+
+def execution_probe(executable, root, arguments, check, *, env=None):
+    try:
+        result = subprocess.run([str(executable), "-B", *arguments], cwd=root, env=env,
+                                capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Blocked(check) from None
+    require(result.returncode == 0, check)
+    return result.stdout
+
+
+def runtime_identity(state, *, overlay=None):
+    state = dict(state)
+    observed = python_entry(state.pop("executable"))
+    binary = observed.resolve(strict=True)
+    state["binary"] = stable_payload(binary.parent, binary.name).digest
+    for key in ("prefix", "base_prefix"):
+        state[key] = Path(state[key]).resolve(strict=True).as_posix()
+    if overlay is not None:
+        search = list(state["search"])
+        require(search and Path(search.pop(0)).resolve() == overlay,
+                "production_child_overlay_search_mismatch")
+        state["search"] = search
+    return observed, sha(encode(state))
+
+
+def python_runtime(executable, root, *, env=None, overlay=None):
+    state = decode(execution_probe(executable, root, ["-c", PYTHON_PROBE],
+                                   "production_python_probe_failed", env=env))
+    require(isinstance(state, dict) and state.get("executable"), "production_python_probe_invalid")
+    return runtime_identity(state, overlay=overlay)
+
+
+def executable_digest(path):
+    binary = Path(path).resolve(strict=True)
+    return stable_payload(binary.parent, binary.name).digest
+
+
+def launcher_python(env=None):
+    env = os.environ if env is None else env
+    require(not env.get("BASH_ENV") and not any(key.startswith("BASH_FUNC_") for key in env),
+            "production_launcher_shell_override")
+    search = env.get("PATH", "")
+    require(search and all(Path(entry).is_absolute() for entry in search.split(os.pathsep)),
+            "production_launcher_search_path_invalid")
+    executable = shutil.which("python3", path=search)
+    require(executable is not None, "production_launcher_python_missing")
+    return python_entry(executable)
+
+
+def execution_path_map_digest(paths):
+    canonical = []
+    for key in EXECUTION_PATH_FIELDS:
+        value = paths[key]
+        canonical.append(Path(value).resolve().as_posix() if Path(value).is_absolute() else value)
+    return sha(encode(canonical))
+
+
+def producer_resolver(python, root, *, env=None, package_rebase=None):
+    """Probe the producer's resolver without importing or executing main.py."""
+    caller = root / "src/main.py"
+    observed = decode(execution_probe(python, caller.parent,
+        ["-c", PRODUCER_RESOLVER_PROBE, str(caller.parent), str(caller), encode(EXECUTION_PATH_FIELDS).decode()],
+        "production_producer_ltsep_probe_failed", env=env))
+    helper = decode(execution_probe(python, root,
+        ["-c", PRODUCER_RESOLVER_PROBE, str((root / EXECUTION_DEPENDENCIES[0]).parent), ""],
+        "production_helper_ltsep_import_failed", env=env))
+    files = {key: Path(name).resolve(strict=True) for key, name in observed["files"].items()}
+    require(files == {key: Path(name).resolve(strict=True) for key, name in helper["files"].items()},
+            "production_producer_ltsep_import_disagrees")
+    origins = {}
+    for key, file in files.items():
+        origin = file
+        if package_rebase is not None:
+            overlay, installed = package_rebase
+            require(file.is_relative_to(overlay), "production_child_resolver_outside_overlay")
+            origin = installed / file.relative_to(overlay)
+        origins[key] = [origin.as_posix(), stable_payload(file.parent, file.name).digest]
+    return observed["paths"], sha(encode(origins))
+
+
+def execution_host(root, python, *, path_fields=None, expected=None):
+    # Use PATH exactly as the owner probes and launcher will. The outer
+    # executable is bound separately and its environment must agree with python3.
+    launcher_entry = launcher_python()
+    executable_identity = {"bootstrap_binary": executable_digest(python),
+                           "python3_binary": executable_digest(launcher_entry),
+                           "python3_entry": sha(launcher_entry.as_posix().encode())}
+    if expected is not None:
+        for key, value in executable_identity.items():
+            require(expected[key] == value, "production_execution_binding_mismatch:host:" + key)
+    outer_entry, outer = python_runtime(python, root)
+    child_entry, child = python_runtime(launcher_entry, root)
+    require(outer_entry == python and child_entry == launcher_entry and child == outer,
+            "production_launcher_python_mismatch")
+    producer_paths, resolver = producer_resolver(launcher_entry, root)
+    if expected is not None:
+        require(expected["ltsep"] == resolver, "production_execution_binding_mismatch:host:ltsep")
+    if path_fields is None:
+        raw = execution_probe(launcher_entry, root, [str(root / EXECUTION_DEPENDENCIES[0]), str(root)],
+                              "production_ltsep_path_probe_failed")
+        fields = raw.decode().strip().split(",")
+        require(len(fields) == len(EXECUTION_PATH_FIELDS), "production_ltsep_path_probe_invalid")
+        paths = dict(zip(EXECUTION_PATH_FIELDS, fields))
+    else:
+        try:
+            paths = path_fields(root, root)
+        except (OSError, ValueError, RuntimeError):
+            raise Blocked("production_ltsep_path_probe_failed") from None
+    ordinary, volatile = paths["LTANAPATH"], paths["VOLATILEPATH"]
+    require(Path(ordinary).is_absolute() and Path(ordinary).resolve(strict=True) == root,
+            "production_installed_repo_mismatch:LTANAPATH")
+    require(Path(volatile).is_absolute() and Path(volatile).is_dir(),
+            "production_volatile_root_invalid:VOLATILEPATH")
+    volatile = Path(volatile).resolve(strict=True)
+    require(volatile != Path(volatile.anchor) and volatile != Path.home().resolve()
+            and not root.is_relative_to(volatile) and not volatile.is_relative_to(root),
+            "production_volatile_root_invalid:VOLATILEPATH")
+    path_digest = execution_path_map_digest(paths)
+    require(execution_path_map_digest(producer_paths) == path_digest, "production_producer_ltsep_paths_disagree")
+    return volatile, {**executable_identity, "python": outer,
+                      "ltsep": resolver, "paths": path_digest}, launcher_entry
+
+
+def production_transport_inputs(packet, environment_path):
+    return [("PACKET", Path(packet)), ("ENVIRONMENT", Path(environment_path))]
+
+
+def validate_writable_destinations(volatile, destinations):
+    """Require regular-file destinations confined to the approved volatile root."""
+    require(volatile.is_dir() and volatile.resolve() == volatile,
+            "production_approved_volatile_root_changed")
+    for destination, role in destinations.items():
+        try:
+            parent = destination.parent.resolve(strict=True)
+            target = destination.resolve()
+        except (OSError, RuntimeError):
+            raise Blocked("production_destination_unresolvable:" + role) from None
+        require(parent.is_dir() and parent.is_relative_to(volatile)
+                and target.is_relative_to(volatile),
+                "production_destination_outside_volatile:" + role)
+        try:
+            mode = destination.stat().st_mode
+        except FileNotFoundError:
+            require(not os.path.lexists(destination), "production_destination_not_regular:" + role)
+        else:
+            require(stat.S_ISREG(mode), "production_destination_not_regular:" + role)
+
+
+def require_protected_files_disjoint(protected, destinations):
+    """Reject both resolved-name and existing-file identity collisions."""
+    targets, identities = set(), set()
+    for destination, role in destinations.items():
+        try:
+            targets.add(destination.resolve())
+            status = destination.stat()
+        except FileNotFoundError:
+            continue
+        except (OSError, RuntimeError):
+            raise Blocked("production_destination_unresolvable:" + role) from None
+        identities.add((status.st_dev, status.st_ino))
+    for role, file in protected:
+        path = file.resolve(strict=True)
+        status = path.stat()
+        require(path not in targets and (status.st_dev, status.st_ino) not in identities,
+                "production_input_aliases_writable_destination:" + role)
+
+
+def execution_inputs(request, environment):
+    payload, records = collect_files(request, environment)
+    identities, protected = [], []
+    for row in records:
+        path = payload[row["member"]].path.resolve(strict=True)
+        protected.append((row["role"], path))
+        identities.append({key: row[key] for key in ("role", "path", "sha256", "bytes")})
+        identities[-1]["resolved_sha256"] = sha(path.as_posix().encode())
+    return sha(encode(identities)), protected
+
+
+def execution_configuration(root, request, environment, spec, *, original_status=None,
+                            path_fields=None, expected=None, transport_inputs=()):
+    root = Path(root).resolve(strict=True)
+    artifact, output, candidate = check_production_destinations(
+        root, request, environment, original_status=original_status)
+    require("PYTHON" in environment, "production_python_role_missing:PYTHON")
+    python = python_entry(environment["PYTHON"])
+    roles = {"REPO_ROOT", "ARTIFACT_ROOT", output_declarations(request)[0]["role"],
+             *(item["role"] for item in request.get("inputs", []))}
+    roots = {}
+    for role in sorted(roles):
+        path = Path(environment[role])
+        require(path.is_absolute() and path.is_dir(), "production_directory_role_invalid:" + role)
+        roots[role] = sha(path.resolve(strict=True).as_posix().encode())
+    roots["PYTHON"] = sha(python.as_posix().encode())
+    if expected is not None:
+        for role, digest in roots.items():
+            require(expected["roles"][role] == digest, "production_execution_binding_mismatch:roles:" + role)
+    volatile, host, launcher = execution_host(root, python, path_fields=path_fields,
+                                              expected=expected["host"] if expected is not None else None)
+    require(artifact == (volatile / "OUTPUT/Analysis/KaonLT").resolve()
+            and artifact.is_relative_to(volatile), "production_artifact_root_mismatch:ARTIFACT_ROOT")
+    require(output.parent.is_relative_to(volatile), "production_output_outside_volatile")
+    require(candidate.is_dir() and candidate.is_relative_to(artifact), "production_materialization_directory_missing")
+    names, pins, summary, artifacts = spec
+    materialization = {}
+    protected = [*transport_inputs, ("PYTHON", python), ("PYTHON3", launcher),
+                 ("OWNER", root / NATIVE_OWNER), ("VERIFIER", root / "tools/kaonlt_workflow.py"),
+                 *(("RESOLVER", root / path) for path in EXECUTION_DEPENDENCIES)]
+    for key, name in sorted(names.items()):
+        file = stable_payload(candidate, name)
+        require(file.digest == pins[key], "production_materialization_hash_mismatch:" + key)
+        materialization[key] = [file.digest, file.size, file.path.resolve(strict=True).as_posix()]
+        protected.append(("MATERIALIZATION", file.path))
+    reserved = {artifact / name: "profile_artifact" for name in sorted(artifacts)}
+    reserved.update({artifact / names[key]: "staged_candidate" for key in ("f2", "f3", "f4")})
+    reserved.update({
+        artifact / summary: "original_summary",
+        artifact / (output.stem + ".log"): "original_log",
+        artifact / (output.stem + "-gate-status.json"): "original_status",
+        output: "bundle",
+        output.with_name(output.stem + ".log"): "delivered_log",
+        output.with_name(output.stem + "-run-summary.json"): "delivered_summary",
+        output.with_name(output.stem + "-gate-status.json"): "delivered_status",
+    })
+    inputs_digest, declared = execution_inputs(request, environment)
+    require_protected_files_disjoint([*protected, *declared], reserved)
+    validate_writable_destinations(volatile, reserved)
+    observed = {"schema": EXECUTION_SCHEMA, "roles": roots, "host": host,
+                "inputs": inputs_digest,
+                "materialization": sha(encode([candidate.as_posix(), materialization]))}
+    return observed, (python, root, artifact, output, candidate), volatile
+
+
+def check_execution_configuration(expected, observed):
+    require(isinstance(expected, dict) and expected.get("schema") == EXECUTION_SCHEMA
+            and set(expected) == set(observed), "production_execution_binding_missing")
+    for group in ("roles", "host"):
+        require(isinstance(expected[group], dict) and set(expected[group]) == set(observed[group]),
+                "production_execution_inventory_mismatch:" + group)
+        for key in sorted(observed[group]):
+            require(expected[group][key] == observed[group][key],
+                    "production_execution_binding_mismatch:" + group + ":" + key)
+    for key in ("inputs", "materialization"):
+        require(expected[key] == observed[key], "production_execution_binding_mismatch:" + key)
+
+
+def invocation_receipt(source, published, *, child_verified=False):
+    return {"schema": EXECUTION_SCHEMA, "handoff_digest": source["handoff_digest"],
+            "commit": published["commit"], "execution_digest": sha(encode(source["execution"])),
+            "child_environment_verified": child_verified}
+
+
+def check_packet_execution(members, request, source):
+    spec = native_execution_spec(members, source) if (
+        request.get("production", {}).get("owner") == NATIVE_OWNER) else None
+    record = source.get("execution")
+    if spec is None:
+        require(record is None, "unexpected_production_execution_binding")
+    else:
+        require(isinstance(record, dict) and set(record) == {"schema", "roles", "host", "inputs", "materialization"}
+                and record["schema"] == EXECUTION_SCHEMA, "production_execution_binding_missing")
+        roles = {"REPO_ROOT", "ARTIFACT_ROOT", "PYTHON", output_declarations(request)[0]["role"],
+                 *(item["role"] for item in request.get("inputs", []))}
+        for field, keys in (("roles", roles), ("host", {"python", "python3_entry", "python3_binary",
+                                                        "bootstrap_binary", "ltsep", "paths"})):
+            require(isinstance(record[field], dict) and set(record[field]) == keys
+                    and all(isinstance(v, str) and HEX64.fullmatch(v) for v in record[field].values()),
+                    "production_execution_inventory_invalid:" + field)
+        require(all(isinstance(record[key], str) and HEX64.fullmatch(record[key])
+                    for key in ("inputs", "materialization")), "production_execution_identity_invalid")
+    return spec
+
+
+def validate_execution_receipt(status, source, published, *, success):
+    if "execution" not in source:
+        require("execution_binding" not in status, "unexpected_production_execution_binding")
+        return
+    actual = status.get("execution_binding")
+    require(isinstance(actual, dict), "owner_execution_binding_missing")
+    child = actual.get("child_environment_verified")
+    require(type(child) is bool and actual == invocation_receipt(source, published, child_verified=child),
+            "owner_execution_binding_mismatch")
+    require(child or not (success or status.get("analysis_started") is True),
+            "owner_child_execution_binding_missing")
+
+
+def validate_retrieved_execution_receipt(status, owner, commit):
+    """Check the original recorded binding using the reviewed producer source."""
+    if "PACKET_EXECUTION_SCHEMA" not in owner:
+        require("execution_binding" not in status, "unexpected_production_execution_binding")
+        return
+    actual = status.get("execution_binding")
+    require(isinstance(actual, dict), "owner_execution_binding_missing")
+    require(owner["PACKET_EXECUTION_SCHEMA"] == EXECUTION_SCHEMA
+            and set(actual) == {"schema", "commit", "handoff_digest", "execution_digest",
+                                "child_environment_verified"}
+            and actual["schema"] == EXECUTION_SCHEMA and actual["commit"] == commit
+            and all(isinstance(actual[key], str) and HEX64.fullmatch(actual[key])
+                    for key in ("handoff_digest", "execution_digest")),
+            "owner_execution_binding_mismatch")
+    require(actual["child_environment_verified"] is True, "owner_child_execution_binding_missing")
 
 
 def validate_native(members, request, source):
@@ -867,6 +1268,11 @@ def validate_native(members, request, source):
     require(status.get("status") == "success" and status.get("stage") == "complete"
             and status.get("failure_reason") is None, "owner_not_successful")
     require(status.get("source_commit") == commit, "owner_source_mismatch")
+    profile, owner = native_sources(members, source)
+    if retrieval:
+        validate_retrieved_execution_receipt(status, owner, commit)
+    else:
+        validate_execution_receipt(status, source, decode(members["publication.json"]), success=True)
     require(type(status.get("analysis_returncode")) is int and status["analysis_returncode"] == 0,
             "analysis_not_successful")
     for flag in NATIVE_SUCCESS_FLAGS:
@@ -890,7 +1296,6 @@ def validate_native(members, request, source):
     else:
         require(request["inputs"][0]["cohort"] == sha(encode(zip_identity)),
                 "native_retrieval_expectations_mismatch")
-    profile, owner = native_sources(members, source)
     companion = status.get("companion_evidence", {})
     require(isinstance(companion, dict) and set(companion) == {"log", "run_summary"},
             "native_identity_missing:companion_inventory")
@@ -1037,12 +1442,16 @@ def validate_native(members, request, source):
             require(sha(encode(native_scientific_configuration(
                     inp, ledger["resolved_optimizer_settings"], members["native/source/background_config.py"])))
                     == p["native"]["configuration_sha256"][eps], "native_configuration_mismatch:" + eps)
+    execution = {}
+    if retrieval and "execution_binding" in status:
+        execution = {"execution_receipt_sha256": sha(status_raw),
+                     "execution_binding_status": "RECORDED / PRODUCTION APPROVAL NOT REVERIFIED"}
     return {"producer_commit": summary["source_commit"], "execution_owner": p["owner"],
             "collector_commit": manifest["git_head"], "cohort": sha(encode(zip_identity)),
             "original_output_path_sha256": sha(original_path.encode("utf-8")),
             "historical_sha256": zip_identity["sha256"], "observed_sha256": zip_identity["sha256"],
             "configuration_sha256": p["native"]["configuration_sha256"],
-            "provenance_status": "ORIGINAL RECORDS CHECKED / SCIENTIFIC ACCEPTANCE NOT VERIFIED"}
+            "provenance_status": "ORIGINAL RECORDS CHECKED / SCIENTIFIC ACCEPTANCE NOT VERIFIED", **execution}
 
 
 def packet_read(path, *, diagnostic_only=False):
@@ -1054,6 +1463,7 @@ def packet_read(path, *, diagnostic_only=False):
     require(source.get("handoff_digest") == handoff_digest(members, source), "handoff_content_changed")
     if request["operation"] == "production" and not diagnostic_only:
         production_route(request, source, members)
+        check_packet_execution(members, request, source)
     expected_inputs = {"payload/" + i["role"] + "/" + i["path"] for i in request.get("inputs", [])}
     if request["operation"] == "analysis":
         require(set(source.get("input_members", [])) == expected_inputs, "analysis_input_inventory_mismatch")
@@ -1205,7 +1615,11 @@ def prepare(root, request, output, environment=None):
         for name, path, _ in PRODUCTION_SUPPORT_FILES:
             members["native/source/" + name] = contained(root, path).read_bytes()
         production_route(request, source, members)
-        if environment is not None:
+        spec = native_execution_spec(members, source)
+        if spec is not None:
+            require(environment is not None, "prepare_production_execution_environment_missing")
+            source["execution"], _, _ = execution_configuration(root, request, environment, spec)
+        elif environment is not None:
             collect_files(request, environment)
             check_production_destinations(root, request, environment)
     source["input_members"] = []
@@ -1363,7 +1777,63 @@ def tcsh_token(value, commit):
     return '"' + value + '"'
 
 
-def command(root, packet, environment=None):
+def private_tcsh_token(value):
+    # tcsh expands history even inside quotes. Keep the private grammar closed,
+    # including rejecting substitution, escapes, newlines and glob characters.
+    require(re.fullmatch(r"[A-Za-z0-9_./:+,=@% -]+", value) is not None,
+            "production_private_shell_token_unsafe")
+    return '"' + value + '"'
+
+
+def resolved_invocation_args(request, published, paths):
+    _, root, artifact, output, candidate = paths
+    values = {"--source-commit": published["commit"], "--repo": root.as_posix(),
+              "--outdir": artifact.as_posix(), "--output": output.as_posix(),
+              "--candidate-materialization-dir": candidate.as_posix()}
+    return [token for option in request["production"]["argv"][::2] for token in (option, values[option])]
+
+
+def packet_transport_digest(packet):
+    packet = Path(packet).resolve(strict=True)
+    return stable_payload(packet.parent, packet.name).digest
+
+
+def verify_owner_invocation(root, packet, environment_path, expected, argv, owner_file,
+                            actual_python, *, original_status=None, path_fields=None,
+                            actual_runtime=None):
+    require(HEX64.fullmatch(expected) and packet_transport_digest(packet) == expected,
+            "production_invocation_packet_mismatch")
+    members, request, source, published = farm_ready(root, packet)
+    require(request["operation"] == "production" and "execution" in source,
+            "production_reviewed_execution_binding_required")
+    root = Path(root).resolve(strict=True)
+    require(git(root, "rev-parse", "HEAD").decode().strip() == published["commit"],
+            "production_checkout_commit_mismatch")
+    require(Path(owner_file).resolve(strict=True) == (root / NATIVE_OWNER).resolve(strict=True)
+            and not (root / NATIVE_OWNER).is_symlink(), "production_executing_owner_mismatch")
+    options = request["production"]["argv"][::2]
+    require(len(argv) == 2 * len(options) and list(argv[::2]) == options,
+            "production_invocation_options_mismatch")
+    environment = environment_read(environment_path)
+    spec = check_packet_execution(members, request, source)
+    observed, paths, volatile = execution_configuration(root, request, environment, spec,
+        original_status=original_status, path_fields=path_fields,
+        expected=source["execution"], transport_inputs=production_transport_inputs(packet, environment_path))
+    check_execution_configuration(source["execution"], observed)
+    require(python_entry(actual_python) == paths[0], "production_executing_python_mismatch")
+    if actual_runtime is not None:
+        require(runtime_identity(actual_runtime)[1] == observed["host"]["python"],
+                "production_executing_python_environment_mismatch")
+    approved = resolved_invocation_args(request, published, paths)
+    for option, actual, wanted in zip(approved[::2], argv[1::2], approved[1::2]):
+        require(actual == wanted if option == "--source-commit" else
+                Path(actual).is_absolute() and Path(actual).resolve() == Path(wanted),
+                "production_invocation_argument_mismatch:" + option)
+    require(packet_transport_digest(packet) == expected, "production_invocation_packet_changed")
+    return invocation_receipt(source, published), observed, paths, volatile
+
+
+def command(root, packet, environment=None, *, environment_path=None):
     members, request, source, observed = farm_ready(root, packet)
     commit = observed["commit"]
     if request["operation"] == "production":
@@ -1377,9 +1847,36 @@ def command(root, packet, environment=None):
             validate_native({**members, **payload, **read_native_evidence(
                 original, environment[item["role"]])}, request, source)
     if request["operation"] == "production":
-        check_production_destinations(root, request, environment)
-        p = request["production"]
-        argv = [p["owner"], *p["argv"]]
+        require("execution" in source, "production_reviewed_execution_binding_required")
+        require(environment_path is not None, "production_environment_file_required")
+        packet = Path(packet).resolve(strict=True)
+        environment_path = Path(environment_path).resolve(strict=True)
+        require(environment_read(environment_path) == environment, "production_environment_file_mismatch")
+        spec = check_packet_execution(members, request, source)
+        observed_binding, paths, _ = execution_configuration(root, request, environment, spec,
+            expected=source["execution"], transport_inputs=production_transport_inputs(packet, environment_path))
+        check_execution_configuration(source["execution"], observed_binding)
+        python, repo, _, _, _ = paths
+        owner = repo / NATIVE_OWNER
+        require(not owner.is_symlink(), "production_executing_owner_mismatch")
+        # Bind the digest of the same synchronized packet checked by farm_ready.
+        digest = packet_transport_digest(packet)
+        rebound, _, _, _ = farm_ready(root, packet)
+        require(rebound.keys() == members.keys() and all(
+            member_identity(rebound[name]) == member_identity(raw) for name, raw in members.items())
+            and packet_transport_digest(packet) == digest, "production_invocation_packet_changed")
+        verifier_name = "tools/kaonlt_workflow.py"
+        verifier_bytes = contained(repo, verifier_name).read_bytes()
+        verifier_blob = verifier_bytes.replace(b"\r\n", b"\n")
+        require(hashlib.sha1(b"blob " + str(len(verifier_blob)).encode() + b"\0" + verifier_blob).hexdigest()
+                == source["entries"][verifier_name]["blob"], "production_local_verifier_changed")
+        anchor = digest + "." + sha(verifier_bytes)
+        private_values = [key + "=" + value for key, value in zip(EXECUTION_TRANSPORT,
+                            (packet.as_posix(), environment_path.as_posix(), anchor))]
+        argv = [*private_values, python.as_posix(), "-B", owner.as_posix(),
+                *resolved_invocation_args(request, observed, paths)]
+        return ("cd " + private_tcsh_token(repo.as_posix()) + " && /usr/bin/env "
+                + " ".join(private_tcsh_token(arg) for arg in argv) + "\n")
     else:
         argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve",
                 "--packet", "{PACKET}", "--environment", "{ENVIRONMENT}",
@@ -1680,10 +2177,13 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     require(files and set(files) <= set(DIAGNOSTIC_FILES),
             "diagnostic_evidence_required")
     adapter = None
+    packet_source = None
+    published = None
     if packet is not None:
         require(all(value is None for value in (owner, source_commit, attempt_sha256, request_id)),
                 "diagnostic_packet_expectations_cannot_be_overridden")
         members, request, source = packet_read(packet, diagnostic_only=True)
+        packet_source = source
         require(request["operation"] == "production", "diagnostic_requires_production_request")
         owner, request_id = request["production"]["owner"], request["id"]
         attempt_sha256 = request["production"].get("native", {}).get("attempt_sha256")
@@ -1691,7 +2191,8 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
         # source. An earlier packet identifies a request, but cannot bind a run.
         if "publication.json" in members:
             reviews_pass(members, request, source)
-            source_commit = decode(members["publication.json"])["commit"]
+            published = decode(members["publication.json"])
+            source_commit = published["commit"]
         try:
             production_route(request, source, members)
         except Blocked as exc:
@@ -1825,6 +2326,23 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     if report["child"]["state"] in {"exit_recorded", "start_recorded"} and "log" not in evidence:
         report["missing_roles"].append("log")
     missing_identities = []
+    if owner == NATIVE_OWNER:
+        execution_issue = None
+        if published is not None:
+            try:
+                check_packet_execution(members, request, packet_source)
+                validate_execution_receipt(status, packet_source, published,
+                                           success=data["outcome"] == "success" and data["scope"] == "full")
+            except Blocked as exc:
+                execution_issue = str(exc)
+        elif "execution_binding" in status or (packet_source and "execution" in packet_source):
+            execution_issue = "owner_execution_binding_unverified"
+        if execution_issue is not None:
+            report["attribution"] = "unestablished"
+            if execution_issue in {"owner_execution_binding_missing", "owner_execution_binding_unverified"}:
+                missing_identities.append(execution_issue)
+            else:
+                conflicts.append(execution_issue)
     if data["outcome"] == "success" and data["scope"] == "full":
         required = {"bundle", "log", "run-summary"} if owner == NATIVE_OWNER else {"bundle"}
         report["missing_roles"] = sorted(required - set(evidence))
@@ -1842,9 +2360,9 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
                     missing_identities.append("original_companion_identity_missing_or_invalid:" + role)
         if not complete_identity:
             missing_identities.append("original_zip_identity_missing_or_invalid")
-        if missing_identities:
-            report["attribution"] = "unestablished"
-            report["uncertainty"].extend(missing_identities)
+    if missing_identities:
+        report["attribution"] = "unestablished"
+        report["uncertainty"].extend(missing_identities)
     if "conflict" in bindings or conflicts:
         report["classification"] = "conflicting"
         report["uncertainty"].extend(conflicts)
@@ -1888,6 +2406,7 @@ def ingest_result(packet, owner_status, environment, output, owner_status_bytes=
     require(owner_status.get("status") == "success" and owner_status.get("failure_reason") is None,
             "owner_not_successful")
     require(owner_status.get("source_commit") == published["commit"], "owner_source_mismatch")
+    validate_execution_receipt(owner_status, source, published, success=True)
     require(owner_status.get("analysis_returncode") == 0
             and not isinstance(owner_status.get("analysis_returncode"), bool), "analysis_not_successful")
     for flag in NATIVE_SUCCESS_FLAGS:
@@ -1991,7 +2510,8 @@ def main(argv=None):
             result = {"publication_binding": "PASS", "runtime_verified": False}
         elif args.action == "command":
             print(command(root, args.packet,
-                          environment_read(args.environment) if args.environment else None), end="")
+                          environment_read(args.environment) if args.environment else None,
+                          environment_path=args.environment), end="")
             return 0
         elif args.action == "retrieve":
             retrieve(root, args.packet, environment_read(args.environment), args.output)

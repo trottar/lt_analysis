@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -100,18 +101,42 @@ class WorkflowTests(unittest.TestCase):
             return original(root, *args, **kwargs)
         return patch.object(w, "git", side_effect=observed)
 
-    def ready(self, req):
-        packet = self.reviewed(self.prepare(req))
+    def ready(self, req, environment=None):
+        if environment is None:
+            packet = self.prepare(req)
+        else:
+            packet = self.out()
+            with patch.object(w, "execution_host", side_effect=self.fixture_host):
+                w.prepare(self.repo, req, packet, environment)
+        packet = self.reviewed(packet)
         out = self.out()
         with self.remote():
             w.synchronize(self.repo, packet, out)
         return out
 
     def production_environment(self):
+        if getattr(self, "bound_fixture", False):
+            volatile = self.base / "volatile"
+            artifacts = volatile / "OUTPUT/Analysis/KaonLT"
+            artifacts.mkdir(parents=True, exist_ok=True)
+            bundle = volatile / "bundle with spaces"
+            bundle.mkdir(exist_ok=True)
+            return {"REPO_ROOT": str(self.repo), "ARTIFACT_ROOT": str(artifacts),
+                    "BUNDLE_ROOT": str(bundle), "PYTHON": sys.executable}
         artifacts = self.base / "artifacts"
         artifacts.mkdir(exist_ok=True)
         return {"REPO_ROOT": str(self.repo), "ARTIFACT_ROOT": str(artifacts),
                 "BUNDLE_ROOT": str(self.base)}
+
+    def fixture_host(self, root, python, **kwargs):
+        keys = ("python", "python3_entry", "python3_binary", "bootstrap_binary", "ltsep", "paths")
+        return self.base / "volatile", {key: w.sha(key.encode()) for key in keys}, python
+
+    def render(self, packet, environment):
+        private = self.base / "private environment.json"
+        private.write_bytes(w.encode(environment))
+        with patch.object(w, "execution_host", side_effect=self.fixture_host):
+            return w.command(self.repo, packet, environment, environment_path=private)
 
     def retrieval(self):
         req = copy.deepcopy(self.req)
@@ -132,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
         req["expected_outputs"] = ["returned.zip"]
         return req
 
-    def native_fixture(self):
+    def native_fixture(self, *, bound=False):
         """Real native receipt/profile layout; no producer or science is run.
 
         Frozen candidate bytes/pins are explicitly synthetic in this disposable
@@ -140,7 +165,11 @@ class WorkflowTests(unittest.TestCase):
         """
         root = MODULE.parents[1]
         owner = (root / w.NATIVE_OWNER).read_text(encoding="utf-8")
-        pins = {k: w.sha(w.encode({"fixture_candidate": k})) for k in ("f2", "f3", "f4")}
+        self.bound_fixture = bound
+        if not bound:
+            owner = owner.replace('PACKET_EXECUTION_SCHEMA = "kaonlt_native_invocation/v1"\n', "")
+        candidate_keys = ("comparison", "manifest", "f2", "f3", "f4") if bound else ("f2", "f3", "f4")
+        pins = {k: w.sha(w.encode({"fixture_candidate": k})) for k in candidate_keys}
         # Only the fixture's reviewed source pins change, not the real owner.
         import ast
         for node in ast.parse(owner).body:
@@ -156,9 +185,14 @@ class WorkflowTests(unittest.TestCase):
         self.write("src/main.py", "# fixture producer, never executed\n")
         for path in (w.NATIVE_COLLECTOR, w.NATIVE_HELPER):
             self.write(path, (root / path).read_text(encoding="utf-8"))
+        if bound:
+            for path in w.EXECUTION_DEPENDENCIES:
+                self.write(path, (root / path).read_text(encoding="utf-8"))
         self.g("add", "."); self.g("commit", "-qm", "native receipt source fixture")
         self.head = self.g("rev-parse", "HEAD").strip()
         req = self.production()
+        if bound:
+            req["source_paths"].append("farm_env")
         p = req["production"]
         p["owner"] = w.NATIVE_OWNER
         p["chain"] = {"launcher": "run_Prod_Analysis.sh", "producer": "src/main.py",
@@ -212,7 +246,8 @@ class WorkflowTests(unittest.TestCase):
                     else:
                         content = w.encode({"fixture_artifact": name})
                     raw[prefix + "/" + name] = content
-        path = w.collection_destination({"BUNDLE_ROOT": self.base}, self.base / "returned.zip").as_posix()
+        bundle = Path(self.production_environment()["BUNDLE_ROOT"]) if bound else self.base
+        path = w.collection_destination({"BUNDLE_ROOT": bundle}, bundle / "returned.zip").as_posix()
         p["native"] = {"configuration_sha256": {eps: c["sha256"] for eps, c in approved.items()},
                        "attempt_sha256": w.sha(path.encode())}
         checks = [{"name": n, "returncode": 0, "stdout": "", "stderr": ""} for n in sorted(w.NATIVE_CHECKS)]
@@ -269,6 +304,15 @@ class WorkflowTests(unittest.TestCase):
         native = {"request": req, "raw": raw, "manifest": manifest, "status": status, "log": log,
                   "summary": summary, "environment": {"BUNDLE_ROOT": str(self.base)},
                   "approved_science": approved, "planned_scientific_inputs": planned}
+        if bound:
+            native["original_path"] = path
+            candidate = Path(self.production_environment()["ARTIFACT_ROOT"]) / "candidate"
+            candidate.mkdir(exist_ok=True)
+            spec = w.native_execution_spec({"native/source/owner.py": owner.encode(),
+                "native/source/profile.json": (self.repo / w.NATIVE_PROFILE).read_bytes()},
+                w.snapshot(self.repo, req))
+            for key, name in spec[0].items():
+                (candidate / name).write_bytes(w.encode({"fixture_candidate": key}))
         return native
 
     def write_native(self, native, *, extra=(), omit=(), nonzip=False):
@@ -470,7 +514,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
     def test_native_packet_rechecks_capability_source_and_inputs(self):
-        req = self.native_fixture()["request"]
+        req = self.native_fixture(bound=True)["request"]
         inputs = self.base / "inputs"
         inputs.mkdir()
         environment = {**self.production_environment(), "INPUT": str(inputs)}
@@ -479,21 +523,19 @@ class WorkflowTests(unittest.TestCase):
         data.write_bytes(b"original")
         req["inputs"] = [{"role": "INPUT", "path": data.name, "sha256": w.sha(data.read_bytes()),
                           "producer": "original-input-source", "cohort": "fixture"}]
-        packet = self.ready(req)
+        packet = self.ready(req, environment)
         with self.remote():
-            self.assertEqual(w.command(self.repo, packet, environment),
-                             'cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
-                             '"${KAONLT_PYTHON}" -B "' + w.NATIVE_OWNER + '" '
-                             '"--source-commit" "' + self.head + '" "--repo" "${KAONLT_REPO_ROOT}" '
-                             '"--outdir" "${KAONLT_ARTIFACT_ROOT}" "--output" "${KAONLT_BUNDLE_ROOT}/returned.zip" '
-                             '"--candidate-materialization-dir" "${KAONLT_ARTIFACT_ROOT}/candidate"\n')
+            rendered = self.render(packet, environment)
+            self.assertIn('"' + (self.repo / w.NATIVE_OWNER).as_posix() + '"', rendered)
+            self.assertIn('"--source-commit" "' + self.head + '"', rendered)
+            self.assertNotIn("${KAONLT_", rendered)
             with self.assertRaisesRegex(w.Blocked, "native_delivery_collides_with_original_status"):
-                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(artifacts)))
+                self.render(packet, dict(environment, BUNDLE_ROOT=str(artifacts)))
             with self.assertRaisesRegex(w.Blocked, "native_destination_attempt_mismatch"):
-                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(inputs)))
+                self.render(packet, dict(environment, BUNDLE_ROOT=str(inputs)))
             data.write_bytes(b"changed")
             with self.assertRaisesRegex(w.Blocked, "input_hash_mismatch"):
-                w.command(self.repo, packet, environment)
+                self.render(packet, environment)
         members, _, source = w.packet_read(packet)
         members["native/source/collector.py"] = b"raise RuntimeError('must never run')\n"
         source["handoff_digest"] = w.handoff_digest(members, source)
@@ -515,34 +557,35 @@ class WorkflowTests(unittest.TestCase):
             w.command(self.repo, packet, self.production_environment())
 
     def test_production_command_requires_destination_bindings_without_inputs(self):
-        request = self.native_fixture()["request"]
+        request = self.native_fixture(bound=True)["request"]
         self.assertEqual(request["inputs"], [])
-        packet = self.ready(request)
         environment = self.production_environment()
+        packet = self.ready(request, environment)
         with self.remote():
             with self.assertRaisesRegex(w.Blocked, "command_production_environment_missing"):
                 w.command(self.repo, packet)
             for role in ("REPO_ROOT", "ARTIFACT_ROOT", "BUNDLE_ROOT"):
                 with self.subTest(role=role), self.assertRaisesRegex(w.Blocked, "role_missing:" + role):
-                    w.command(self.repo, packet, {k: v for k, v in environment.items() if k != role})
+                    self.render(packet, {k: v for k, v in environment.items() if k != role})
             with self.assertRaisesRegex(w.Blocked, "production_repository_role_mismatch"):
-                w.command(self.repo, packet, dict(environment, REPO_ROOT=str(self.base)))
+                self.render(packet, dict(environment, REPO_ROOT=str(self.base)))
             with self.assertRaisesRegex(w.Blocked, "native_delivery_collides_with_original_status"):
-                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=environment["ARTIFACT_ROOT"]))
+                self.render(packet, dict(environment, BUNDLE_ROOT=environment["ARTIFACT_ROOT"]))
             alternative = self.base / "other-destination"
             alternative.mkdir()
             with self.assertRaisesRegex(w.Blocked, "native_destination_attempt_mismatch"):
-                w.command(self.repo, packet, dict(environment, BUNDLE_ROOT=str(alternative)))
-            (self.base / "returned.log").write_bytes(b"pre-existing companion")
+                self.render(packet, dict(environment, BUNDLE_ROOT=str(alternative)))
+            companion = Path(environment["BUNDLE_ROOT"]) / "returned.log"
+            companion.write_bytes(b"pre-existing companion")
             with self.assertRaisesRegex(w.Blocked, "native_delivery_destination_exists"):
-                w.command(self.repo, packet, environment)
-            (self.base / "returned.log").unlink()
-            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment))
+                self.render(packet, environment)
+            companion.unlink()
+            self.assertIn(w.NATIVE_OWNER, self.render(packet, environment))
 
     def test_native_original_and_delivered_destinations_are_exclusive(self):
-        request = self.native_fixture()["request"]
-        packet = self.ready(request)
+        request = self.native_fixture(bound=True)["request"]
         environment = self.production_environment()
+        packet = self.ready(request, environment)
         for role, label, suffixes in (
                 ("ARTIFACT_ROOT", "original", (".log", "-gate-status.json")),
                 ("BUNDLE_ROOT", "delivery", (".log", "-run-summary.json", "-gate-status.json"))):
@@ -553,7 +596,7 @@ class WorkflowTests(unittest.TestCase):
                     reason = "native_" + label + "_destination_exists:" + suffix
                     try:
                         with self.remote(), self.assertRaisesRegex(w.Blocked, reason):
-                            w.command(self.repo, packet, environment)
+                            self.render(packet, environment)
                         output = self.out()
                         with self.assertRaisesRegex(w.Blocked, reason):
                             w.prepare(self.repo, request, output, environment)
@@ -562,21 +605,411 @@ class WorkflowTests(unittest.TestCase):
                     finally:
                         occupied.unlink()
         with self.remote():
-            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment))
+            self.assertIn(w.NATIVE_OWNER, self.render(packet, environment))
 
     def test_native_fixture_attempt_uses_resolved_destination_spelling(self):
-        request = self.native_fixture()["request"]
+        request = self.native_fixture(bound=True)["request"]
         environment = self.production_environment()
-        packet = self.ready(request)
+        packet = self.ready(request, environment)
         root = Path(environment["BUNDLE_ROOT"])
-        spelling = Path(str(root).lower()) if os.name == "nt" else root / "artifacts" / ".."
+        spelling = Path(str(root).lower()) if os.name == "nt" else root.parent / root.name / ".." / root.name
         resolved = w.collection_destination({"BUNDLE_ROOT": spelling}, spelling / "returned.zip")
         self.assertEqual(resolved.as_posix(), (root / "returned.zip").as_posix())
         self.assertEqual(w.sha(resolved.as_posix().encode()),
                          request["production"]["native"]["attempt_sha256"])
         with self.remote():
-            self.assertIn(w.NATIVE_OWNER, w.command(
-                self.repo, packet, dict(environment, BUNDLE_ROOT=str(spelling))))
+            self.assertIn(w.NATIVE_OWNER, self.render(packet, dict(environment, BUNDLE_ROOT=str(spelling))))
+
+    def test_h2_private_environment_is_bound_before_review_and_again_at_entry(self):
+        native = self.native_fixture(bound=True)
+        request = native["request"]
+        environment = self.production_environment()
+        inputs = self.base / "input files"
+        inputs.mkdir()
+        input_file = inputs / "data.json"
+        input_file.write_bytes(b"original input")
+        request["inputs"] = [{"role": "INPUT", "path": input_file.name, "sha256": None,
+                              "producer": "fixture-input", "cohort": "fixture"}]
+        environment["INPUT"] = str(inputs)
+        with self.assertRaisesRegex(w.Blocked, "prepare_production_execution_environment_missing"):
+            self.prepare(request)
+        packet = self.ready(request, environment)
+        members, _, source = w.packet_read(packet)
+        published = w.decode(members["publication.json"])
+        self.assertNotIn(self.base.as_posix().encode(), members["source.json"])
+        self.assertNotIn(str(self.base).encode(), members["request.json"])
+        with self.remote(), patch.dict(os.environ, {"KAONLT_PYTHON": "bad", "KAONLT_REPO_ROOT": "bad"}):
+            stale = self.render(packet, environment)
+        with self.remote(), patch.dict(os.environ, {"KAONLT_PYTHON": "different"}):
+            self.assertEqual(stale, self.render(packet, environment))
+        private = self.base / "private environment.json"
+        anchor = w.packet_transport_digest(packet)
+        with patch.object(w, "execution_host", side_effect=self.fixture_host):
+            _, paths, _ = w.execution_configuration(self.repo, request, environment,
+                                                      w.check_packet_execution(members, request, source))
+        argv = w.resolved_invocation_args(request, published, paths)
+        args = (self.repo, packet, private, anchor)
+        caller = (self.repo / w.NATIVE_OWNER, sys.executable)
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            receipt, _, _, _ = w.verify_owner_invocation(*args, argv, *caller)
+            self.assertEqual(receipt, w.invocation_receipt(source, published))
+            for altered, reason in ((argv + argv[:2], "production_invocation_options_mismatch"),
+                                    (argv[:-1] + [self.base.as_posix()], "production_invocation_argument_mismatch")):
+                with self.subTest(reason=reason), self.assertRaisesRegex(w.Blocked, reason):
+                    w.verify_owner_invocation(*args, altered, *caller)
+            with self.assertRaisesRegex(w.Blocked, "production_invocation_packet_mismatch"):
+                w.verify_owner_invocation(self.repo, packet, private, "0" * 64, argv, *caller)
+            with self.assertRaisesRegex(w.Blocked, "production_executing_owner_mismatch"):
+                w.verify_owner_invocation(*args, argv, self.repo / "testing/owner.py", sys.executable)
+            input_file.write_bytes(b"changed input with no declared hash")
+            with self.assertRaisesRegex(w.Blocked, "production_execution_binding_mismatch:inputs"):
+                w.verify_owner_invocation(*args, argv, *caller)
+            input_file.write_bytes(b"original input")
+            private.write_bytes(w.encode(dict(environment, PYTHON=str(self.base / "missing"))))
+            with self.assertRaisesRegex(w.Blocked, "production_python_unavailable"):
+                w.verify_owner_invocation(*args, argv, *caller)
+            private.write_bytes(w.encode(environment))
+            candidate = paths[-1] / next(iter(w.native_execution_spec(members, source)[0].values()))
+            candidate.write_bytes(b"changed candidate")
+            with self.assertRaisesRegex(w.Blocked, "production_materialization_hash_mismatch"):
+                w.verify_owner_invocation(*args, argv, *caller)
+        self.assertEqual(list(paths[2].iterdir()), [paths[-1]])
+        self.assertFalse(paths[3].exists())
+
+    def test_h2_packet_and_environment_are_protected_from_original_summary(self):
+        request = self.native_fixture(bound=True)["request"]
+        environment = self.production_environment()
+        packet = self.ready(request, environment)
+        members, _, source = w.packet_read(packet)
+        published = w.decode(members["publication.json"])
+        spec = w.check_packet_execution(members, request, source)
+        private = self.base / "private environment.json"
+        private.write_bytes(w.encode(environment))
+        owner = self.repo / w.NATIVE_OWNER
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            _, paths, _ = w.execution_configuration(self.repo, request, environment, spec)
+            summary = paths[2] / spec[2]
+            argv = w.resolved_invocation_args(request, published, paths)
+            for role, protected in (("PACKET", packet), ("ENVIRONMENT", private)):
+                for alias in ("same-name", "hard-link", "symbolic-link"):
+                    with self.subTest(role=role, alias=alias):
+                        raw = protected.read_bytes()
+                        invocation_packet, invocation_environment = packet, private
+                        if alias == "same-name":
+                            summary.write_bytes(raw)
+                            if role == "PACKET":
+                                invocation_packet = summary
+                            else:
+                                invocation_environment = summary
+                        elif alias == "hard-link":
+                            os.link(protected, summary)
+                        else:
+                            try:
+                                summary.symlink_to(protected)
+                            except OSError:
+                                self.skipTest("OS does not permit fixture symlinks")
+                        try:
+                            reason = "production_input_aliases_writable_destination:" + role
+                            with self.assertRaisesRegex(w.Blocked, reason):
+                                w.command(self.repo, invocation_packet, environment,
+                                          environment_path=invocation_environment)
+                            with self.assertRaisesRegex(w.Blocked, reason):
+                                w.verify_owner_invocation(self.repo, invocation_packet, invocation_environment,
+                                    w.packet_transport_digest(invocation_packet), argv, owner, sys.executable)
+                            self.assertEqual(summary.read_bytes(), raw)
+                            self.assertEqual(protected.read_bytes(), raw)
+                            self.assertFalse(paths[3].exists())
+                            self.assertEqual(set(paths[2].iterdir()), {summary, paths[-1]})
+                        finally:
+                            summary.unlink()
+            summary.write_bytes(b"an unrelated prior run summary")
+            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment, environment_path=private))
+            w.verify_owner_invocation(self.repo, packet, private, w.packet_transport_digest(packet),
+                                      argv, owner, sys.executable)
+            self.assertEqual(summary.read_bytes(), b"an unrelated prior run summary")
+
+    def test_h2_protects_transport_at_adjacent_writable_destinations(self):
+        request = self.native_fixture(bound=True)["request"]
+        environment = self.production_environment()
+        packet = self.ready(request, environment)
+        members, _, source = w.packet_read(packet)
+        published = w.decode(members["publication.json"])
+        spec = w.check_packet_execution(members, request, source)
+        private = self.base / "private environment.json"
+        raw = w.encode(environment)
+        private.write_bytes(raw)
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            _, paths, _ = w.execution_configuration(self.repo, request, environment, spec)
+            artifact, output = paths[2:4]
+            argv = w.resolved_invocation_args(request, published, paths)
+            for name in sorted(spec[3] - {spec[2]}):
+                with self.subTest(artifact=name):
+                    destination = artifact / name
+                    os.link(private, destination)
+                    try:
+                        with self.assertRaisesRegex(w.Blocked, "production_input_aliases_writable_destination:ENVIRONMENT"):
+                            w.command(self.repo, packet, environment, environment_path=private)
+                    finally:
+                        destination.unlink()
+            for destination in [output, artifact / (output.stem + ".log"),
+                                *(output.with_name(output.stem + suffix)
+                                  for suffix in (".log", "-run-summary.json", "-gate-status.json"))]:
+                with self.subTest(destination=destination.name):
+                    os.link(private, destination)
+                    try:
+                        with self.assertRaisesRegex(w.Blocked, "output_exists|native_.*destination_exists"):
+                            w.command(self.repo, packet, environment, environment_path=private)
+                    finally:
+                        destination.unlink()
+            # The attempt's own original status is allowed at the child seam
+            # but can't be a hard-link alias of an execution input there.
+            original = artifact / (output.stem + "-gate-status.json")
+            anchor = w.packet_transport_digest(packet)
+            os.link(private, original)
+            try:
+                with self.assertRaisesRegex(w.Blocked, "production_input_aliases_writable_destination:ENVIRONMENT"):
+                    w.verify_owner_invocation(self.repo, packet, private, anchor, argv,
+                        self.repo / w.NATIVE_OWNER, sys.executable, original_status=original)
+            finally:
+                original.unlink()
+            original.write_bytes(b"ordinary owned status")
+            w.verify_owner_invocation(self.repo, packet, private, anchor, argv,
+                self.repo / w.NATIVE_OWNER, sys.executable, original_status=original)
+            self.assertEqual(original.read_bytes(), b"ordinary owned status")
+            self.assertEqual(private.read_bytes(), raw)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX destination alias fixture")
+    def test_h2_rejects_invalid_original_and_adjacent_destinations_at_both_entry_points(self):
+        request = self.native_fixture(bound=True)["request"]
+        environment = self.production_environment()
+        packet = self.ready(request, environment)
+        members, _, source = w.packet_read(packet)
+        published = w.decode(members["publication.json"])
+        spec = w.check_packet_execution(members, request, source)
+        private = self.base / "private environment.json"
+        private.write_bytes(w.encode(environment))
+        outside = self.base / "untouched outside file"
+        outside.write_bytes(b"outside bytes")
+        packet_before, private_before = packet.read_bytes(), private.read_bytes()
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            _, paths, _ = w.execution_configuration(self.repo, request, environment, spec)
+            argv = w.resolved_invocation_args(request, published, paths)
+            artifact = paths[2]
+            summary = artifact / spec[2]
+            candidate = artifact / spec[0]["f2"]
+            product = next(artifact / name for name in sorted(spec[3]) if name.endswith(".pdf"))
+            for destination, label in ((summary, "original_summary"), (candidate, "staged_candidate"),
+                                       (product, "profile_artifact")):
+                for form in ("directory", "escaping symlink", "dangling symlink", "fifo"):
+                    with self.subTest(role=label, form=form):
+                        if form == "directory":
+                            destination.mkdir()
+                        elif form == "fifo":
+                            os.mkfifo(destination)
+                        else:
+                            destination.symlink_to(outside if form == "escaping symlink"
+                                                    else artifact / "absent safe target")
+                        expected = ("production_destination_outside_volatile:" if form == "escaping symlink"
+                                    else "production_destination_not_regular:") + label
+                        try:
+                            with self.assertRaisesRegex(w.Blocked, expected):
+                                w.command(self.repo, packet, environment, environment_path=private)
+                            with self.assertRaisesRegex(w.Blocked, expected):
+                                w.verify_owner_invocation(self.repo, packet, private,
+                                    w.packet_transport_digest(packet), argv, self.repo / w.NATIVE_OWNER,
+                                    sys.executable)
+                            self.assertEqual(outside.read_bytes(), b"outside bytes")
+                            self.assertEqual(packet.read_bytes(), packet_before)
+                            self.assertEqual(private.read_bytes(), private_before)
+                            self.assertFalse(paths[3].exists())
+                            self.assertEqual(set(artifact.iterdir()), {paths[-1], destination})
+                        finally:
+                            if form == "directory":
+                                destination.rmdir()
+                            else:
+                                destination.unlink()
+            summary.write_bytes(b"unrelated prior summary")
+            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet, environment, environment_path=private))
+            w.verify_owner_invocation(self.repo, packet, private, w.packet_transport_digest(packet),
+                                      argv, self.repo / w.NATIVE_OWNER, sys.executable)
+            self.assertEqual(summary.read_bytes(), b"unrelated prior summary")
+
+    def test_h2_status_binding_required_for_ingestion_replay_and_diagnosis(self):
+        native = self.native_fixture(bound=True)
+        packet = self.ready(native["request"], self.production_environment())
+        members, _, source = w.packet_read(packet)
+        published = w.decode(members["publication.json"])
+        native["status"]["execution_binding"] = w.invocation_receipt(source, published, child_verified=True)
+        status = self.write_native(native)
+        files = {"status": ("BUNDLE_ROOT", "returned-gate-status.json")}
+        for change, reason in ((None, "owner_execution_binding_missing"),
+                               (dict(status["execution_binding"], execution_digest="0" * 64),
+                                "owner_execution_binding_mismatch"),
+                               (dict(status["execution_binding"], child_environment_verified=False),
+                                "owner_child_execution_binding_missing")):
+            with self.subTest(reason=reason):
+                altered = dict(status, execution_binding=change)
+                if change is None:
+                    del altered["execution_binding"]
+                output = self.out()
+                with self.assertRaisesRegex(w.Blocked, reason):
+                    w.ingest_result(packet, altered, native["environment"], output)
+                self.assertFalse(output.exists())
+                (self.base / "returned-gate-status.json").write_bytes(w.encode(altered))
+                report = w.diagnose_result(native["environment"], files, packet=packet)
+                self.assertIn(reason, report["uncertainty"])
+                self.assertEqual(report["attribution"], "unestablished")
+        self.write_native(native)
+        output = self.out()
+        w.ingest_result(packet, status, native["environment"], output, w.encode(status))
+        result, _, _ = w.packet_read(output)
+        self.assertTrue(w.decode(result["result.json"])["owner_success"])
+        returned = w.decode(result["native/result/owner-status.json"])
+        del returned["execution_binding"]
+        result["native/result/owner-status.json"] = w.encode(returned)
+        forged = self.out()
+        w.archive_write(forged, result)
+        with self.assertRaisesRegex(w.Blocked, "owner_execution_binding_missing"):
+            w.packet_read(forged)
+        del source["execution"]
+        source["handoff_digest"] = w.handoff_digest(members, source)
+        members["source.json"] = w.encode(source)
+        stripped = self.out()
+        w.archive_write(stripped, members)
+        with self.assertRaisesRegex(w.Blocked, "production_execution_binding_missing"):
+            w.packet_read(stripped)
+
+    def test_h2_python_environment_and_private_shell_grammar(self):
+        baseline = {"executable": sys.executable, "prefix": sys.prefix, "base_prefix": sys.base_prefix,
+                    "implementation": sys.implementation.name, "version": sys.version, "search": ["fixture"]}
+        virtual = dict(baseline, prefix=str(self.base))
+        self.assertNotEqual(w.runtime_identity(baseline)[1], w.runtime_identity(virtual)[1])
+        self.assertEqual(w.private_tcsh_token("/fixture/path with spaces"), '"/fixture/path with spaces"')
+        for unsafe in ("bad!history", "bad\ncommand", 'bad"quote', "bad${ambient}", "bad\\escape", "bad;command"):
+            with self.subTest(value=unsafe), self.assertRaisesRegex(w.Blocked, "private_shell_token_unsafe"):
+                w.private_tcsh_token(unsafe)
+        for shell_environment in ({"BASH_ENV": "/fixture/startup"},
+                                  {"BASH_FUNC_python3%%": "() { false; }"}):
+            with self.assertRaisesRegex(w.Blocked, "production_launcher_shell_override"):
+                w.launcher_python(shell_environment)
+
+    def test_h2_reexported_root_change_blocks_render_and_owner(self):
+        request = self.native_fixture(bound=True)["request"]
+        environment = self.production_environment()
+        package = self.base / "fixture installed" / "ltsep"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("from .ltsep import Root\n", encoding="utf-8")
+        (package / "pathing.py").write_text("# fixture pathing\n", encoding="utf-8")
+        values = dict.fromkeys(w.EXECUTION_PATH_FIELDS, "")
+        values.update(VOLATILEPATH=(self.base / "volatile").as_posix(),
+                      LTANAPATH=self.repo.as_posix(), OUTPATH=environment["ARTIFACT_ROOT"],
+                      ANATYPE="Kaon")
+        resolver = package / "ltsep.py"
+        definition = ("from pathlib import Path\nclass Root:\n"
+                      "    def __init__(self, caller, *args):\n"
+                      f"        self.__dict__.update({values!r})\n")
+        resolver.write_text(definition, encoding="utf-8")
+        python = w.python_entry(sys.executable)
+        self.fixture_host = w.execution_host
+        with patch.dict(os.environ, {"PYTHONPATH": str(package.parent)}), \
+                patch.object(w, "launcher_python", return_value=python), self.remote():
+            packet = self.ready(request, environment)
+            members, _, source = w.packet_read(packet)
+            spec = w.check_packet_execution(members, request, source)
+            _, paths, _ = w.execution_configuration(self.repo, request, environment, spec)
+            argv = w.resolved_invocation_args(request, w.decode(members["publication.json"]), paths)
+            private = self.base / "private environment.json"
+            self.assertIn(w.NATIVE_OWNER, self.render(packet, environment))
+            anchor = w.packet_transport_digest(packet)
+            w.verify_owner_invocation(self.repo, packet, private, anchor, argv,
+                                      self.repo / w.NATIVE_OWNER, sys.executable)
+            resolver.write_text(definition + "        if Path(caller).name == 'main.py':\n"
+                                "            self.OUTPATH = str(Path(caller).parent / 'redirected')\n",
+                                encoding="utf-8")
+            with self.subTest(route="render"), self.assertRaisesRegex(w.Blocked, "host:ltsep"):
+                self.render(packet, environment)
+            with self.subTest(route="owner"), self.assertRaisesRegex(w.Blocked, "host:ltsep"):
+                w.verify_owner_invocation(self.repo, packet, private, anchor, argv,
+                                          self.repo / w.NATIVE_OWNER, sys.executable)
+            self.assertFalse(paths[3].exists())
+            self.assertEqual(list(Path(environment["BUNDLE_ROOT"]).iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX python3 launcher fixture")
+    def test_h2_reads_real_resolver_and_detects_installed_path_map_and_import_drift(self):
+        self.native_fixture(bound=True)
+        self.production_environment()
+        volatile = self.base / "volatile"
+        package = self.base / "fixture installed" / "ltsep"
+        package.mkdir(parents=True)
+        config = self.base / "path-map.json"
+        values = dict.fromkeys(w.EXECUTION_PATH_FIELDS, "")
+        values.update(VOLATILEPATH=volatile.as_posix(), LTANAPATH=self.repo.as_posix(), ANATYPE="Kaon")
+        config.write_bytes(w.encode(values))
+        (package / "__init__.py").write_text(
+            "import json\nfrom pathlib import Path\nclass Root:\n"
+            f"    def __init__(self, *args):\n        self.__dict__.update(json.loads(Path({str(config)!r}).read_bytes()))\n",
+            encoding="utf-8")
+        pathing = package / "pathing.py"
+        pathing.write_text("# synthetic installed pathing\n", encoding="utf-8")
+        executable = w.python_entry(sys.executable)
+        with patch.dict(os.environ, {"PATH": os.pathsep.join([str(executable.parent), "/usr/bin", "/bin"]),
+                                     "PYTHONPATH": str(package.parent)}, clear=False):
+            self.assertEqual(w.execution_host(self.repo, executable)[0], volatile)
+            original = w.execution_host(self.repo, executable)[1]
+            config.write_bytes(w.encode(dict(values, ANATYPE="fixture-drift")))
+            self.assertNotEqual(original["paths"], w.execution_host(self.repo, executable)[1]["paths"])
+            pathing.write_text("# changed installed pathing\n", encoding="utf-8")
+            self.assertNotEqual(original["ltsep"], w.execution_host(self.repo, executable)[1]["ltsep"])
+            config.write_bytes(w.encode(dict(values, VOLATILEPATH="/")))
+            with self.assertRaisesRegex(w.Blocked, "production_volatile_root_invalid"):
+                w.execution_host(self.repo, executable)
+
+    def test_h2_retargeted_destination_parent_and_substituted_packet_fail_before_storage(self):
+        request = self.native_fixture(bound=True)["request"]
+        environment = self.production_environment()
+        bundle = Path(environment["BUNDLE_ROOT"])
+        link = bundle.parent / "bundle-alias"
+        try:
+            link.symlink_to(bundle, target_is_directory=True)
+        except OSError:
+            self.skipTest("OS does not permit fixture symlinks")
+        environment["BUNDLE_ROOT"] = str(link)
+        packet = self.ready(request, environment)
+        replacement = self.ready(dict(request, id="different-approved-task"), environment)
+        with self.remote():
+            self.render(packet, environment)
+        private = self.base / "private environment.json"
+        anchor = w.packet_transport_digest(packet)
+        with self.assertRaisesRegex(w.Blocked, "production_invocation_packet_mismatch"):
+            w.verify_owner_invocation(self.repo, replacement, private, anchor, [],
+                                      self.repo / w.NATIVE_OWNER, sys.executable)
+        alternative = bundle.parent / "different parent"
+        alternative.mkdir()
+        link.unlink()
+        link.symlink_to(alternative, target_is_directory=True)
+        with self.remote(), self.assertRaisesRegex(w.Blocked, "native_destination_attempt_mismatch"):
+            self.render(packet, environment)
+        self.assertEqual(list(alternative.iterdir()), [])
+        self.assertEqual(list(bundle.iterdir()), [])
+
+    def test_h2_tcsh_private_tokens_use_no_ambient_values(self):
+        import shutil
+        tcsh = shutil.which("tcsh")
+        if tcsh is None:
+            self.skipTest("tcsh is unavailable")
+        recorder = self.base / "argument recorder.py"
+        recorder.write_text("import json,sys,os; "
+                            "print(json.dumps([sys.argv[1:], os.environ['KAONLT_H2_EXPECTED']]))",
+                            encoding="utf-8")
+        values = ["/fixture/role one", "exact-value"]
+        command = ("cd " + w.private_tcsh_token(self.base.as_posix()) + " && /usr/bin/env "
+                   + " ".join(w.private_tcsh_token(v) for v in
+                              ["KAONLT_H2_EXPECTED=approved", Path(sys.executable).as_posix(),
+                               recorder.as_posix(), *values]))
+        for ambient in ({}, {"KAONLT_H2_EXPECTED": "stale", "KAONLT_PYTHON": "stale"}):
+            result = subprocess.run([tcsh, "-f", "-c", command], env=ambient,
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout), [values, "approved"])
 
     def test_command_rejects_shell_injection(self):
         for value in ("$(touch bad)", "x;exit", "!history", "{UNKNOWN}", "x\ny"):
@@ -839,10 +1272,8 @@ class WorkflowTests(unittest.TestCase):
     def test_native_success_ingestion_verify_review_and_independent_replay(self):
         native = self.native_fixture()
         packet = self.ready(native["request"])
-        with self.remote():
-            command = w.command(self.repo, packet, self.production_environment())
-        self.assertIn(w.NATIVE_OWNER, command)
-        self.assertIn(self.head, command)
+        with self.remote(), self.assertRaisesRegex(w.Blocked, "production_reviewed_execution_binding_required"):
+            w.command(self.repo, packet, self.production_environment())
         status = self.write_native(native)
         output = self.out()
         w.ingest_result(packet, status, native["environment"], output, w.encode(status))
@@ -1205,8 +1636,6 @@ class WorkflowTests(unittest.TestCase):
         packet_second = self.ready(second["request"])
         approved_hashes = dict(first["request"]["production"]["native"]["configuration_sha256"])
         self.assertFalse((self.base / "returned.zip").exists())
-        with self.remote():
-            self.assertIn(w.NATIVE_OWNER, w.command(self.repo, packet_first, self.production_environment()))
         output_first = self.out()
         status = self.write_native(first)
         w.ingest_result(packet_first, status, first["environment"], output_first, w.encode(status))
@@ -1407,6 +1836,67 @@ class WorkflowTests(unittest.TestCase):
         self.write(w.NATIVE_OWNER, (self.repo / w.NATIVE_OWNER).read_text() + "\n# changed owner fixture\n")
         with self.assertRaisesRegex(w.Blocked, "native_original_owner_source_incompatible"):
             self.prepare(req)
+
+    def test_h2_exact_native_retrieval_retains_bound_status_and_rejects_downgrade(self):
+        native = self.native_fixture(bound=True)
+        production = self.ready(native["request"], self.production_environment())
+        members, _, source = w.packet_read(production)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(members["publication.json"]), child_verified=True)
+        status = self.write_native(native)
+        status_path = self.base / "returned-gate-status.json"
+        original = (json.dumps(status, indent=2) + "\n").encode()
+        status_path.write_bytes(original)
+        ingested = self.out()
+        w.ingest_result(production, status, native["environment"], ingested, original)
+        self.assertEqual(w.packet_read(ingested)[0]["native/result/owner-status.json"], original)
+        request = copy.deepcopy(native["request"])
+        del request["production"]
+        request.update(operation="retrieval", expected_outputs=[], retrieval_evidence={
+            "configuration_sha256": native["request"]["production"]["native"]["configuration_sha256"]},
+            inputs=[{"role": "BUNDLE_ROOT", "path": "returned.zip", "sha256": None, "producer": self.head,
+                     "cohort": w.sha(w.encode(status["zip_identity"]))}])
+        packet, output = self.ready(request), self.out()
+        with self.remote():
+            with self.subTest(case="original bytes"):
+                self.assertIn("retrieve", w.command(self.repo, packet, native["environment"]))
+                w.retrieve(self.repo, packet, native["environment"], output)
+                retrieved, _, _ = w.packet_read(output)
+                self.assertEqual(retrieved["native/result/owner-status.json"], original)
+                result = w.decode(retrieved["result.json"])
+                self.assertEqual(result["native_provenance"]["execution_receipt_sha256"], w.sha(original))
+                self.assertEqual(result["native_provenance"]["execution_binding_status"],
+                                 "RECORDED / PRODUCTION APPROVAL NOT REVERIFIED")
+                self.assertEqual(result["scientific_acceptance"], "NOT VERIFIED")
+                reserialized = self.out()
+                w.archive_write(reserialized, dict(retrieved, **{
+                    "native/result/owner-status.json": w.encode(status)}))
+                with self.assertRaisesRegex(w.Blocked, "native_result_claims_mismatch"):
+                    w.packet_read(reserialized)
+                del result["native_provenance"]["execution_receipt_sha256"]
+                stripped = dict(status)
+                del stripped["execution_binding"]
+                retrieved["native/result/owner-status.json"] = w.encode(stripped)
+                retrieved["result.json"] = w.encode(result)
+                forged = self.out()
+                w.archive_write(forged, retrieved)
+                with self.assertRaisesRegex(w.Blocked, "owner_execution_binding_missing"):
+                    w.packet_read(forged)
+            stripped = dict(status)
+            del stripped["execution_binding"]
+            status_path.write_bytes(w.encode(stripped))
+            with self.subTest(case="stripped binding"), self.assertRaisesRegex(w.Blocked, "owner_execution_binding_missing"):
+                w.retrieve(self.repo, packet, native["environment"], self.out())
+            for change, reason in (({"commit": "0" * 40}, "owner_execution_binding_mismatch"),
+                                   ({"execution_digest": "bad"}, "owner_execution_binding_mismatch"),
+                                   ({"child_environment_verified": False}, "owner_child_execution_binding_missing")):
+                with self.subTest(change=change):
+                    binding = dict(status["execution_binding"], **change)
+                    status_path.write_bytes(w.encode(dict(status, execution_binding=binding)))
+                    rejected = self.out()
+                    with self.assertRaisesRegex(w.Blocked, reason):
+                        w.retrieve(self.repo, packet, native["environment"], rejected)
+                    self.assertFalse(rejected.exists())
 
     def test_native_substitution_after_validation_and_interrupted_publication(self):
         native = self.native_fixture()

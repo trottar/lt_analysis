@@ -13,6 +13,7 @@ from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import csv
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -88,6 +89,7 @@ GATE_PATHS = ("src", "testing", "tools", "farm_env", "background_samples",
 # inventory is exactly these five pairs, with no Right/lowe.
 CANONICAL_SETTINGS = accepted.CANONICAL_SETTINGS
 COMMAND = ["./run_Prod_Analysis.sh", "4p4", "2p74"]
+PACKET_EXECUTION_SCHEMA = "kaonlt_native_invocation/v1"
 PATH_FIELDS = ("VOLATILEPATH", "ANALYSISPATH", "HCANAPATH", "REPLAYPATH",
                "UTILPATH", "PACKAGEPATH", "OUTPATH", "ROOTPATH", "SKIMPATH",
                "REPORTPATH", "CUTPATH", "PARAMPATH", "SCRIPTPATH", "ANATYPE",
@@ -756,8 +758,9 @@ def verify_zip(path, source_commit, records):
 
 
 class GateStatus(accepted.GateStatus):
-    def __init__(self, outdir, output, source_commit):
+    def __init__(self, outdir, output, source_commit, *, execution_binding=None, packet_invocation=None):
         self.path = accepted.gate_status_path(outdir, output)
+        self.packet_invocation = packet_invocation
         now = datetime.now(timezone.utc).isoformat()
         self.record = {
             "schema_version": "e8_4_fix5_canonical_five_owner_gate_status/v1",
@@ -769,7 +772,13 @@ class GateStatus(accepted.GateStatus):
             "analysis_started": False, "analysis_completed": False,
             "artifact_verification_completed": False, "collector_source_preflight_completed": False,
             "collection_completed": False, "zip_verification_completed": False}
+        if execution_binding is not None:
+            self.record["execution_binding"] = execution_binding
         self._persist(initial=True)
+
+    def _persist(self, *, initial=False):
+        validate_packet_destinations(self.packet_invocation, {self.path: "original_status"})
+        super()._persist(initial=initial)
 
 
 def copy_companion(source, destination):
@@ -804,10 +813,124 @@ def deliver_evidence(status, log_path, summary_path, output):
     copy_companion(status.path, destinations["gate_status"])
 
 
+def packet_execution(argv):
+    """Load the local reviewed verifier, never code supplied in a packet."""
+    keys = ("KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")
+    if not any(key in os.environ for key in keys):
+        return None
+    require(all(os.environ.get(key) for key in keys), "production_invocation_transport_incomplete")
+    expected, separator, verifier_digest = os.environ[keys[2]].partition(".")
+    require(separator and re.fullmatch(r"[0-9a-f]{64}", expected)
+            and re.fullmatch(r"[0-9a-f]{64}", verifier_digest), "production_invocation_anchor_invalid")
+    repo = Path(__file__).resolve().parents[1]
+    verifier_path = repo / "tools/kaonlt_workflow.py"
+    require(verifier_path.is_file() and not verifier_path.is_symlink()
+            and verifier_path.resolve().is_relative_to(repo), "production_local_verifier_missing")
+    try:
+        raw = verifier_path.read_bytes()
+    except OSError:
+        raise ValueError("production_local_verifier_unavailable") from None
+    require(hashlib.sha256(raw).hexdigest() == verifier_digest, "production_local_verifier_changed")
+    spec = importlib.util.spec_from_file_location("kaonlt_native_local_verifier", verifier_path)
+    verifier = importlib.util.module_from_spec(spec)
+    exec(compile(raw, str(verifier_path), "exec"), verifier.__dict__)
+    return {"verifier": verifier, "repo": repo, "transport": (os.environ[keys[0]], os.environ[keys[1]], expected),
+            "argv": argv, "admitted": False}
+
+
+def verify_packet_execution(invocation, *, original_status=None, worktree=None, env=None, overlay=None):
+    verifier = invocation["verifier"]
+    packet, environment, expected = invocation["transport"]
+    try:
+        receipt, observed, paths, volatile = verifier.verify_owner_invocation(
+            invocation["repo"], packet, environment, expected, invocation["argv"], __file__,
+            sys.executable, original_status=original_status, path_fields=path_fields,
+            actual_runtime={"executable": sys.executable, "prefix": sys.prefix,
+                            "base_prefix": sys.base_prefix, "version": sys.version,
+                            "implementation": sys.implementation.name, "search": sys.path[1:]})
+        require(invocation.setdefault("volatile", volatile) == volatile,
+                "production_approved_volatile_root_changed")
+        if worktree is not None:
+            entry = verifier.launcher_python(env)
+            require(verifier.sha(entry.as_posix().encode()) == observed["host"]["python3_entry"]
+                    and verifier.executable_digest(entry) == observed["host"]["python3_binary"],
+                    "production_child_interpreter_changed")
+            _, identity = verifier.python_runtime(entry, worktree, env=env,
+                                                   overlay=Path(overlay["overlay_parent"]).resolve())
+            require(identity == observed["host"]["python"], "production_child_python_environment_mismatch")
+            try:
+                imported = import_identity(worktree, env)
+            except (OSError, ValueError, RuntimeError):
+                raise ValueError("production_child_import_probe_failed") from None
+            require(imported == overlay["child_import_identity"], "production_child_import_changed")
+            require(verifier.execution_path_map_digest(overlay["baseline_paths"]) == observed["host"]["paths"],
+                    "production_child_baseline_paths_changed")
+            try:
+                probes = probe_paths(worktree, env, overlay["baseline_paths"])
+            except (OSError, ValueError, RuntimeError):
+                raise ValueError("production_child_caller_paths_changed") from None
+            overlay_package = Path(overlay["overlay_parent"]).resolve() / "ltsep"
+            installed_package = Path(overlay["original_package_identity"]["package_file"]).resolve().parent
+            producer_paths, resolver = verifier.producer_resolver(entry, worktree, env=env,
+                package_rebase=(overlay_package, installed_package))
+            require(resolver == observed["host"]["ltsep"], "production_child_resolver_changed")
+            require(verifier.execution_path_map_digest(producer_paths) ==
+                    verifier.execution_path_map_digest(probes[0]["paths"]), "production_child_producer_paths_changed")
+            receipt["child_environment_verified"] = True
+        return receipt, paths
+    except verifier.Blocked as exc:
+        raise ValueError(str(exc)) from None
+    except (OSError, TypeError, KeyError, SyntaxError) as exc:
+        raise ValueError("production_invocation_unavailable:" + type(exc).__name__) from None
+
+
+def validate_packet_destinations(invocation, destinations):
+    if invocation is not None:
+        invocation["verifier"].validate_writable_destinations(invocation["volatile"], destinations)
+
+
+def write_packet_summary(path, text, invocation):
+    """Replace the attempt summary without writing through a link to another file."""
+    verifier = invocation["verifier"]
+    packet, environment, _ = invocation["transport"]
+    protected = verifier.production_transport_inputs(packet, environment)
+    destinations = {path: "original_summary"}
+    parent = path.parent.resolve(strict=True)
+    validate_packet_destinations(invocation, destinations)
+    verifier.require_protected_files_disjoint(protected, destinations)
+    require(path.parent.resolve(strict=True) == parent, "production_summary_parent_changed")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=parent,
+                                         prefix=".gate-summary-", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        validate_packet_destinations(invocation, destinations)
+        verifier.require_protected_files_disjoint(protected, destinations)
+        require(path.parent.resolve(strict=True) == parent, "production_summary_parent_changed")
+        os.replace(temporary, parent / path.name)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def execute_gate(repo, outdir, output, source_commit, candidate_materialization_dir,
-                 lineage_preflight_only=False):
+                 lineage_preflight_only=False, *, packet_invocation=None):
     repo, outdir, output = Path(repo).resolve(), Path(outdir).resolve(), Path(output).resolve()
-    status = GateStatus(outdir, output, source_commit)
+    provenance = None
+    if packet_invocation is None:
+        status = GateStatus(outdir, output, source_commit)
+    else:
+        require(not lineage_preflight_only, "production_invocation_full_mode_required")
+        receipt, paths = verify_packet_execution(packet_invocation)
+        require((repo, outdir, output, Path(candidate_materialization_dir).resolve()) == paths[1:]
+                and source_commit == receipt["commit"], "production_invocation_effective_arguments_mismatch")
+        provenance = preflight(repo, source_commit)
+        status = GateStatus(outdir, output, source_commit, execution_binding=receipt,
+                            packet_invocation=packet_invocation)
+        packet_invocation["admitted"] = True
     try:
         if lineage_preflight_only:
             status.update(mode="lineage-preflight-only",
@@ -817,7 +940,8 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                           receipt_path=str(status.path))
         require(not output.exists(), "output_zip_already_exists")
         require(output.parent.is_dir(), "output_directory_missing")
-        provenance = preflight(repo, source_commit)
+        if provenance is None:
+            provenance = preflight(repo, source_commit)
         if lineage_preflight_only:
             status.update(ordinary_checkout_before=provenance)
         profile = resolved_profile(repo, source_commit)
@@ -833,6 +957,8 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
             checks = collector_source_preflight(repo, source_commit, profile)
             status.update(collector_source_preflight_completed=True, collector_source_checks=checks)
         status.update("candidate_staging")
+        validate_packet_destinations(packet_invocation,
+                                     {outdir / name: "staged_candidate" for name in CANDIDATES})
         installation = stage_candidates(candidate_materialization_dir, outdir, materialization, status=status)
         status.update(candidate_installation=installation)
         with owned_worktree(repo, source_commit, "analysis") as worktree:
@@ -856,6 +982,13 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                 status.update("worktree_cleanup", analysis_worktree=identity,
                               isolation_probes=probes, external_symlink_preflight=external)
             else:
+                if packet_invocation is not None:
+                    require(status.path.is_file() and not status.path.is_symlink()
+                            and json.loads(status.path.read_bytes()) == json.loads(json.dumps(status.record)),
+                            "production_original_status_changed")
+                    receipt, _ = verify_packet_execution(packet_invocation, original_status=status.path,
+                        worktree=worktree, env=env, overlay=overlay_record)
+                    status.update(execution_binding=receipt)
                 started_ns = time.time_ns()
                 status.update("analysis", analysis_started=True, analysis_worktree=identity,
                               isolation_probes=probes, external_symlink_preflight=external)
@@ -896,7 +1029,11 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                         "production_promotion": False, "absolute_pion_misid_claim": False,
                         "absolute_simc_amplitude_claim": False}}
                 summary_path = outdir / SUMMARY
-                summary_path.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                summary_text = json.dumps(summary, indent=2, sort_keys=True) + "\n"
+                if packet_invocation is None:
+                    summary_path.write_text(summary_text, encoding="utf-8")
+                else:
+                    write_packet_summary(summary_path, summary_text, packet_invocation)
                 records[SUMMARY] = {"sha256": sha256(summary_path), "bytes": summary_path.stat().st_size}
                 status.update("collection")
                 with tempfile.TemporaryDirectory(prefix="kaonlt-canonical-five-profile-") as directory:
@@ -904,6 +1041,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                     effective.write_text(json.dumps(profile), encoding="utf-8")
                     with owned_worktree(repo, source_commit, "source") as source:
                         with collection_module(source) as module, redirect_stdout(sys.stderr):
+                            validate_packet_destinations(packet_invocation, {output: "bundle"})
                             result = module.collect_validation_bundle(outdir=outdir, kinematic=KINEMATIC,
                                 output=output, profile_path=effective, repo_root=source)
                         require(result["returncode"] == 0, "collection_failed")
@@ -929,6 +1067,11 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
             # All cleanup and acceptance checks precede success publication.
             status.update("success", status="success", failure_reason=None)
             return status.path
+        validate_packet_destinations(packet_invocation, {
+            output.with_name(output.stem + ".log"): "delivered_log",
+            output.with_name(output.stem + "-run-summary.json"): "delivered_summary",
+            output.with_name(output.stem + "-gate-status.json"): "delivered_status",
+        })
         deliver_evidence(status, log_path, summary_path, output)
         return output
     except Exception as exc:
@@ -946,13 +1089,23 @@ def main(argv=None):
                         help="reviewed detached fresh-F1 candidate materialization directory")
     parser.add_argument("--lineage-preflight-only", action="store_true",
                         help="run the separate five-setting lineage gate and return its receipt; no analysis")
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
+    invocation = None
     try:
+        invocation = packet_execution(argv)
         result = execute_gate(args.repo, args.outdir, args.output, args.source_commit, args.candidate_materialization_dir,
-                              lineage_preflight_only=args.lineage_preflight_only)
+                              lineage_preflight_only=args.lineage_preflight_only,
+                              **({"packet_invocation": invocation} if invocation is not None else {}))
     except Exception as exc:
         print("Canonical-five gate failed: " + str(exc), file=sys.stderr)
-        print("Owner gate status: " + str(accepted.gate_status_path(args.outdir, args.output)), file=sys.stderr)
+        if invocation is not None and invocation["admitted"]:
+            print("Owner gate status: original artifact-root gate status", file=sys.stderr)
+        elif invocation is not None or any(key in os.environ for key in (
+                "KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")):
+            print("Packet invocation rejected before storage admission; child not started.", file=sys.stderr)
+        elif accepted.gate_status_path(args.outdir, args.output).is_file():
+            print("Owner gate status: " + str(accepted.gate_status_path(args.outdir, args.output)), file=sys.stderr)
         return 1
     print(result.as_posix())
     return 0

@@ -17,13 +17,16 @@ from unittest.mock import patch, Mock
 import zipfile
 
 from testing import run_e8_4_fix5_canonical_five_plot_gate as owner
-from testing.test_run_e8_4_fix5_left_lowe_plot_gate import pages as accepted_pages
+from tools import kaonlt_workflow as workflow
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 
 
 def pages(phi="Left", epsilon="lowe"):
+    # Keep the real renderer fixture for product tests without making its
+    # scientific dependencies a collection-time requirement for all tests.
+    from testing.test_run_e8_4_fix5_left_lowe_plot_gate import pages as accepted_pages
     payload = accepted_pages()
     payload["setting"].update(phi_setting=phi, epsilon_filename_token=epsilon,
                               epsilon_setting={"lowe": "low", "highe": "high"}[epsilon])
@@ -235,6 +238,48 @@ class OwnerTests(unittest.TestCase):
                     owner.verify_ltsep_preservation(record)
                 self.assertEqual(config.read_bytes(), original + b"unexpected")  # Never restored.
 
+    def test_packet_child_checks_real_producer_with_unchanged_three_caller_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo, worktree, package, _ = self.runtime_fixture(directory)
+            for tree in (repo, worktree):
+                (tree / "src").mkdir()
+            init = package / "__init__.py"
+            implementation = init.read_text(encoding="utf-8") + (
+                '  if __import__("os").environ.get("FIXTURE_REDIRECT") and '
+                '__import__("pathlib").Path(caller).name == "main.py":\n'
+                '   self.OUTPATH = str(__import__("pathlib").Path(caller).parent / "redirected")\n')
+            (package / "ltsep.py").write_text(implementation, encoding="utf-8")
+            init.write_text("from .ltsep import Root\n", encoding="utf-8")
+            self.real_subprocess_run = subprocess.run
+            python = workflow.python_entry(sys.executable)
+            with patch.dict(os.environ, {"PYTHONPATH": str(package.parent), "FIXTURE_REDIRECT": ""}), \
+                    patch.object(owner.subprocess, "run", side_effect=self.local_python):
+                env, overlay = owner.prepare_runtime_overlay(repo, worktree)
+                _, digest = workflow.producer_resolver(python, repo)
+                observed = {"host": {"python3_entry": workflow.sha(python.as_posix().encode()),
+                    "python3_binary": workflow.executable_digest(python), "python": "fixture-runtime",
+                    "ltsep": digest, "paths": workflow.execution_path_map_digest(overlay["baseline_paths"])}}
+                invocation = {"verifier": workflow, "repo": repo, "transport": ("packet", "private", SHA),
+                              "argv": []}
+                with patch.object(workflow, "verify_owner_invocation",
+                                  return_value=({"child_environment_verified": False}, observed, (), repo)), \
+                        patch.object(workflow, "launcher_python", return_value=python), \
+                        patch.object(workflow, "python_runtime", return_value=(python, "fixture-runtime")):
+                    def verify_child(child_env):
+                        return owner.verify_packet_execution(invocation, worktree=worktree, env=child_env,
+                                                             overlay=overlay)[0]
+
+                    self.assertTrue(verify_child(env)["child_environment_verified"])
+                    redirected = dict(env, FIXTURE_REDIRECT="1")
+                    self.assertEqual(len(owner.probe_paths(worktree, redirected, overlay["baseline_paths"])), 3)
+                    with self.assertRaisesRegex(ValueError, "production_child_producer_paths_changed"):
+                        verify_child(redirected)
+                    copy = Path(overlay["overlay_parent"]) / "ltsep/ltsep.py"
+                    copy.write_text(implementation + "\n# changed resolver bytes\n", encoding="utf-8")
+                    self.assertEqual(len(owner.probe_paths(worktree, env, overlay["baseline_paths"])), 3)
+                    with self.assertRaisesRegex(ValueError, "production_child_resolver_changed"):
+                        verify_child(env)
+
     def test_real_overlay_rejects_ambiguous_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             repo, worktree, package, config = self.runtime_fixture(directory)
@@ -397,13 +442,15 @@ class OwnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not_canonical"):
             owner.verify_pages(pages(), "Right", "lowe")
 
-    def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False):
+    def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False,
+                 packet_edge=None):
         root = Path(directory).resolve()
         repo = root / "ordinary"; repo.mkdir()
         outdir = root / "volatile/OUTPUT/Analysis/KaonLT"; outdir.mkdir(parents=True)
-        output = root / "fresh.zip"
-        companions = {"log": root / "fresh.log", "run_summary": root / "fresh-run-summary.json",
-                      "gate_status": root / "fresh-gate-status.json"}
+        output_root = root / "volatile" if packet_edge is not None else root
+        output = output_root / "fresh.zip"
+        companions = {"log": output_root / "fresh.log", "run_summary": output_root / "fresh-run-summary.json",
+                      "gate_status": output_root / "fresh-gate-status.json"}
         if defect and defect.startswith("existing_"):
             companions[defect.removeprefix("existing_")].write_bytes(b"earlier attempt")
         (repo / "testing").mkdir()
@@ -558,6 +605,74 @@ class OwnerTests(unittest.TestCase):
                     "verify_zip": verify_zip, "copy_companion": copy,
                     "verify_ltsep_preservation": ltsep_preserve}.items():
                 stack.enter_context(patch.object(owner, name, replacement))
+            if packet_edge is not None:
+                class FixtureBlocked(Exception):
+                    pass
+
+                executable = Path(sys.executable).resolve()
+                overlay = root / "overlay"
+                imported = {"package_file": str(overlay / "ltsep/__init__.py"),
+                            "pathing_file": str(overlay / "ltsep/pathing.py")}
+                observed = {"host": {"python3_entry": owner.hashlib.sha256(executable.as_posix().encode()).hexdigest(),
+                                    "python3_binary": "fixture-binary", "python": "fixture-runtime",
+                                    "paths": "fixture-paths", "ltsep": "fixture-resolver"}}
+
+                def verify_invocation(*args, original_status=None, **kwargs):
+                    child_boundary = original_status is not None
+                    events.append("packet_child_check" if child_boundary else "packet_entry_check")
+                    if child_boundary:
+                        record = json.loads(original_status.read_bytes())
+                        self.assertFalse(record["analysis_started"])
+                        self.assertFalse(record["execution_binding"]["child_environment_verified"])
+                    else:
+                        self.assertFalse(owner.accepted.gate_status_path(outdir, output).exists())
+                        self.assertNotIn("candidate_staging", events)
+                        self.assertFalse(any(args[0] == "worktree" for _, args in calls))
+                    if packet_edge == ("child" if child_boundary else "entry"):
+                        raise FixtureBlocked("production_execution_binding_mismatch:fixture")
+                    return ({"schema": owner.PACKET_EXECUTION_SCHEMA, "commit": SHA,
+                             "handoff_digest": "1" * 64, "execution_digest": "2" * 64,
+                             "child_environment_verified": False}, observed,
+                            (executable, repo, outdir, output, root / "materialization"), root / "volatile")
+
+                def preserve_summary(protected, destinations):
+                    events.append("packet_summary_preservation_check")
+                    if packet_edge == "summary":
+                        raise FixtureBlocked("production_input_aliases_writable_destination:ENVIRONMENT")
+
+                verifier = SimpleNamespace(verify_owner_invocation=verify_invocation, Blocked=FixtureBlocked,
+                    launcher_python=lambda e: executable, executable_digest=lambda p: "fixture-binary",
+                    python_runtime=lambda *a, **k: (executable, "fixture-runtime"),
+                    producer_resolver=lambda *a, **k: (
+                        {"VOLATILEPATH": "redirected"} if packet_edge == "producer" else
+                        {"VOLATILEPATH": str(root / "volatile")}, "fixture-resolver"),
+                    execution_path_map_digest=lambda p: p.get("VOLATILEPATH", "fixture-paths"),
+                    production_transport_inputs=lambda packet, environment: (packet, environment),
+                    validate_writable_destinations=workflow.validate_writable_destinations,
+                    require_protected_files_disjoint=preserve_summary,
+                    sha=lambda data: owner.hashlib.sha256(data).hexdigest())
+                invocation = {"verifier": verifier, "repo": repo, "transport": ("packet", "private", SHA),
+                              "argv": [], "admitted": False}
+                stack.enter_context(patch.object(owner, "packet_execution", return_value=invocation))
+                stack.enter_context(patch.object(owner.shutil, "which", return_value=str(executable)))
+                stack.enter_context(patch.object(owner, "import_identity", return_value=imported))
+                stack.enter_context(patch.object(owner, "prepare_runtime_overlay", return_value=(
+                    {}, {"baseline_paths": {}, "original_source_sha256": {},
+                         "overlay_parent": str(overlay), "child_import_identity": imported,
+                         "original_package_identity": imported})))
+                if not shutil.rmtree.avoids_symlink_attacks:
+                    # These tests own the disposable directories and exercise
+                    # packet ordering. POSIX cleanup safety has separate fixtures.
+                    @contextmanager
+                    def fixture_worktree(repository, source, leaf):
+                        path = root / ("h2-fixture-" + leaf) / leaf
+                        path.parent.mkdir()
+                        git(repository, "worktree", "add", "--detach", str(path), source)
+                        try:
+                            yield path
+                        finally:
+                            git(repository, "worktree", "remove", "--force", str(path))
+                    stack.enter_context(patch.object(owner, "owned_worktree", fixture_worktree))
             if preflight_only:
                 # Explicit tripwires: even an ignored return value is forbidden.
                 for name in ("run_analysis", "verify_completion", "verify_artifacts",
@@ -601,6 +716,176 @@ class OwnerTests(unittest.TestCase):
                     self.assertNotIn("collection", events)
         return result, events, outdir
 
+    def test_packet_bound_owner_checks_before_storage_and_again_before_stubbed_child(self):
+        for edge in ("entry", "child", "producer", "summary", "pass"):
+            with self.subTest(edge=edge), tempfile.TemporaryDirectory() as root, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+                result, events, outdir = self.exercise(root, cli=True, packet_edge=edge)
+                status = outdir / "fresh-gate-status.json"
+                self.assertEqual(events[0], "packet_entry_check")
+                if edge == "entry":
+                    self.assertIsNone(result)
+                    self.assertFalse(status.exists())
+                    self.assertNotIn("Owner gate status:", stderr.getvalue())
+                    self.assertIn("child not started", stderr.getvalue())
+                    self.assertNotIn("candidate_staging", events)
+                else:
+                    self.assertLess(events.index("lineage_preflight"), events.index("packet_child_check"))
+                    record = json.loads(status.read_bytes())
+                    blocked_child = edge in {"child", "producer"}
+                    self.assertEqual(record["execution_binding"]["child_environment_verified"], not blocked_child)
+                    self.assertEqual(record["analysis_started"], not blocked_child)
+                    if blocked_child:
+                        self.assertIsNone(result)
+                        self.assertEqual(record["status"], "failed")
+                        self.assertNotIn("isolated_analysis", events)
+                        if edge == "producer":
+                            self.assertEqual(record["failure_reason"], "production_child_producer_paths_changed")
+                    elif edge == "summary":
+                        self.assertIsNone(result)
+                        self.assertEqual(record["status"], "failed")
+                        self.assertIn("production_input_aliases_writable_destination:ENVIRONMENT", record["failure_reason"])
+                        self.assertFalse((outdir / owner.SUMMARY).exists())
+                        self.assertNotIn("collection", events)
+                        self.assertLess(events.index("isolated_analysis"),
+                                        events.index("packet_summary_preservation_check"))
+                    else:
+                        self.assertEqual(record["status"], "success")
+                        self.assertLess(events.index("packet_child_check"), events.index("isolated_analysis"))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX destination alias fixture")
+    def test_packet_summary_write_preserves_unrelated_hardlink_and_refuses_retargeting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            volatile = root / "volatile"
+            volatile.mkdir()
+            packet, environment = root / "packet.zip", root / "environment.json"
+            packet.write_bytes(b"packet")
+            environment.write_bytes(b"environment")
+            outside = root / "outside"
+            outside.write_bytes(b"outside bytes")
+            other = volatile / "other prior file"
+            other.write_bytes(b"prior bytes")
+            summary = volatile / owner.SUMMARY
+            invocation = {"verifier": workflow, "volatile": volatile,
+                          "transport": (packet, environment, "fixture")}
+            os.link(other, summary)
+            owner.write_packet_summary(summary, "new summary\n", invocation)
+            self.assertEqual(summary.read_bytes(), b"new summary\n")
+            self.assertEqual(other.read_bytes(), b"prior bytes")
+            self.assertFalse(os.path.samefile(summary, other))
+            summary.unlink()
+            summary.symlink_to(other)
+            original_check = workflow.require_protected_files_disjoint
+            def retarget_after_first_check(protected, destinations):
+                original_check(protected, destinations)
+                summary.unlink()
+                summary.symlink_to(outside)
+            with patch.object(workflow, "require_protected_files_disjoint",
+                              side_effect=retarget_after_first_check), \
+                    self.assertRaisesRegex(workflow.Blocked, "production_destination_outside_volatile"):
+                owner.write_packet_summary(summary, "must not escape", invocation)
+            self.assertEqual(summary.resolve(), outside)
+            self.assertEqual(outside.read_bytes(), b"outside bytes")
+            self.assertEqual(other.read_bytes(), b"prior bytes")
+            self.assertEqual(packet.read_bytes(), b"packet")
+            self.assertEqual(environment.read_bytes(), b"environment")
+            self.assertFalse(list(volatile.glob(".gate-summary-*")))
+            summary.unlink()
+            summary.mkdir()
+            with self.assertRaisesRegex(workflow.Blocked, "production_destination_not_regular"):
+                owner.write_packet_summary(summary, "must not replace a directory", invocation)
+            self.assertEqual(list(summary.iterdir()), [])
+            self.assertEqual(set(volatile.iterdir()), {other, summary})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX destination parent retargeting fixture")
+    def test_packet_summary_refuses_retargeted_parent_before_creating_tempfile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            volatile = root / "volatile"
+            artifact = volatile / "artifact"
+            artifact.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            outside_summary = outside / owner.SUMMARY
+            outside_summary.write_bytes(b"outside prior summary")
+            packet, environment = root / "packet.zip", root / "environment.json"
+            packet.write_bytes(b"packet")
+            environment.write_bytes(b"environment")
+            summary = artifact / owner.SUMMARY
+            summary.write_bytes(b"original prior summary")
+            invocation = {"verifier": workflow, "volatile": volatile,
+                          "transport": (packet, environment, "fixture")}
+            original_check = workflow.require_protected_files_disjoint
+            moved = volatile / "moved"
+            def retarget_after_first_check(protected, destinations):
+                original_check(protected, destinations)
+                artifact.rename(moved)
+                artifact.symlink_to(outside, target_is_directory=True)
+            with patch.object(workflow, "require_protected_files_disjoint",
+                              side_effect=retarget_after_first_check), \
+                    patch.object(owner.tempfile, "NamedTemporaryFile") as temporary, \
+                    self.assertRaisesRegex(ValueError, "production_summary_parent_changed"):
+                owner.write_packet_summary(summary, "must not escape", invocation)
+            temporary.assert_not_called()
+            self.assertEqual(outside_summary.read_bytes(), b"outside prior summary")
+            self.assertEqual((moved / owner.SUMMARY).read_bytes(), b"original prior summary")
+            self.assertEqual(set(outside.iterdir()), {outside_summary})
+            self.assertEqual(set(moved.iterdir()), {moved / owner.SUMMARY})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX destination parent retargeting fixture")
+    def test_packet_status_refuses_parent_retarget_before_creating_tempfile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            volatile = root / "volatile"
+            artifact = volatile / "artifact"
+            outside = root / "outside"
+            artifact.mkdir(parents=True)
+            outside.mkdir()
+            invocation = {"verifier": workflow, "volatile": volatile}
+            status = owner.GateStatus(artifact, volatile / "fresh.zip", SHA,
+                                      packet_invocation=invocation)
+            prior = status.path.read_bytes()
+            sentinel = outside / status.path.name
+            sentinel.write_bytes(b"unrelated status")
+            saved = artifact.with_name("saved")
+            artifact.rename(saved)
+            artifact.symlink_to(outside, target_is_directory=True)
+            with patch.object(owner.accepted.tempfile, "NamedTemporaryFile") as temporary:
+                with self.assertRaisesRegex(workflow.Blocked, "production_destination_outside_volatile:original_status"):
+                    status.update("candidate_staging")
+            temporary.assert_not_called()
+            self.assertEqual((saved / status.path.name).read_bytes(), prior)
+            self.assertEqual(sentinel.read_bytes(), b"unrelated status")
+            self.assertEqual(list(outside.iterdir()), [sentinel])
+
+    def test_partial_packet_transport_rejects_before_owner_storage(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"KAONLT_H2_PACKET": "fixture"},
+                clear=True), patch.object(owner, "GateStatus") as status, redirect_stderr(io.StringIO()) as stderr:
+            rc = owner.main(["--source-commit", SHA, "--repo", root, "--outdir", root,
+                             "--output", str(Path(root) / "out.zip"),
+                             "--candidate-materialization-dir", root])
+            self.assertEqual(rc, 1)
+            self.assertIn("production_invocation_transport_incomplete", stderr.getvalue())
+            self.assertNotIn("Owner gate status:", stderr.getvalue())
+            status.assert_not_called()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_packet_loader_checks_local_verifier_bytes_before_import(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "tools/kaonlt_workflow.py"
+            source.parent.mkdir()
+            raw = b"marker = 'verified local module'\n"
+            source.write_bytes(raw)
+            transport = {"KAONLT_H2_PACKET": "fixture-packet", "KAONLT_H2_ENVIRONMENT": "fixture-env",
+                         "KAONLT_H2_EXPECTED": "a" * 64 + "." + owner.hashlib.sha256(raw).hexdigest()}
+            with patch.object(owner, "__file__", str(root / "testing/owner.py")), \
+                    patch.dict(os.environ, transport, clear=True):
+                self.assertEqual(owner.packet_execution([])["verifier"].marker, "verified local module")
+                source.write_bytes(b"raise AssertionError('unexpected verifier import')\n")
+                with self.assertRaisesRegex(ValueError, "production_local_verifier_changed"):
+                    owner.packet_execution([])
 
     def materialization_fixture(self, root):
         directory = root / "materialization"; directory.mkdir()
