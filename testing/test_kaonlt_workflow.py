@@ -1,6 +1,6 @@
 """Workflow regression fixtures, not analysis or farm validation."""
 import copy
-from contextlib import redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import hashlib
 import importlib.util
 import io
@@ -315,14 +315,15 @@ class WorkflowTests(unittest.TestCase):
                 (candidate / name).write_bytes(w.encode({"fixture_candidate": key}))
         return native
 
-    def write_native(self, native, *, extra=(), omit=(), nonzip=False):
-        path = self.base / "returned.zip"
+    def write_native(self, native, *, extra=(), omit=(), nonzip=False, directory=None):
+        directory = self.base if directory is None else directory
+        path = directory / "returned.zip"
         if nonzip:
             path.write_bytes(b"not a native zip")
         else:
             with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
-                for directory in ["global", *(s["phi"] + "_" + s["epsilon"] for s in w.NATIVE_SETTINGS)]:
-                    z.writestr(directory + "/", b"")
+                for member_dir in ["global", *(s["phi"] + "_" + s["epsilon"] for s in w.NATIVE_SETTINGS)]:
+                    z.writestr(member_dir + "/", b"")
                 for name, value in {**native["raw"], "manifest.json": w.encode(native["manifest"])}.items():
                     if name not in omit:
                         z.writestr(name, value)
@@ -331,10 +332,10 @@ class WorkflowTests(unittest.TestCase):
         status = native["status"]
         status["zip_identity"] = {"path": native.get("original_path", path.as_posix()),
                                   "sha256": w.sha(path.read_bytes()), "bytes": path.stat().st_size}
-        (self.base / "returned.log").write_bytes(native["log"])
+        (directory / "returned.log").write_bytes(native["log"])
         summary_raw = native["raw"]["global/Q4p4W2p74_e8_4_fix5_canonical_five_run-summary.json"]
-        (self.base / "returned-run-summary.json").write_bytes(summary_raw)
-        (self.base / "returned-gate-status.json").write_bytes(w.encode(status))
+        (directory / "returned-run-summary.json").write_bytes(summary_raw)
+        (directory / "returned-gate-status.json").write_bytes(w.encode(status))
         return status
 
     def refresh_native_inventory(self, native):
@@ -619,6 +620,132 @@ class WorkflowTests(unittest.TestCase):
                          request["production"]["native"]["attempt_sha256"])
         with self.remote():
             self.assertIn(w.NATIVE_OWNER, self.render(packet, dict(environment, BUNDLE_ROOT=str(spelling))))
+
+    @contextmanager
+    def destination_alias(self, alias, target):
+        try:
+            alias.symlink_to(target, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            # Restricted Windows hosts may deny directory symlink creation.
+            # Simulate resolution only under this alias.
+            alias.mkdir(exist_ok=True)
+            resolve = Path.resolve
+
+            def resolve_alias(path, *args, **kwargs):
+                if path.is_relative_to(alias):
+                    path = target / path.relative_to(alias)
+                return resolve(path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", resolve_alias):
+                yield
+        else:
+            try:
+                yield
+            finally:
+                alias.unlink()
+
+    def nested_native_fixture(self, fixture, role, declared_parent, real_parent):
+        native = copy.deepcopy(fixture)
+        environment = self.production_environment()
+        root = Path(environment[role])
+        parent = root / real_parent
+        parent.mkdir(exist_ok=True)
+        request = native["request"]
+        relative_path = declared_parent + "/returned.zip"
+        request["expected_outputs"] = [{"role": role, "path": relative_path}]
+        argv = request["production"]["argv"]
+        argv[argv.index("--output") + 1] = "{" + role + "}/" + relative_path
+        destination = (parent.resolve(strict=True) / "returned.zip").as_posix()
+        request["production"]["native"]["attempt_sha256"] = w.sha(destination.encode())
+        original_log = (Path(environment["ARTIFACT_ROOT"]) / "returned.log").as_posix()
+        self.original_attempt(native, destination, original_log=original_log)
+        return native, environment
+
+    def test_h3_rejects_nested_alias_before_preparation_render_and_owner_storage(self):
+        fixture = self.native_fixture(bound=True)
+        for role in ("BUNDLE_ROOT", "ARTIFACT_ROOT"):
+            with self.subTest(role=role):
+                native, environment = self.nested_native_fixture(fixture, role, "alias", "real")
+                request = native["request"]
+                root = Path(environment[role])
+                output = self.out()
+                reason = "^native_destination_relative_path_mismatch:" + role + "$"
+                with self.destination_alias(root / "alias", root / "real"), self.remote(), \
+                        patch.object(w, "execution_host", side_effect=self.fixture_host):
+                    before = sorted((self.base / "volatile").rglob("*"))
+                    with self.assertRaisesRegex(w.Blocked, reason):
+                        w.prepare(self.repo, request, output, environment)
+                    self.assertFalse(output.exists())
+                    self.assertEqual(sorted((self.base / "volatile").rglob("*")), before)
+
+                    # Emulate an H2 packet already bound to the canonical path.
+                    # Only packet creation uses the old destination outcome.
+                    paths = (Path(environment["ARTIFACT_ROOT"]), Path(native["original_path"]),
+                             Path(environment["ARTIFACT_ROOT"]) / "candidate")
+                    with patch.object(w, "check_production_destinations", return_value=paths):
+                        packet = self.ready(request, environment)
+                    members, _, _ = w.packet_read(packet)
+                    argv = w.resolved_invocation_args(request, w.decode(members["publication.json"]),
+                                                     (None, self.repo, *paths))
+                    with self.assertRaisesRegex(w.Blocked, reason):
+                        self.render(packet, environment)
+                    with self.assertRaisesRegex(w.Blocked, reason):
+                        w.verify_owner_invocation(self.repo, packet, self.base / "private environment.json",
+                                                  w.packet_transport_digest(packet), argv,
+                                                  self.repo / w.NATIVE_OWNER, sys.executable)
+                    self.assertEqual(sorted((self.base / "volatile").rglob("*")), before)
+                alternate = root / "alternate"
+                alternate.mkdir()
+                for target, rejection in ((alternate, "native_destination_attempt_mismatch:" + role),
+                                          (self.base, "output_outside_bundle_role")):
+                    with self.destination_alias(root / "alias", target), self.remote(), \
+                            self.assertRaisesRegex(w.Blocked, "^" + rejection + "$"):
+                        self.render(packet, environment)
+
+    def test_h3_nested_destination_round_trips_with_ordinary_and_aliased_roots(self):
+        fixture = self.native_fixture(bound=True)
+        for role in ("BUNDLE_ROOT", "ARTIFACT_ROOT"):
+            for use_alias in (False, True):
+                with self.subTest(role=role, root_alias=use_alias):
+                    self.nested_destination_round_trip(fixture, role, use_alias)
+
+    def nested_destination_round_trip(self, fixture, role, use_alias):
+        native, environment = self.nested_native_fixture(fixture, role, "nested", "nested")
+        root = Path(environment[role])
+        alias = root.parent / (root.name + " alias")
+        context = self.destination_alias(alias, root) if use_alias else nullcontext()
+        if use_alias:
+            environment[role] = str(alias)
+        request = native["request"]
+        with context, self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            packet = self.ready(request, environment)
+            members, _, source = w.packet_read(packet)
+            published = w.decode(members["publication.json"])
+            spec = w.check_packet_execution(members, request, source)
+            _, paths, _ = w.execution_configuration(self.repo, request, environment, spec)
+            argv = w.resolved_invocation_args(request, published, paths)
+            self.assertEqual(paths[3].as_posix(), native["original_path"])
+            self.assertIn(w.private_tcsh_token(native["original_path"]), self.render(packet, environment))
+            w.verify_owner_invocation(self.repo, packet, self.base / "private environment.json",
+                                      w.packet_transport_digest(packet), argv, self.repo / w.NATIVE_OWNER,
+                                      sys.executable)
+        native["status"]["execution_binding"] = w.invocation_receipt(source, published, child_verified=True)
+        custody = self.out().with_suffix("")
+        retained = custody / "nested"
+        retained.mkdir(parents=True)
+        status = self.write_native(native, directory=retained)
+        status_file = retained / "returned-gate-status.json"
+        status_file.write_bytes(b" \n" + status_file.read_bytes())
+        status_bytes = status_file.read_bytes()
+        result = custody / "result.zip"
+        w.ingest_result(packet, status, {"BUNDLE_ROOT": str(custody), role: str(custody)}, result, status_bytes)
+        replay, _, _ = w.packet_read(result)
+        self.assertEqual(replay["native/result/owner-status.json"], status_bytes)
+        provenance = w.decode(replay["result.json"])["native_provenance"]
+        self.assertEqual(provenance["original_output_path_sha256"],
+                         request["production"]["native"]["attempt_sha256"])
 
     def test_h2_private_environment_is_bound_before_review_and_again_at_entry(self):
         native = self.native_fixture(bound=True)
@@ -2045,15 +2172,15 @@ class WorkflowTests(unittest.TestCase):
             w.ingest_result(packet, status, native["environment"], output, w.encode(status))
         self.assertFalse(output.exists())
 
-    def original_attempt(self, native, path):
+    def original_attempt(self, native, path, *, original_log="/farm/ARTIFACT_ROOT/returned.log"):
         native["original_path"] = path
         native["status"]["expected_zip_path"] = path
-        native["status"]["analysis_log_path"] = "/farm/ARTIFACT_ROOT/returned.log"
+        native["status"]["analysis_log_path"] = original_log
         native["status"]["delivered_gate_status_path"] = path[:-4] + "-gate-status.json"
         native["status"]["companion_evidence"]["log"]["path"] = path[:-4] + ".log"
         native["status"]["companion_evidence"]["run_summary"]["path"] = path[:-4] + "-run-summary.json"
         native["summary"]["zip_identity"] = {"path": path,
-            "success_receipt": "/farm/ARTIFACT_ROOT/returned-gate-status.json"}
+            "success_receipt": original_log[:-4] + "-gate-status.json"}
         self.refresh_native_inventory(native)
 
     def test_native_relocated_custody_preserves_original_attempt(self):

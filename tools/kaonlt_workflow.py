@@ -862,6 +862,9 @@ def check_production_destinations(root, request, environment, *, original_status
     require(output.parent != artifact, "native_delivery_collides_with_original_status:" + item["role"])
     require(sha(output.as_posix().encode("utf-8")) == request["production"]["native"]["attempt_sha256"],
             "native_destination_attempt_mismatch:" + item["role"])
+    # Ingestion and replay require the original path to retain the declared suffix.
+    require(output.as_posix().endswith("/" + item["path"]),
+            "native_destination_relative_path_mismatch:" + item["role"])
     # The owner opens the original status and log under --outdir. The copies
     # near --output have their own independent freshness requirements.
     for suffix in (".log", "-gate-status.json"):
