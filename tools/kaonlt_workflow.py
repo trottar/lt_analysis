@@ -12,6 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -164,10 +165,15 @@ class FilePayload:
 class ArchivePayload:
     def __init__(self, archive, name, digest, size):
         self.archive, self.name, self.digest, self.size = archive, name, digest, size
-        self.signature = file_signature(Path(archive).stat()) if archive is not None else None
+        self.signature = (None if archive is None or isinstance(archive, bytes)
+                          else file_signature(Path(archive).stat()))
 
     @contextmanager
     def open(self):
+        if isinstance(self.archive, bytes):
+            with zipfile.ZipFile(BytesIO(self.archive)) as archive, archive.open(self.name) as stream:
+                yield stream
+            return
         require(file_signature(Path(self.archive).stat()) == self.signature, "packet_changed_before_copy")
         with zipfile.ZipFile(self.archive) as archive, archive.open(self.name) as stream:
             yield stream
@@ -487,7 +493,8 @@ def archive_write(output, members):
 
 def archive_read(path):
     try:
-        with zipfile.ZipFile(path) as z:
+        archive = BytesIO(path) if isinstance(path, bytes) else path
+        with zipfile.ZipFile(archive) as z:
             names = z.namelist()
             require(len(names) == len(set(names)), "archive_duplicate_member")
             for info in z.infolist():
@@ -510,7 +517,8 @@ def archive_read(path):
                 if name.startswith("payload/"):
                     with z.open(name) as stream:
                         digest, size = digest_stream(stream)
-                    members[name] = ArchivePayload(Path(path), name, digest, size)
+                    members[name] = ArchivePayload(path if isinstance(path, bytes) else Path(path),
+                                                   name, digest, size)
                 else:
                     require(z.getinfo(name).file_size <= 32 * 1024 * 1024,
                             "metadata_member_too_large:" + name)
@@ -1881,9 +1889,18 @@ def command(root, packet, environment=None, *, environment_path=None):
     if "retrieval_evidence" in request:
         check_native_producer_source(source, request["inputs"][0]["producer"])
         native_sources(members, source)
+    # Validate the snapshot that supplies the anchor against every admitted
+    # member, including reviews and publication. A path can be replaced after
+    # farm_ready returns.
+    snapshot = Path(packet).read_bytes()
+    digest = sha(snapshot)
+    rebound, _, _ = packet_read(snapshot)
+    require({name: member_identity(raw) for name, raw in rebound.items()}
+            == {name: member_identity(raw) for name, raw in members.items()},
+            "retrieval_invocation_packet_changed")
     # The private role roots, named bytes and output are admitted by retrieve.
-    argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve",
-            "--packet", "{PACKET}", "--environment", "{ENVIRONMENT}",
+    argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve-bound",
+            "--packet", "{PACKET}", "--packet-sha256", digest, "--environment", "{ENVIRONMENT}",
             "--output", "{BUNDLE_ROOT}/" + request["id"] + ".zip"]
     return ('cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
             '"${KAONLT_PYTHON}" -B ' + " ".join(tcsh_token(a, commit) for a in argv) + "\n")
@@ -1940,10 +1957,27 @@ def collect_files(request, environment):
     return payload, records
 
 
-def retrieve(root, packet, environment, output):
+UNBOUND_RETRIEVAL = object()
+
+
+def retrieve(root, packet, environment, output, *, packet_sha256=UNBOUND_RETRIEVAL):
+    """Bind rendered execution to checked bytes, even if the path is replaced.
+
+    The literal anchor protects an unchanged invocation. It does not
+    authenticate an operator who rewrites the command. Direct retrieval makes
+    no claim of continuity with a rendered command.
+    """
+    if packet_sha256 is not UNBOUND_RETRIEVAL:
+        require(packet_sha256 is not None, "retrieval_invocation_packet_sha256_missing")
+        require(isinstance(packet_sha256, str) and HEX64.fullmatch(packet_sha256),
+                "retrieval_invocation_packet_sha256_invalid")
+        packet = Path(packet).read_bytes()
+        require(sha(packet) == packet_sha256, "retrieval_invocation_packet_mismatch")
     members, request, source, observed = farm_ready(root, packet)
     require(request["operation"] == "retrieval", "production_cannot_use_retrieval")
     require("result.json" not in members, "result_already_collected")
+    if isinstance(environment, Path):
+        environment = environment_read(environment)
     require(environment is not None, "retrieval_environment_missing")
     try:
         output = collection_destination(environment, output)
@@ -2486,10 +2520,13 @@ def main(argv=None):
     p = commands.add_parser("command")
     p.add_argument("--packet", required=True, type=Path)
     p.add_argument("--environment", type=Path)
-    p = commands.add_parser("retrieve")
-    p.add_argument("--packet", required=True, type=Path)
-    p.add_argument("--environment", required=True, type=Path)
-    p.add_argument("--output", required=True, type=Path)
+    for action in ("retrieve", "retrieve-bound"):
+        p = commands.add_parser(action, allow_abbrev=action == "retrieve")
+        p.add_argument("--packet", required=True, type=Path)
+        p.add_argument("--environment", required=True, type=Path)
+        p.add_argument("--output", required=True, type=Path)
+        if action == "retrieve-bound":
+            p.add_argument("--packet-sha256")
     p = commands.add_parser("result")
     p.add_argument("--packet", required=True, type=Path)
     p.add_argument("--owner-status", required=True, type=Path)
@@ -2530,8 +2567,9 @@ def main(argv=None):
                           environment_read(args.environment) if args.environment else None,
                           environment_path=args.environment), end="")
             return 0
-        elif args.action == "retrieve":
-            retrieve(root, args.packet, environment_read(args.environment), args.output)
+        elif args.action in ("retrieve", "retrieve-bound"):
+            anchor = getattr(args, "packet_sha256", UNBOUND_RETRIEVAL)
+            retrieve(root, args.packet, args.environment, args.output, packet_sha256=anchor)
             result = {"retrieval_integrity": "PASS", "scientific_acceptance": "NOT VERIFIED"}
         elif args.action == "diagnose":
             files = {kind: getattr(args, kind.replace("-", "_")) for kind in DIAGNOSTIC_FILES

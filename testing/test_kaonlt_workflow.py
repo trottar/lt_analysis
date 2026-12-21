@@ -7,6 +7,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -161,7 +163,8 @@ class WorkflowTests(unittest.TestCase):
 
         expected = ('cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
                     '"${KAONLT_PYTHON}" -B "tools/kaonlt_workflow.py" "--root" "${KAONLT_REPO_ROOT}" '
-                    '"retrieve" "--packet" "${KAONLT_PACKET}" "--environment" "${KAONLT_ENVIRONMENT}" '
+                    '"retrieve-bound" "--packet" "${KAONLT_PACKET}" "--packet-sha256" "'
+                    + w.sha(packet.read_bytes()) + '" "--environment" "${KAONLT_ENVIRONMENT}" '
                     '"--output" "${KAONLT_BUNDLE_ROOT}/' + request_id + '.zip"\n')
         with self.remote(), ExitStack() as stack:
             for name in ("resolve", "stat", "open"):
@@ -178,6 +181,39 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(code, 0, stderr.getvalue())
                     self.assertEqual(stdout.getvalue(), expected)
         self.assertFalse(unavailable.exists())
+
+    def rendered_retrieval_args(self, rendered, packet, environment):
+        roles = {"REPO_ROOT": self.repo, "PACKET": packet, "ENVIRONMENT": environment,
+                 "BUNDLE_ROOT": self.base}
+        tcsh = shutil.which("tcsh")
+        if tcsh:
+            recorder = self.base / "record-arguments"
+            recorder.write_bytes(b"#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            recorder.chmod(0o700)
+            script = self.base / "rendered.tcsh"
+            script.write_bytes(rendered.encode())
+            env = {**os.environ, "KAONLT_PYTHON": str(recorder),
+                   **{"KAONLT_" + role: str(path) for role, path in roles.items()}}
+            result = subprocess.run([tcsh, "-f", str(script)], env=env, capture_output=True,
+                                    text=True, check=True)
+            argv = result.stdout.splitlines()
+        else:
+            argv = shlex.split(rendered.splitlines()[-1])[1:]
+            for role, path in roles.items():
+                argv = [arg.replace("${KAONLT_" + role + "}", str(path)) for arg in argv]
+        self.assertEqual(argv[:2], ["-B", "tools/kaonlt_workflow.py"])
+        return argv[2:]
+
+    def assert_bound_cli_blocked(self, args, reason):
+        with ExitStack() as stack:
+            for name in ("environment_read", "collection_destination", "collect_files", "read_native_evidence"):
+                stack.enter_context(patch.object(w, name, side_effect=AssertionError(name)))
+            stdout = stack.enter_context(redirect_stdout(io.StringIO()))
+            stderr = stack.enter_context(redirect_stderr(io.StringIO()))
+            self.assertEqual(w.main(args), 2)
+        self.assertEqual(json.loads(stderr.getvalue())["first_failed_invariant"], reason)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertFalse(Path(args[args.index("--output") + 1]).exists())
 
     def verify_retrieved_packet(self, output):
         result = subprocess.run([sys.executable, "-B", str(MODULE), "verify",
@@ -1229,6 +1265,91 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(w.Blocked, "source_or_current_drift"):
                 w.command(self.repo, packet)
 
+    def test_rendered_retrieval_binds_exact_synchronized_packet(self):
+        req = self.retrieval()
+        a = self.ready(req)
+        req["inputs"][0]["path"] = "run/other.json"
+        b = self.ready(req)
+        retained = self.base / "retained"
+        (retained / "run").mkdir(parents=True)
+        (retained / "run/native.json").write_bytes(b"A")
+        (retained / "run/other.json").write_bytes(b"B")
+        environment = self.base / "private environment.json"
+        environment.write_bytes(w.encode({"RETAINED": str(retained), "BUNDLE_ROOT": str(self.base)}))
+        relocated = self.base / "relocated packet.zip"
+        relocated.write_bytes(a.read_bytes())
+        with self.remote():
+            rendered_a = w.command(self.repo, a)
+            rendered_b = w.command(self.repo, b)
+            self.assertNotEqual(rendered_a, rendered_b)
+            args = self.rendered_retrieval_args(rendered_a, b, environment)
+            self.assert_bound_cli_blocked(args, "retrieval_invocation_packet_mismatch")
+            repackaged = self.base / "same members.zip"
+            repackaged.write_bytes(a.read_bytes() + b"different transport bytes")
+            self.assertEqual(w.packet_read(repackaged), w.packet_read(a))
+            self.assert_bound_cli_blocked(self.rendered_retrieval_args(rendered_a, repackaged, environment),
+                                          "retrieval_invocation_packet_mismatch")
+            index = args.index("--packet-sha256")
+            self.assert_bound_cli_blocked(args[:index] + args[index + 2:],
+                                          "retrieval_invocation_packet_sha256_missing")
+            self.assert_bound_cli_blocked(args[:index + 1] + ["bad"] + args[index + 2:],
+                                          "retrieval_invocation_packet_sha256_invalid")
+            output = self.base / "fixture.zip"
+            with patch.object(w, "collection_destination", side_effect=AssertionError("custody touched")):
+                for anchor, reason in ((None, "packet_sha256_missing"), ("bad", "packet_sha256_invalid"),
+                                       (w.sha(a.read_bytes()), "packet_mismatch")):
+                    with self.assertRaisesRegex(w.Blocked, "retrieval_invocation_" + reason):
+                        w.retrieve(self.repo, b, environment, output, packet_sha256=anchor)
+                    self.assertFalse(output.exists())
+            for rendered, packet, member, expected in (
+                    (rendered_a, relocated, "run/native.json", b"A"),
+                    (rendered_b, b, "run/other.json", b"B")):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(w.main(self.rendered_retrieval_args(rendered, packet, environment)), 0)
+                self.verify_retrieved_packet(output)
+                with zipfile.ZipFile(output) as archive:
+                    self.assertEqual(archive.read("payload/RETAINED/" + member), expected)
+                output.unlink()
+
+    def test_retrieval_packet_replacement_between_checks(self):
+        req = self.retrieval()
+        a = self.ready(req)
+        req["inputs"][0]["path"] = "run/other.json"
+        b = self.ready(req)
+        a_raw, b_raw = a.read_bytes(), b.read_bytes()
+        original_ready, original_read = w.farm_ready, w.packet_read
+        with self.remote():
+            def replace_after_admission(root, path):
+                result = original_ready(root, path)
+                a.write_bytes(b_raw)
+                return result
+
+            with patch.object(w, "farm_ready", side_effect=replace_after_admission):
+                with self.assertRaisesRegex(w.Blocked, "retrieval_invocation_packet_changed"):
+                    w.command(self.repo, a)
+            a.write_bytes(a_raw)
+
+            def replace_before_validation(packet):
+                if isinstance(packet, bytes):
+                    a.write_bytes(b_raw)
+                    self.assertEqual(packet, a_raw)
+                return original_read(packet)
+
+            with patch.object(w, "packet_read", side_effect=replace_before_validation):
+                rendered = w.command(self.repo, a)
+                self.assertIn('"' + w.sha(a_raw) + '"', rendered)
+                a.write_bytes(a_raw)
+                retained = self.base / "run"
+                retained.mkdir()
+                (retained / "native.json").write_bytes(b"checked snapshot")
+                output = self.out()
+                w.retrieve(self.repo, a, {"RETAINED": str(self.base), "BUNDLE_ROOT": str(self.base)},
+                           output, packet_sha256=w.sha(a_raw))
+        self.assertEqual(a.read_bytes(), b_raw)
+        self.verify_retrieved_packet(output)
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(archive.read("payload/RETAINED/run/native.json"), b"checked snapshot")
+
     def test_retrieval_admission_rejects_unavailable_roles_and_changed_inputs(self):
         request = self.retrieval()
         request["inputs"][0]["sha256"] = w.sha(b"reviewed")
@@ -1238,7 +1359,7 @@ class WorkflowTests(unittest.TestCase):
         environment = {"BUNDLE_ROOT": str(self.base), "RETAINED": str(root)}
         output = self.out()
         with self.remote():
-            self.assertIn('"retrieve"', w.command(self.repo, packet))
+            self.assertIn('"retrieve-bound"', w.command(self.repo, packet))
             for binding, reason in (
                     (None, "retrieval_environment_missing"),
                     ({}, "environment_role_missing:BUNDLE_ROOT"),
@@ -1264,7 +1385,7 @@ class WorkflowTests(unittest.TestCase):
     def test_retrieval_reobserves_publication_after_render(self):
         packet = self.ready(self.retrieval())
         with self.remote():
-            self.assertIn('"retrieve"', w.command(self.repo, packet))
+            rendered = w.command(self.repo, packet)
             self.write("unrelated.txt", "fixture publication advance\n")
             self.g("add", "unrelated.txt")
             self.g("commit", "-qm", "fixture publication advance")
@@ -1272,6 +1393,8 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(w.Blocked, "publication_changed_since_review"):
                 w.retrieve(self.repo, packet, None, output)
             self.assertFalse(output.exists())
+            args = self.rendered_retrieval_args(rendered, packet, self.base / "unused.json")
+            self.assert_bound_cli_blocked(args, "publication_changed_since_review")
 
     def test_missing_file_and_wrong_hash_produce_no_output(self):
         root = self.base / "retained"
@@ -2151,11 +2274,27 @@ class WorkflowTests(unittest.TestCase):
             "configuration_sha256": native["request"]["production"]["native"]["configuration_sha256"]},
             inputs=[{"role": "BUNDLE_ROOT", "path": "returned.zip", "sha256": None, "producer": self.head,
                      "cohort": w.sha(w.encode(status["zip_identity"]))}])
-        packet, output = self.ready(request), self.out()
+        packet = self.ready(request)
         with self.remote():
             with self.subTest(case="original bytes"):
-                self.assertIn("retrieve", w.command(self.repo, packet, native["environment"]))
-                w.retrieve(self.repo, packet, native["environment"], output)
+                rendered = w.command(self.repo, packet, native["environment"])
+                private = self.base / "native environment.json"
+                private.write_bytes(w.encode(native["environment"]))
+                other_request = copy.deepcopy(request)
+                other_request["inputs"][0]["sha256"] = status["zip_identity"]["sha256"]
+                other_packet = self.ready(other_request)
+                self.assert_bound_cli_blocked(self.rendered_retrieval_args(rendered, other_packet, private),
+                                              "retrieval_invocation_packet_mismatch")
+                relocated = self.base / "relocated native packet.zip"
+                relocated.write_bytes(packet.read_bytes())
+                args = self.rendered_retrieval_args(rendered, relocated, private)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(w.main(args), 0)
+                output = Path(args[args.index("--output") + 1])
+                self.verify_retrieved_packet(output)
+                with zipfile.ZipFile(output) as archive:
+                    self.assertEqual(archive.read("payload/BUNDLE_ROOT/returned.zip"),
+                                     (Path(native["environment"]["BUNDLE_ROOT"]) / "returned.zip").read_bytes())
                 retrieved, _, _ = w.packet_read(output)
                 self.assertEqual(retrieved["native/result/owner-status.json"], original)
                 result = w.decode(retrieved["result.json"])
@@ -2177,6 +2316,13 @@ class WorkflowTests(unittest.TestCase):
                 w.archive_write(forged, retrieved)
                 with self.assertRaisesRegex(w.Blocked, "owner_execution_binding_missing"):
                     w.packet_read(forged)
+                output.unlink()
+                other_rendered = w.command(self.repo, other_packet)
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(w.main(self.rendered_retrieval_args(other_rendered, other_packet, private)), 0)
+                self.verify_retrieved_packet(output)
+                with zipfile.ZipFile(output) as archive:
+                    self.assertEqual(archive.read("native/result/owner-status.json"), original)
             stripped = dict(status)
             del stripped["execution_binding"]
             status_path.write_bytes(w.encode(stripped))

@@ -243,9 +243,13 @@ validators and scientific admissions remain in force.
 For synchronized retrieval, the workstation can render `command --packet ...`
 without a private environment or access to retained files. The quoted tcsh
 roles refer to the execution host. Rendering checks the reviewed request and
-applicable producer source. File availability remains unverified until
-`retrieve` rechecks publication and admits the private roles, named files,
-applicable native companions and fresh destination on the host with custody.
+applicable producer source. The generated `retrieve-bound` command includes
+the SHA-256 of the exact synchronized packet. Run it unchanged. A byte-identical
+copy may move. A missing, malformed or mismatched digest stops collection
+before private role or output access. The check protects against selecting
+another packet, even with the same request ID. It cannot authenticate a
+rewritten command. Direct `retrieve` makes no claim of matching a prior render.
+File availability remains unverified until collection on the host with custody.
 
 Ordinary launch mutates state. `-c` combines and continues into analysis.
 Ordinary `-d` avoids launcher git clean but still needs both epsilon capture
@@ -256,11 +260,11 @@ The separate Python display flag is not this scientific execution mode.
 
 ## Exact retrieval and returned production evidence
 
-The user-run `retrieve` command accepts only a synchronized retrieval packet,
-the private environment file and a new output ZIP. It reads only named files,
+Both commands recheck publication and require a synchronized retrieval packet,
+the private environment file and a fresh output ZIP. Each reads only named files,
 checks containment under the configured role, preserves producer/cohort
 identities, verifies available prior hashes and detects changes while copying.
-It never runs analysis, scans unrelated trees, retrieves tape or regenerates
+Neither runs analysis, scans unrelated trees, retrieves tape or regenerates
 missing data. Missing files/hash mismatches stop before a result is published.
 
 Optional `retrieval_evidence: {configuration_sha256: {lowe, highe}}` selects
