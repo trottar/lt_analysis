@@ -228,21 +228,24 @@ options must be declared by the owner's argument parser. Unsupported owners
 or interfaces fail with a named blocker; no direct-launcher or generic-command
 fallback is supplied.
 
-The argv list names the existing owner's arguments and explicitly includes
-`{SOURCE_COMMIT}`. Supported external placeholders are `{REPO_ROOT}`,
-`{ARTIFACT_ROOT}`, `{BUNDLE_ROOT}`, `{PACKET}` and `{ENVIRONMENT}`. Values are
-rendered as quoted tcsh environment roles; shell snippets, substitutions,
-history syntax and unknown placeholders are rejected.
+The production argv names the existing owner's arguments and includes
+`{SOURCE_COMMIT}`. Both operations recheck source, publication, reviews and
+memory health before rendering a tcsh command. Rendering never executes it.
 
-`command --packet ... --environment ...` rechecks source, publication, reviews,
-memory health and exact declared input files before emitting a user tcsh
-command. Production rendering always requires the private environment,
-even with no declared inputs. It checks the repository binding, destination
-roles, resolved attempt digest and fresh original and delivery names.
-Preparation checks these destinations when given an environment. Rendering
-does not verify the eventual shell bindings or execute the command. Existing owner preflights, source
-pins, isolation, validators and scientific admissions remain in force.
-Static declaration checks are not a substitute for independent owner review.
+Production requires the private environment at preparation and rendering,
+even with no declared inputs. The packet binds the interpreter, resolver,
+repository, inputs and destinations. Rendering checks the resolved attempt
+digest, declared relative suffix and fresh original and delivery names.
+The owner rechecks the binding before storage admission and before the child.
+Keep the rendered invocation private. Existing source pins, isolation checks,
+validators and scientific admissions remain in force.
+
+For synchronized retrieval, the workstation can render `command --packet ...`
+without a private environment or access to retained files. The quoted tcsh
+roles refer to the execution host. Rendering checks the reviewed request and
+applicable producer source. File availability remains unverified until
+`retrieve` rechecks publication and admits the private roles, named files,
+applicable native companions and fresh destination on the host with custody.
 
 Ordinary launch mutates state. `-c` combines and continues into analysis.
 Ordinary `-d` avoids launcher git clean but still needs both epsilon capture

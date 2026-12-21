@@ -558,6 +558,12 @@ def reviewed_native_bytes(members, source, name, path):
     return raw, blob
 
 
+def check_native_producer_source(source, commit):
+    require(isinstance(source.get("native_producer_source"), dict)
+            and source["native_producer_source"].get("commit") == commit,
+            "native_original_owner_source_missing")
+
+
 def native_sources(members, source):
     """Read declarations from the reviewed source bytes, never import an owner."""
     declarations = {}
@@ -1261,9 +1267,7 @@ def validate_native(members, request, source):
               decode(members["publication.json"])["commit"])
     require(HEX40.fullmatch(str(commit)), "native_original_producer_identity_missing")
     if retrieval:
-        require(isinstance(source.get("native_producer_source"), dict)
-                and source["native_producer_source"].get("commit") == commit,
-                "native_original_owner_source_missing")
+        check_native_producer_source(source, commit)
     status_raw = members.get("native/result/owner-status.json")
     require(isinstance(status_raw, bytes), "native_original_owner_status_missing")
     status = decode(status_raw)
@@ -1841,15 +1845,8 @@ def command(root, packet, environment=None, *, environment_path=None):
     commit = observed["commit"]
     if request["operation"] == "production":
         require(environment is not None, "command_production_environment_missing")
-    if request.get("inputs"):
-        require(environment is not None, "command_inputs_environment_missing")
-        payload, _ = collect_files(request, environment)
-        if "retrieval_evidence" in request:
-            item = request["inputs"][0]
-            original = contained(environment[item["role"]], item["path"])
-            validate_native({**members, **payload, **read_native_evidence(
-                original, environment[item["role"]])}, request, source)
-    if request["operation"] == "production":
+        if request.get("inputs"):
+            collect_files(request, environment)
         require("execution" in source, "production_reviewed_execution_binding_required")
         require(environment_path is not None, "production_environment_file_required")
         packet = Path(packet).resolve(strict=True)
@@ -1880,10 +1877,14 @@ def command(root, packet, environment=None, *, environment_path=None):
                 *resolved_invocation_args(request, observed, paths)]
         return ("cd " + private_tcsh_token(repo.as_posix()) + " && /usr/bin/env "
                 + " ".join(private_tcsh_token(arg) for arg in argv) + "\n")
-    else:
-        argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve",
-                "--packet", "{PACKET}", "--environment", "{ENVIRONMENT}",
-                "--output", "{BUNDLE_ROOT}/" + request["id"] + ".zip"]
+    require("result.json" not in members, "result_already_collected")
+    if "retrieval_evidence" in request:
+        check_native_producer_source(source, request["inputs"][0]["producer"])
+        native_sources(members, source)
+    # The private role roots, named bytes and output are admitted by retrieve.
+    argv = ["tools/kaonlt_workflow.py", "--root", "{REPO_ROOT}", "retrieve",
+            "--packet", "{PACKET}", "--environment", "{ENVIRONMENT}",
+            "--output", "{BUNDLE_ROOT}/" + request["id"] + ".zip"]
     return ('cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
             '"${KAONLT_PYTHON}" -B ' + " ".join(tcsh_token(a, commit) for a in argv) + "\n")
 
@@ -1921,7 +1922,12 @@ def collect_files(request, environment):
     for item in request.get("inputs", []):
         role, name = item["role"], item["path"]
         require(role in environment, "environment_role_missing:" + role)
-        file = stable_payload(environment[role], name)
+        try:
+            file = stable_payload(environment[role], name)
+        except OSError as exc:
+            if request.get("operation") != "retrieval":
+                raise
+            raise Blocked("retrieval_input_unavailable:" + role + ":" + name) from exc
         digest, size = file.digest, file.size
         require(item["sha256"] is None or digest == item["sha256"], "input_hash_mismatch:" + name)
         member = "payload/" + role + "/" + name
@@ -1938,15 +1944,23 @@ def retrieve(root, packet, environment, output):
     members, request, source, observed = farm_ready(root, packet)
     require(request["operation"] == "retrieval", "production_cannot_use_retrieval")
     require("result.json" not in members, "result_already_collected")
-    output = collection_destination(environment, output)
+    require(environment is not None, "retrieval_environment_missing")
+    try:
+        output = collection_destination(environment, output)
+    except OSError as exc:
+        raise Blocked("retrieval_output_role_unavailable:BUNDLE_ROOT") from exc
     payload, records = collect_files(request, environment)
     require(not (set(payload) & set(members)), "payload_collision")
     members.update(payload)
     native_result = {}
     if "retrieval_evidence" in request:
         item = request["inputs"][0]
-        original = contained(environment[item["role"]], item["path"])
-        members.update(read_native_evidence(original, environment[item["role"]]))
+        role, name = item["role"], item["path"]
+        try:
+            original = contained(environment[role], name)
+            members.update(read_native_evidence(original, environment[role]))
+        except OSError as exc:
+            raise Blocked("retrieval_native_evidence_unavailable:" + role + ":" + name) from exc
         native = validate_native(members, request, source)
         require(item["producer"] == native["producer_commit"] and item["cohort"] == native["cohort"],
                 "native_retrieval_expectations_mismatch")

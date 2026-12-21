@@ -1,6 +1,6 @@
 """Workflow regression fixtures, not analysis or farm validation."""
 import copy
-from contextlib import contextmanager, nullcontext, redirect_stdout
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout, redirect_stderr
 import hashlib
 import importlib.util
 import io
@@ -145,6 +145,46 @@ class WorkflowTests(unittest.TestCase):
                           "sha256": None, "producer": "older-producer-source",
                           "cohort": "exact-requested-cohort"}]
         return req
+
+    def assert_retrieval_renders_without_custody(self, packet, request_id):
+        unavailable = self.base / "inaccessible custody fixture"
+        environment = {role: str(unavailable / role) for role in
+                       ("RETAINED", "ARTIFACT_ROOT", "BUNDLE_ROOT")}
+        private = self.base / "workstation environment.json"
+        private.write_bytes(w.encode(environment))
+
+        def guard(method):
+            def checked(path, *args, **kwargs):
+                self.assertFalse(path.is_relative_to(unavailable), "workstation touched custody")
+                return method(path, *args, **kwargs)
+            return checked
+
+        expected = ('cd "${KAONLT_REPO_ROOT}"\nif ( $status != 0 ) exit 1\n'
+                    '"${KAONLT_PYTHON}" -B "tools/kaonlt_workflow.py" "--root" "${KAONLT_REPO_ROOT}" '
+                    '"retrieve" "--packet" "${KAONLT_PACKET}" "--environment" "${KAONLT_ENVIRONMENT}" '
+                    '"--output" "${KAONLT_BUNDLE_ROOT}/' + request_id + '.zip"\n')
+        with self.remote(), ExitStack() as stack:
+            for name in ("resolve", "stat", "open"):
+                stack.enter_context(patch.object(Path, name, guard(getattr(Path, name))))
+            for name in ("collect_files", "read_native_evidence", "collection_destination"):
+                stack.enter_context(patch.object(w, name, side_effect=AssertionError(name)))
+            for args, kwargs in (([], {}), (["--environment", str(private)],
+                                           {"environment": environment, "environment_path": private})):
+                with self.subTest(environment_supplied=bool(args)):
+                    self.assertEqual(w.command(self.repo, packet, **kwargs), expected)
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with redirect_stdout(stdout), redirect_stderr(stderr):
+                        code = w.main(["--root", str(self.repo), "command", "--packet", str(packet), *args])
+                    self.assertEqual(code, 0, stderr.getvalue())
+                    self.assertEqual(stdout.getvalue(), expected)
+        self.assertFalse(unavailable.exists())
+
+    def verify_retrieved_packet(self, output):
+        result = subprocess.run([sys.executable, "-B", str(MODULE), "verify",
+                                 "--packet", str(output)], capture_output=True, text=True, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["archive_integrity"], "PASS")
+        self.assertEqual(report["scientific_acceptance"], "NOT VERIFIED")
 
     def production(self):
         req = copy.deepcopy(self.req)
@@ -1144,24 +1184,94 @@ class WorkflowTests(unittest.TestCase):
                 w.tcsh_token(value, self.head)
 
     def test_retrieval_returns_only_named_files_with_original_provenance(self):
-        retained = self.base / "retained"
-        (retained / "run").mkdir(parents=True)
-        (retained / "run/native.json").write_bytes(b'{"signed":-1}\n')
-        (retained / "unrelated").write_bytes(b"do not collect")
         req = self.retrieval()
+        original = b'{"signed":-1}\n'
+        req["inputs"][0]["sha256"] = w.sha(original)
         packet = self.ready(req)
+        self.assert_retrieval_renders_without_custody(packet, req["id"])
+        retained = self.base / "synthetic custody" / "retained"
+        (retained / "run").mkdir(parents=True)
+        (retained / "run/native.json").write_bytes(original)
+        (retained / "unrelated").write_bytes(b"do not collect")
+        environment = self.base / "synthetic custody" / "environment.json"
+        environment.write_bytes(w.encode({"RETAINED": str(retained), "BUNDLE_ROOT": str(self.base)}))
         output = self.out()
-        with self.remote():
-            w.retrieve(self.repo, packet, {"RETAINED": str(retained), "BUNDLE_ROOT": str(self.base)}, output)
+        with self.remote(), redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(w.main(["--root", str(self.repo), "retrieve", "--packet", str(packet),
+                                     "--environment", str(environment), "--output", str(output)]), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["retrieval_integrity"], "PASS")
+        self.verify_retrieved_packet(output)
         members = w.archive_read(output)
         with members["payload/RETAINED/run/native.json"].open() as f:
-            self.assertEqual(f.read(), b'{"signed":-1}\n')
+            self.assertEqual(f.read(), original)
         self.assertFalse(any("unrelated" in name for name in members))
         result = w.decode(members["result.json"])
         self.assertEqual(result["inputs"][0]["producer"], "older-producer-source")
         self.assertEqual(result["inputs"][0]["cohort"], "exact-requested-cohort")
         self.assertEqual(result["scientific_acceptance"], "NOT VERIFIED")
+        self.assertEqual(result["inputs"][0]["historical_sha256"], w.sha(original))
+        self.assertEqual(result["inputs"][0]["provenance_status"], "DECLARED / NOT VERIFIED")
         self.assertNotIn(str(retained), b"".join(v for v in members.values() if isinstance(v, bytes)).decode(errors="replace"))
+        with self.remote(), self.assertRaisesRegex(w.Blocked, "result_already_collected"):
+            w.command(self.repo, output)
+
+    def test_retrieval_render_requires_approval_publication_and_reviewed_source(self):
+        request = self.retrieval()
+        prepared = self.prepare(request)
+        approved = self.reviewed(prepared)
+        packet = self.ready(request)
+        with self.remote():
+            for candidate, reason in ((prepared, "review_missing:user_approval"),
+                                      (approved, "publication_review_missing")):
+                with self.subTest(reason=reason), self.assertRaisesRegex(w.Blocked, reason):
+                    w.command(self.repo, candidate)
+            self.write("src/physics.py", "VALUE=2\n")
+            with self.assertRaisesRegex(w.Blocked, "source_or_current_drift"):
+                w.command(self.repo, packet)
+
+    def test_retrieval_admission_rejects_unavailable_roles_and_changed_inputs(self):
+        request = self.retrieval()
+        request["inputs"][0]["sha256"] = w.sha(b"reviewed")
+        packet = self.ready(request)
+        root = self.base / "custody"
+        root.mkdir()
+        environment = {"BUNDLE_ROOT": str(self.base), "RETAINED": str(root)}
+        output = self.out()
+        with self.remote():
+            self.assertIn('"retrieve"', w.command(self.repo, packet))
+            for binding, reason in (
+                    (None, "retrieval_environment_missing"),
+                    ({}, "environment_role_missing:BUNDLE_ROOT"),
+                    ({"BUNDLE_ROOT": str(self.base)}, "environment_role_missing:RETAINED"),
+                    (dict(environment, BUNDLE_ROOT=str(root / "missing")),
+                     "retrieval_output_role_unavailable:BUNDLE_ROOT"),
+                    (dict(environment, RETAINED=str(root / "missing")),
+                     "retrieval_input_unavailable:RETAINED:run/native.json"),
+                    (environment, "file_missing_or_outside_role:run/native.json")):
+                with self.subTest(reason=reason), self.assertRaisesRegex(w.Blocked, reason):
+                    w.retrieve(self.repo, packet, binding, output)
+                self.assertFalse(output.exists())
+            (root / "run").mkdir()
+            (root / "run/native.json").write_bytes(b"changed")
+            with self.assertRaisesRegex(w.Blocked, "input_hash_mismatch"):
+                w.retrieve(self.repo, packet, environment, output)
+            self.assertFalse(output.exists())
+            output.write_bytes(b"occupied")
+            with self.assertRaisesRegex(w.Blocked, "output_exists"):
+                w.retrieve(self.repo, packet, environment, output)
+            self.assertEqual(output.read_bytes(), b"occupied")
+
+    def test_retrieval_reobserves_publication_after_render(self):
+        packet = self.ready(self.retrieval())
+        with self.remote():
+            self.assertIn('"retrieve"', w.command(self.repo, packet))
+            self.write("unrelated.txt", "fixture publication advance\n")
+            self.g("add", "unrelated.txt")
+            self.g("commit", "-qm", "fixture publication advance")
+            output = self.out()
+            with self.assertRaisesRegex(w.Blocked, "publication_changed_since_review"):
+                w.retrieve(self.repo, packet, None, output)
+            self.assertFalse(output.exists())
 
     def test_missing_file_and_wrong_hash_produce_no_output(self):
         root = self.base / "retained"
@@ -1197,6 +1307,10 @@ class WorkflowTests(unittest.TestCase):
             self.skipTest("OS does not permit fixture symlinks")
         with self.assertRaisesRegex(w.Blocked, "outside_role"):
             w.collect_files(self.retrieval(), {"RETAINED": str(alias)})
+        packet, output = self.ready(self.retrieval()), self.out()
+        with self.remote(), self.assertRaisesRegex(w.Blocked, "outside_role"):
+            w.retrieve(self.repo, packet, {"RETAINED": str(alias), "BUNDLE_ROOT": str(self.base)}, output)
+        self.assertFalse(output.exists())
         (root / "run/native.json").unlink()
         (root / "run/native.json").write_text("inside")
         payload, _ = w.collect_files(self.retrieval(), {"RETAINED": str(alias)})
@@ -1344,6 +1458,30 @@ class WorkflowTests(unittest.TestCase):
         output = self.out()
         with self.assertRaisesRegex(w.Blocked, "input_hash_mismatch"):
             w.ingest_result(packet, status, native["environment"], output)
+        self.assertFalse(output.exists())
+
+    def test_production_ingestion_preserves_payload_permission_error(self):
+        native = self.native_fixture()
+        packet = self.ready(native["request"])
+        status = self.write_native(native)
+        environment = self.base / "ingestion-environment.json"
+        environment.write_bytes(w.encode(native["environment"]))
+        status_path = self.base / "returned-gate-status.json"
+        output = self.out()
+        denied = PermissionError("fixture custody denied")
+        with patch.object(w, "stable_payload", side_effect=denied):
+            with self.assertRaises(PermissionError) as caught:
+                w.ingest_result(packet, status, native["environment"], output)
+            self.assertIs(caught.exception, denied)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = w.main(["--root", str(self.repo), "result", "--packet", str(packet),
+                               "--owner-status", str(status_path), "--environment", str(environment),
+                               "--output", str(output)])
+            self.assertEqual(code, 2)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(json.loads(stderr.getvalue()), {
+                "status": "BLOCKED", "first_failed_invariant": "invalid_or_unavailable:PermissionError"})
         self.assertFalse(output.exists())
 
     def test_result_cannot_claim_a_different_cohort(self):
@@ -1950,16 +2088,46 @@ class WorkflowTests(unittest.TestCase):
         self.write("testing/new_collector_note.txt", "fixture newer collector source\n")
         self.g("add", "."); self.g("commit", "-qm", "new collector fixture")
         self.head = self.g("rev-parse", "HEAD").strip()
-        packet, output = self.ready(req), self.out()
+        with patch.object(w, "collect_files", side_effect=AssertionError("prepare or sync read custody")), \
+             patch.object(w, "read_native_evidence", side_effect=AssertionError("prepare or sync read companions")):
+            packet = self.ready(req)
+        self.assert_retrieval_renders_without_custody(packet, req["id"])
+        custody = self.base / "separate native custody"
+        custody.mkdir()
+        originals = {}
+        for suffix in (".zip", ".log", "-run-summary.json", "-gate-status.json"):
+            name = "returned" + suffix
+            originals[name] = (self.base / name).read_bytes()
+            (custody / name).write_bytes(originals[name])
+        environment = dict(native["environment"], BUNDLE_ROOT=str(custody))
+        output = custody / "retrieved.zip"
         with self.remote():
-            w.retrieve(self.repo, packet, native["environment"], output)
+            w.retrieve(self.repo, packet, environment, output)
+        self.verify_retrieved_packet(output)
         members, _, _ = w.packet_read(output)
+        with members["payload/BUNDLE_ROOT/returned.zip"].open() as stream:
+            self.assertEqual(stream.read(), originals["returned.zip"])
+        for member, original in (("owner-status.json", "returned-gate-status.json"),
+                                 ("run-summary.json", "returned-run-summary.json"),
+                                 ("analysis.log", "returned.log")):
+            self.assertEqual(members["native/result/" + member], originals[original])
         result = w.decode(members["result.json"])
         self.assertEqual(result["collector_commit"], self.head)
         self.assertEqual(result["native_provenance"]["producer_commit"], producer)
         self.assertNotEqual(producer, self.head)
         self.assertEqual(result["inputs"][0]["historical_sha256"], status["zip_identity"]["sha256"])
         self.assertEqual(result["scientific_acceptance"], "NOT VERIFIED")
+        companion = custody / "returned.log"
+        companion.unlink()
+        with self.remote():
+            rejected = custody / "rejected.zip"
+            with self.assertRaisesRegex(w.Blocked, "file_missing_or_outside_role:returned.log"):
+                w.retrieve(self.repo, packet, environment, rejected)
+            self.assertFalse(rejected.exists())
+            companion.write_bytes(originals["returned.log"] + b"changed")
+            with self.assertRaisesRegex(w.Blocked, "native_identity_mismatch:companion_log"):
+                w.retrieve(self.repo, packet, environment, rejected)
+            self.assertFalse(rejected.exists())
         self.write(w.NATIVE_OWNER, (self.repo / w.NATIVE_OWNER).read_text() + "\n# changed owner fixture\n")
         with self.assertRaisesRegex(w.Blocked, "native_original_owner_source_incompatible"):
             self.prepare(req)
