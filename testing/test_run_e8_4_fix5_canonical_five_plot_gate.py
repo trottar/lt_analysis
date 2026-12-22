@@ -444,7 +444,8 @@ class OwnerTests(unittest.TestCase):
 
     def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False,
                  packet_edge=None, *, child_exit=None, child_error=None, resolver_changed=False,
-                 boundary_observations=None, fail_status_at=None, fail_cleanup=False):
+                 boundary_observations=None, fail_status_at=None, fail_cleanup=False,
+                 pre_child_canary=None):
         root = Path(directory).resolve()
         repo = root / "ordinary"; repo.mkdir()
         outdir = root / "volatile/OUTPUT/Analysis/KaonLT"; outdir.mkdir(parents=True)
@@ -475,7 +476,9 @@ class OwnerTests(unittest.TestCase):
         original_status = owner.accepted.gate_status_path(outdir, output)
         ran = False
         def materialization(directory):
-            if defect == "materialization": raise ValueError("synthetic_materialization_failure")
+            if defect == "materialization":
+                raise ValueError("materialization_hash_mismatch:" + pre_child_canary if pre_child_canary
+                                 else "synthetic_materialization_failure")
             events.append("materialization_verify")
             return {"passed": True, "files": {}}
         def staging(*args, **kwargs):
@@ -500,6 +503,9 @@ class OwnerTests(unittest.TestCase):
                 shutil.rmtree(args[-1])
                 if fail_cleanup and ran:
                     raise ValueError("synthetic_cleanup_failure")
+                if defect == "path" and pre_child_canary:
+                    events.append("attempted_cleanup")
+                    raise OSError(pre_child_canary)
             if args[0] == "branch": return "other" if defect == "branch" and cwd == repo else "test" if cwd == repo else ""
             if args[0] == "rev-parse":
                 if cwd == repo and ((defect == "head" and args[1] == "HEAD") or
@@ -574,7 +580,9 @@ class OwnerTests(unittest.TestCase):
                   {"name": "committed_files_after_required_analysis_commit", "returncode": 0, "stdout": "", "stderr": ""}]
         def source_checks(*args):
             events.append("source_recheck" if ran else "source_preflight")
-            if defect == "source_preflight": raise ValueError("synthetic_source_failure")
+            if defect == "source_preflight":
+                raise ValueError("collector_source_check_failed:" + pre_child_canary if pre_child_canary
+                                 else "synthetic_source_failure")
             return checks
         real_collect = owner.collector.collect_validation_bundle
         def collect(**kwargs):
@@ -694,10 +702,9 @@ class OwnerTests(unittest.TestCase):
                         path = root / ("h2-fixture-" + leaf) / leaf
                         path.parent.mkdir()
                         git(repository, "worktree", "add", "--detach", str(path), source)
-                        try:
+                        with owner.preserve_failure_during_cleanup(
+                                lambda: git(repository, "worktree", "remove", "--force", str(path))):
                             yield path
-                        finally:
-                            git(repository, "worktree", "remove", "--force", str(path))
                     stack.enter_context(patch.object(owner, "owned_worktree", fixture_worktree))
             if preflight_only:
                 # Explicit tripwires: even an ignored return value is forbidden.
@@ -741,6 +748,148 @@ class OwnerTests(unittest.TestCase):
                     self.assertFalse(ran)
                     self.assertNotIn("collection", events)
         return result, events, outdir
+
+    def test_pre_child_failure_publication_preserves_primary_and_actual_saved_bytes(self):
+        cases = (
+            ("materialization", "pass", False, "candidate_materialization_verification", "materialization_hash_mismatch"),
+            ("materialization", "pass", True, "candidate_materialization_verification", "materialization_hash_mismatch"),
+            ("source_preflight", "pass", True, "collector_source_preflight", "collector_source_check_failed"),
+            (None, "child", True, "f6_3_lineage_preflight", "production_execution_binding_mismatch"),
+            ("path", "pass", False, "path_isolation", "ltanapath_not_isolated"),
+            ("path", "pass", True, "path_isolation", "ltanapath_not_isolated"),
+            (None, "progress", False, "analysis", "owner_status_write_failed"),
+        )
+        for defect, edge, fail_final, stage, check in cases:
+            with self.subTest(defect=defect, edge=edge, fail_final=fail_final), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                canary = str(root / "private-dataset-canary")
+                storage_canary = str(root / "private-storage-canary")
+                actual_replace = os.replace
+                last_bytes = []
+                attempted = []
+
+                def replace(source, target):
+                    if not Path(source).name.startswith(".gate-status-"):
+                        return actual_replace(source, target)
+                    next_record = json.loads(Path(source).read_bytes())
+                    attempted.append((next_record["stage"], next_record["status"]))
+                    if (fail_final and next_record["status"] == "failed") or (
+                            edge == "progress" and next_record["stage"] == "analysis"):
+                        last_bytes.append(Path(target).read_bytes())
+                        raise OSError(storage_canary)
+                    return actual_replace(source, target)
+
+                with patch.object(owner.os, "replace", side_effect=replace), \
+                        patch.object(owner, "main", wraps=owner.main) as call, \
+                        redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                    result, events, outdir = self.exercise(root, defect, cli=True,
+                        packet_edge="pass" if edge == "progress" else edge, pre_child_canary=canary)
+                self.assertEqual(call.call_count, 1)
+                self.assertIsNone(result)
+                self.assertEqual(stdout.getvalue(), "")
+                status = outdir / "fresh-gate-status.json"
+                raw = status.read_bytes()
+                saved = json.loads(raw)
+                self.assertNotIn("isolated_analysis", events)
+                self.assertNotIn("collection", events)
+                self.assertFalse(saved["analysis_started"])
+                self.assertFalse(saved["analysis_completed"])
+                self.assertFalse(saved["artifact_verification_completed"])
+                self.assertFalse(saved["collection_completed"])
+                self.assertFalse(saved["zip_verification_completed"])
+                self.assertIsNone(saved.get("child_boundary"))
+                self.assertFalse((root / "volatile/fresh.log").exists())
+                self.assertFalse((root / "volatile/fresh.zip").exists())
+                self.assertEqual(set(p.name for p in outdir.iterdir()), set(owner.CANDIDATES) | {status.name})
+                self.assertEqual("attempted_cleanup" in events, defect == "path")
+                terminal = stderr.getvalue()
+                self.assertNotIn(str(root), terminal)
+                self.assertNotIn("private-", terminal)
+                lines = terminal.splitlines()
+                self.assertTrue(lines[0].startswith("Canonical-five gate failed: " + check + ":"))
+                self.assertEqual(lines[1:], ["Owner gate status: original artifact-root gate status"])
+                self.assertIn("; stage=" + stage, lines[0])
+                if defect == "path":
+                    self.assertIn("; cleanup=pre_child_cleanup_failed:os_error:", lines[0])
+                self.assertEqual("; storage=owner_status_write_failed:os_error:" in lines[0], fail_final)
+                self.assertEqual("; durable update unconfirmed" in lines[0], fail_final or edge == "progress")
+                if fail_final or edge == "progress":
+                    self.assertEqual(last_bytes, [raw])
+                    self.assertEqual(saved["status"], "running")
+                    self.assertIsNone(saved["failure_reason"])
+                    self.assertEqual(saved["stage"], "f6_3_lineage_preflight" if edge == "progress" else stage)
+                    self.assertEqual(attempted[-1], (stage, "running" if edge == "progress" else "failed"))
+                else:
+                    self.assertFalse(last_bytes)
+                    self.assertEqual(saved["status"], "failed")
+                    expected = check + (":" + canary if defect == "materialization" else "")
+                    self.assertEqual(saved["failure_reason"], expected)
+                terminal_path = root / "terminal.txt"
+                terminal_path.write_text(terminal, encoding="utf-8")
+                evidence = {"terminal": ["PRIVATE", terminal_path.name]}
+                for include_status in (False, True):
+                    if include_status:
+                        evidence["status"] = ["PRIVATE", status.relative_to(root).as_posix()]
+                    report = workflow.diagnose_result({"PRIVATE": str(root)}, evidence, owner=workflow.NATIVE_OWNER)
+                    self.assertEqual(report["terminal_error"]["check"], check)
+                    self.assertEqual(report["terminal_stage"], stage)
+                    self.assertEqual(report["terminal_attribution"], "unestablished")
+                    self.assertEqual(report["last_recorded_stage"], saved["stage"] if include_status else None)
+                    if fail_final:
+                        error = report["terminal_storage_error"]
+                        self.assertEqual(error["check"], "owner_status_write_failed")
+                        self.assertEqual(error["message_sha256"], workflow.sha(storage_canary.encode()))
+                    if fail_final or edge == "progress":
+                        self.assertIsNone(report["recorded_failure"])
+                        self.assertIsNone(report["first_failed_check"])
+
+    def test_pre_child_rejection_and_initial_exclusive_write_have_distinct_terminal_evidence(self):
+        for defect, edge, initial, check in (
+            ("dirty", "pass", None, "dirty_gate_source"),
+            ("branch", "pass", None, "wrong_branch"),
+            ("head", "pass", None, "wrong_head"),
+            ("origin", "pass", None, "source_not_observed_pushed"),
+            (None, "entry", None, "production_execution_binding_mismatch"),
+            (None, "pass", "fresh", "initial_status_write_failed"),
+            (None, "pass", "collision", "initial_status_collision"),
+        ):
+            with self.subTest(check=check), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                actual_link = os.link
+                sentinel = b"previous status is byte-exact"
+                private = str(root / "private-initial-write")
+
+                def link(source, target):
+                    self.assertEqual(json.loads(Path(source).read_bytes())["stage"], "preflight")
+                    if initial == "fresh":
+                        raise OSError(private)
+                    Path(target).write_bytes(sentinel)
+                    return actual_link(source, target)
+
+                with patch.object(owner.os, "link", side_effect=link) as publish, \
+                        redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                    result, events, outdir = self.exercise(root, defect, cli=True, packet_edge=edge)
+                self.assertIsNone(result)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertEqual(publish.call_count, int(initial is not None))
+                self.assertEqual(events, ["packet_entry_check"])
+                status = outdir / "fresh-gate-status.json"
+                if initial == "collision":
+                    self.assertEqual(status.read_bytes(), sentinel)
+                else:
+                    self.assertFalse(status.exists())
+                self.assertFalse(any(outdir.glob(".gate-status-*")))
+                terminal = stderr.getvalue()
+                self.assertIn("Canonical-five gate failed: " + check + ":", terminal)
+                self.assertNotIn(str(root), terminal)
+                self.assertNotIn("testing/unreviewed.py", terminal)
+                self.assertNotIn("Owner gate status:", terminal)
+                self.assertIn("child not started", terminal)
+                self.assertIn("Initial owner status publication failed" if initial else
+                              "Packet invocation rejected before storage admission", terminal)
+                detail = workflow.native_terminal_failure(terminal.splitlines()[0].split(": ", 1)[1])
+                self.assertEqual(detail["terminal_error"]["check"], check)
+                self.assertEqual(detail["terminal_stage"], "initial_status" if initial else "admission")
 
     def test_child_boundary_retains_first_failure_and_checks_both_preservations(self):
         for child in (0, 7, "raised", "interrupted"):
@@ -1006,6 +1155,39 @@ class OwnerTests(unittest.TestCase):
             self.assertNotIn("Owner gate status:", stderr.getvalue())
             status.assert_not_called()
             self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_packet_entry_cli_reports_real_digest_rejection_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            packet = root / "private-packet-canary"
+            original = b"wrong packet transport digest fixture"
+            packet.write_bytes(original)
+            executable = [sys.executable, "-B", str(Path(owner.__file__).resolve())]
+            argv = ["--source-commit", SHA, "--outdir", str(root), "--output", str(root / "fresh.zip"),
+                    "--candidate-materialization-dir", str(root)]
+            verifier = workflow.sha((ROOT / "tools/kaonlt_workflow.py").read_bytes())
+            transport = dict(os.environ, KAONLT_H2_PACKET=str(packet),
+                             KAONLT_H2_ENVIRONMENT=str(root / "private-environment-canary"),
+                             KAONLT_H2_EXPECTED="0" * 64 + "." + verifier)
+            for options, environment, check in (
+                (argv, transport, "production_invocation_packet_mismatch"),
+                (argv + [str(root / "private-argument-canary")], transport,
+                 "production_invocation_arguments_invalid"),
+                (argv, {k: v for k, v in transport.items() if k != "KAONLT_H2_EXPECTED"},
+                 "production_invocation_transport_incomplete"),
+            ):
+                with self.subTest(check=check):
+                    result = subprocess.run(executable + options, env=environment, capture_output=True,
+                                            text=True, timeout=30)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                    lines = result.stderr.splitlines()
+                    self.assertEqual(lines[1:], ["Packet invocation rejected before storage admission; child not started."])
+                    self.assertTrue(lines[0].startswith("Canonical-five gate failed: " + check + ":"))
+                    self.assertNotIn("private-", result.stderr)
+                    self.assertNotIn(str(root), result.stderr)
+                    self.assertEqual(list(root.iterdir()), [packet])
+                    self.assertEqual(packet.read_bytes(), original)
 
     def test_packet_loader_checks_local_verifier_bytes_before_import(self):
         with tempfile.TemporaryDirectory() as directory:

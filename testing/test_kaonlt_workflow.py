@@ -2122,6 +2122,74 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report["child"]["state"], "unknown")
         self.assertNotIn("/private/path", out.getvalue())
 
+    def test_diagnose_pre_child_terminal_is_separate_from_every_durable_status(self):
+        environment = {"PRIVATE": str(self.base)}
+        environment_path = self.base / "pre-child-environment.json"
+        environment_path.write_bytes(w.encode(environment))
+        terminal = self.base / "pre-child-terminal.txt"
+        status = self.base / "pre-child-status.json"
+        primary = "1" * 64
+        storage = "2" * 64
+        cleanup = "3" * 64
+        message = (f"Canonical-five gate failed: production_execution_binding_mismatch:value_error:{primary}"
+                   f"; stage=f6_3_lineage_preflight; cleanup=pre_child_cleanup_failed:os_error:{cleanup}"
+                   f"; storage=owner_status_write_failed:os_error:{storage}; durable update unconfirmed\n")
+        terminal.write_text(message, encoding="utf-8")
+        native = self.native_fixture()
+        running = self.native_diagnostic_record(native, "external_symlink_preflight", status="running",
+            failure_reason=None, analysis_started=False, analysis_completed=False, analysis_returncode=None,
+            collector_source_preflight_completed=True)
+        original = self.native_diagnostic_record(native, "preflight", status="failed",
+            failure_reason="output_directory_missing", analysis_started=False, analysis_completed=False,
+            analysis_returncode=None, collector_source_preflight_completed=False)
+        command = ["--root", str(self.repo), "diagnose", "--owner", w.NATIVE_OWNER,
+                   "--environment", str(environment_path), "--terminal", "PRIVATE", terminal.name]
+        for raw, extra, classification, last_stage, first_failure in (
+            (None, [], "terminal_failure_unbound", None, None),
+            (b'{"bad":', [], "terminal_failure_unbound", None, None),
+            (w.encode(running), [], "incomplete", "external_symlink_preflight", None),
+            (w.encode(running), ["--source-commit", "0" * 40], "conflicting", "external_symlink_preflight", None),
+            (w.encode(original), [], "failed", "preflight", "output_directory_missing"),
+        ):
+            with self.subTest(classification=classification):
+                flags = list(extra)
+                if raw is not None:
+                    status.write_bytes(raw)
+                    flags.extend(("--status", "PRIVATE", status.name))
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(w.main(command + flags), 0)
+                report = json.loads(out.getvalue())
+                self.assertEqual(report["classification"], classification)
+                self.assertEqual(report["terminal_attribution"], "unestablished")
+                self.assertEqual(report["terminal_stage"], "f6_3_lineage_preflight")
+                self.assertTrue(report["terminal_durable_update_unconfirmed"])
+                self.assertEqual(report["terminal_error"], {"check": "production_execution_binding_mismatch",
+                    "kind": "value_error", "message_sha256": primary})
+                self.assertEqual(report["terminal_storage_error"]["message_sha256"], storage)
+                self.assertEqual(report["terminal_cleanup_error"]["message_sha256"], cleanup)
+                self.assertEqual(report["last_recorded_stage"], last_stage)
+                self.assertEqual(report["first_failed_check"], first_failure)
+                self.assertEqual(report["admission"], "diagnostic_only")
+                if raw is not None:
+                    self.assertEqual(status.read_bytes(), raw)
+
+        for unrelated in (
+            "Joint D owner failed: production_execution_binding_mismatch\n" + message.split("; storage=")[1],
+            message.replace(storage, "/private/untrusted-storage"),
+            message.replace("f6_3_lineage_preflight", "unrelated_stage"),
+            message.replace("; durable update unconfirmed", ""),
+            "Canonical-five gate failed: analysis_failed: child exit=7; durable update unconfirmed\n",
+        ):
+            with self.subTest(unrelated=unrelated):
+                terminal.write_text(unrelated, encoding="utf-8")
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(w.main(command), 0)
+                report = json.loads(out.getvalue())
+                self.assertNotIn("terminal_storage_error", report)
+                self.assertNotIn("terminal_stage", report)
+                self.assertIsNone(report["first_failed_check"])
+                self.assertNotIn("/private/untrusted-storage", out.getvalue())
+
     def test_diagnose_streams_large_log_and_rejects_collision_traversal_and_mutation(self):
         path = self.base / "original.log"
         chunk = b"x" * (1024 * 1024)

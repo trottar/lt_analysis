@@ -90,6 +90,40 @@ GATE_PATHS = ("src", "testing", "tools", "farm_env", "background_samples",
 CANONICAL_SETTINGS = accepted.CANONICAL_SETTINGS
 COMMAND = ["./run_Prod_Analysis.sh", "4p4", "2p74"]
 PACKET_EXECUTION_SCHEMA = "kaonlt_native_invocation/v1"
+PACKET_TRANSPORT = ("KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")
+PRE_CHILD_CHECKS = {
+    "production_invocation_transport_incomplete", "production_invocation_anchor_invalid",
+    "production_local_verifier_missing", "production_local_verifier_unavailable",
+    "production_local_verifier_changed", "production_invocation_packet_mismatch",
+    "production_invocation_packet_changed", "production_execution_binding_mismatch",
+    "production_invocation_full_mode_required", "production_invocation_effective_arguments_mismatch",
+    "production_invocation_options_mismatch", "production_invocation_argument_mismatch",
+    "production_checkout_commit_mismatch", "production_executing_owner_mismatch",
+    "production_executing_python_mismatch", "production_executing_python_environment_mismatch",
+    "production_invocation_unavailable", "production_original_status_changed",
+    "production_child_interpreter_changed", "production_child_python_environment_mismatch",
+    "production_child_import_probe_failed", "production_child_import_changed",
+    "production_child_baseline_paths_changed", "production_child_caller_paths_changed",
+    "production_child_resolver_changed", "production_child_producer_paths_changed",
+    "production_approved_volatile_root_changed", "production_input_aliases_writable_destination",
+    "production_destination_unresolvable", "production_destination_outside_volatile",
+    "production_destination_not_regular", "production_output_outside_volatile",
+    "native_original_destination_exists", "native_delivery_destination_exists",
+    "native_destination_attempt_mismatch", "native_destination_relative_path_mismatch",
+    "output_must_be_fresh_and_external", "production_materialization_hash_mismatch",
+    "production_materialization_directory_missing", "publication_review_missing",
+    "publication_changed_since_review", "publication_binding_mismatch",
+    "source_commit_requires_full_sha", "wrong_branch", "wrong_head", "source_not_observed_pushed",
+    "owner_source_not_committed", "dirty_gate_source",
+    "output_zip_already_exists", "output_directory_missing", "run_log_already_exists",
+    "candidate_materialization_directory_missing", "materialization_hash_mismatch",
+    "materialization_source_or_schema_mismatch", "materialization_source_changed",
+    "collector_profile_mismatch", "collector_source_check_failed", "collector_source_identity_invalid",
+    "canonical_five_lineage_preflight_failed", "analysis_artifact_root_mismatch", "ltsep_probe_failed",
+    "ltanapath_not_isolated", "background_simc_worksim_would_mutate",
+    "ordinary_checkout_changed", "installed_ltsep_changed",
+    "worktree_cleanup_path_invalid", "worktree_cleanup_incomplete", "worktree_parent_cleanup_incomplete",
+}
 PATH_FIELDS = ("VOLATILEPATH", "ANALYSISPATH", "HCANAPATH", "REPLAYPATH",
                "UTILPATH", "PACKAGEPATH", "OUTPATH", "ROOTPATH", "SKIMPATH",
                "REPORTPATH", "CUTPATH", "PARAMPATH", "SCRIPTPATH", "ANATYPE",
@@ -98,6 +132,28 @@ PATH_FIELDS = ("VOLATILEPATH", "ANALYSISPATH", "HCANAPATH", "REPLAYPATH",
 
 def validate_settings(settings):
     require(settings == list(CANONICAL_SETTINGS), "canonical_five_inventory_invalid")
+
+
+class CleanupFailure(ValueError):
+    def __init__(self, primary, cleanup):
+        super().__init__(str(cleanup))
+        self.primary = primary
+        self.cleanup = cleanup
+
+
+@contextmanager
+def preserve_failure_during_cleanup(cleanup):
+    """Run the existing cleanup while retaining a failure from its body."""
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            cleanup()
+        except BaseException as secondary:
+            raise CleanupFailure(primary, secondary) from secondary
+        raise
+    else:
+        cleanup()
 
 
 def verify_candidate_materialization(directory):
@@ -191,7 +247,11 @@ def stage_candidates(directory, outdir, verification, status=None):
         action = "no-op" if before == digest else "installed" if before is None else "replaced"
         if before != digest:
             temporary = None
-            try:
+            def remove_temporary():
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
+
+            with preserve_failure_during_cleanup(remove_temporary):
                 with tempfile.NamedTemporaryFile(prefix=".candidate-stage-", dir=outdir, delete=False) as handle:
                     temporary = Path(handle.name)
                     with source.open("rb") as stream: shutil.copyfileobj(stream, handle)
@@ -200,8 +260,6 @@ def stage_candidates(directory, outdir, verification, status=None):
                 require(not target.is_symlink() and (sha256(target) if target.is_file() else None) == before,
                         "candidate_target_changed_during_staging")
                 os.replace(temporary, target)
-            finally:
-                if temporary is not None and temporary.exists(): temporary.unlink()
         require(sha256(target) == digest, "candidate_installation_hash_mismatch")
         records.append({"path": str(target), "before_sha256": before, "after_sha256": digest, "action": action})
         if status is not None: status.update(candidate_installation={"passed": False, "files": list(records)})
@@ -396,19 +454,8 @@ def owned_worktree(repo, source_commit, leaf):
     parent = Path(tempfile.mkdtemp(prefix="kaonlt-e8-4-canonical-five-" + leaf + "-", dir=root.parent))
     worktree = parent / leaf
     created = parent_identity = worktree_identity = None
-    try:
-        created = identity(parent)
-        cleanup_path(repo, parent, worktree, leaf)
-        parent_identity = created
-        require(identity(parent) == parent_identity, "worktree_parent_identity_changed")
-        git(repo, "worktree", "add", "--detach", str(worktree), source_commit)
-        cleanup_path(repo, parent, worktree, leaf)
-        worktree_identity = identity(worktree)
-        require(git(worktree, "rev-parse", "HEAD") == source_commit, "worktree_head_mismatch")
-        require(git(worktree, "branch", "--show-current") == "", "worktree_not_detached")
-        require(git(worktree, "status", "--porcelain=v1", "--untracked-files=all") == "", "worktree_dirty")
-        yield worktree
-    finally:
+
+    def cleanup():
         require(identity(root) == root_identity, "worktree_repository_identity_changed")
         cleanup_path(repo, parent, worktree, leaf)
         require(created is not None and identity(parent) == created,
@@ -426,6 +473,19 @@ def owned_worktree(repo, source_commit, leaf):
             require(shutil.rmtree.avoids_symlink_attacks, "worktree_cleanup_not_symlink_safe")
             shutil.rmtree(parent)
         require(not os.path.lexists(parent), "worktree_parent_cleanup_incomplete")
+
+    with preserve_failure_during_cleanup(cleanup):
+        created = identity(parent)
+        cleanup_path(repo, parent, worktree, leaf)
+        parent_identity = created
+        require(identity(parent) == parent_identity, "worktree_parent_identity_changed")
+        git(repo, "worktree", "add", "--detach", str(worktree), source_commit)
+        cleanup_path(repo, parent, worktree, leaf)
+        worktree_identity = identity(worktree)
+        require(git(worktree, "rev-parse", "HEAD") == source_commit, "worktree_head_mismatch")
+        require(git(worktree, "branch", "--show-current") == "", "worktree_not_detached")
+        require(git(worktree, "status", "--porcelain=v1", "--untracked-files=all") == "", "worktree_dirty")
+        yield worktree
 
 
 def collector_source_preflight(repo, source_commit, profile):
@@ -761,6 +821,8 @@ class GateStatus(accepted.GateStatus):
     def __init__(self, outdir, output, source_commit, *, execution_binding=None, packet_invocation=None):
         self.path = accepted.gate_status_path(outdir, output)
         self.packet_invocation = packet_invocation
+        self.before_child = True
+        self.progress_failure = None
         now = datetime.now(timezone.utc).isoformat()
         self.record = {
             "schema_version": "e8_4_fix5_canonical_five_owner_gate_status/v1",
@@ -777,8 +839,23 @@ class GateStatus(accepted.GateStatus):
         self._persist(initial=True)
 
     def _persist(self, *, initial=False):
-        validate_packet_destinations(self.packet_invocation, {self.path: "original_status"})
+        try:
+            validate_packet_destinations(self.packet_invocation, {self.path: "original_status"})
+        except Exception as exc:
+            if initial:
+                raise PreChildFailure(exc, "admission") from exc
+            raise
         super()._persist(initial=initial)
+
+    def update(self, stage=None, **fields):
+        try:
+            super().update(stage, **fields)
+        except BaseException as exc:
+            if self.before_child:
+                # This is the attempted stage. Only the on-disk receipt can
+                # establish which checkpoint survived the write failure.
+                self.progress_failure = (exc, self.record["stage"])
+            raise
 
 
 def boundary_exception(exc):
@@ -789,6 +866,34 @@ def boundary_exception(exc):
             "runtime_error" if isinstance(exc, RuntimeError) else "exception")
     return {"kind": kind, "message_sha256": hashlib.sha256(
         str(exc).encode("utf-8", errors="surrogatepass")).hexdigest()}
+
+
+def terminal_identity(code, exc):
+    identity = boundary_exception(exc)
+    return f"{code}:{identity['kind']}:{identity['message_sha256']}"
+
+
+class PreChildFailure(ValueError):
+    """Keep the private original for the owner and render bounded terminal evidence."""
+
+    def __init__(self, cause, stage, *, code=None, cleanup=None, storage=None):
+        super().__init__(str(cause))
+        self.cause = cause
+        self.stage = stage
+        candidate = str(cause).partition(":")[0]
+        self.code = code or (candidate if candidate in PRE_CHILD_CHECKS else "pre_child_failure")
+        self.cleanup = cleanup
+        self.storage = storage
+
+    def terminal_message(self):
+        message = terminal_identity(self.code, self.cause) + "; stage=" + self.stage
+        if self.cleanup is not None:
+            message += "; cleanup=" + terminal_identity("pre_child_cleanup_failed", self.cleanup)
+        if self.storage is not None:
+            message += "; storage=" + terminal_identity("owner_status_write_failed", self.storage)
+        if self.storage is not None or self.code in {"owner_status_write_failed", "initial_status_write_failed"}:
+            message += "; durable update unconfirmed"
+        return message
 
 
 class ChildBoundary:
@@ -921,7 +1026,7 @@ def deliver_evidence(status, log_path, summary_path, output):
 
 def packet_execution(argv):
     """Load the local reviewed verifier, never code supplied in a packet."""
-    keys = ("KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")
+    keys = PACKET_TRANSPORT
     if not any(key in os.environ for key in keys):
         return None
     require(all(os.environ.get(key) for key in keys), "production_invocation_transport_incomplete")
@@ -1027,16 +1132,22 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
     repo, outdir, output = Path(repo).resolve(), Path(outdir).resolve(), Path(output).resolve()
     provenance = None
     boundary = None
-    if packet_invocation is None:
-        status = GateStatus(outdir, output, source_commit)
-    else:
+    status_options = {}
+    if packet_invocation is not None:
         require(not lineage_preflight_only, "production_invocation_full_mode_required")
         receipt, paths = verify_packet_execution(packet_invocation)
         require((repo, outdir, output, Path(candidate_materialization_dir).resolve()) == paths[1:]
                 and source_commit == receipt["commit"], "production_invocation_effective_arguments_mismatch")
         provenance = preflight(repo, source_commit)
-        status = GateStatus(outdir, output, source_commit, execution_binding=receipt,
-                            packet_invocation=packet_invocation)
+        status_options = {"execution_binding": receipt, "packet_invocation": packet_invocation}
+    try:
+        status = GateStatus(outdir, output, source_commit, **status_options)
+    except PreChildFailure:
+        raise
+    except BaseException as exc:
+        code = "initial_status_collision" if isinstance(exc, FileExistsError) else "initial_status_write_failed"
+        raise PreChildFailure(exc, "initial_status", code=code) from exc
+    if packet_invocation is not None:
         packet_invocation["admitted"] = True
     try:
         if lineage_preflight_only:
@@ -1099,6 +1210,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                 started_ns = time.time_ns()
                 status.update("analysis", analysis_started=True, analysis_worktree=identity,
                               isolation_probes=probes, external_symlink_preflight=external)
+                status.before_child = False
                 boundary = ChildBoundary(status)
                 returncode, preservation, ltsep_preservation = boundary.run(
                     worktree, log_path, env, repo, provenance, overlay_record)
@@ -1152,10 +1264,13 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                         status.update("worktree_cleanup", zip_verification_completed=True,
                                       zip_identity={"path": str(output), "sha256": sha256(output),
                                                     "bytes": output.stat().st_size})
-        try:
-            final_preservation = verify_preservation(repo, provenance)
-        finally:
+        def preserve_installed():
+            nonlocal final_ltsep_preservation
             final_ltsep_preservation = verify_ltsep_preservation(overlay_record)
+
+        final_ltsep_preservation = None
+        with preserve_failure_during_cleanup(preserve_installed):
+            final_preservation = verify_preservation(repo, provenance)
         status.update(final_ordinary_checkout_preservation=final_preservation,
                       final_installed_ltsep_preservation=final_ltsep_preservation,
                       worktree_cleanup_completed=True)
@@ -1172,21 +1287,36 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
         deliver_evidence(status, log_path, summary_path, output)
         return output
     except BaseException as exc:
+        cleanup = exc.cleanup if isinstance(exc, CleanupFailure) else None
+        primary = exc.primary if cleanup is not None else exc
         if boundary is not None and boundary.raised is not None:
             # The worktree context can raise during cleanup. Keep the earlier
             # child/check failure as the reason even when cleanup also failed.
             if exc is not boundary.raised:
-                boundary.evidence["cleanup_exception"] = boundary_exception(exc)
+                boundary.evidence["cleanup_exception"] = boundary_exception(cleanup or exc)
             if boundary.storage_error is not None:
                 raise boundary.storage_failure() from exc
             boundary.checkpoint(status="failed", failure_reason=boundary.failure)
             if boundary.storage_error is not None:
                 raise boundary.storage_failure() from exc
             raise ValueError(boundary.failure) from exc
+        if status.before_child:
+            if status.progress_failure is not None and primary is status.progress_failure[0]:
+                raise PreChildFailure(primary, status.progress_failure[1], code="owner_status_write_failed",
+                                      cleanup=cleanup) from exc
+            storage = None
+            stage = status.record["stage"]
+            try:
+                status.update(status="failed", failure_reason=str(primary))
+            except BaseException as failed:
+                storage = failed
+            raise PreChildFailure(primary, stage, cleanup=cleanup, storage=storage) from exc
+        if cleanup is not None:
+            exc = cleanup
         if not isinstance(exc, Exception):
-            raise
+            raise exc
         status.update(status="failed", failure_reason=str(exc))
-        raise
+        raise exc
 
 
 def main(argv=None):
@@ -1200,21 +1330,34 @@ def main(argv=None):
     parser.add_argument("--lineage-preflight-only", action="store_true",
                         help="run the separate five-setting lineage gate and return its receipt; no analysis")
     argv = list(sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(argv)
+    packet_requested = any(key in os.environ for key in PACKET_TRANSPORT)
+    args = None
     invocation = None
     try:
+        if packet_requested:
+            def packet_argument_error(message):
+                raise PreChildFailure(ValueError(message), "admission",
+                                      code="production_invocation_arguments_invalid")
+            parser.error = packet_argument_error
+        args = parser.parse_args(argv)
         invocation = packet_execution(argv)
         result = execute_gate(args.repo, args.outdir, args.output, args.source_commit, args.candidate_materialization_dir,
                               lineage_preflight_only=args.lineage_preflight_only,
                               **({"packet_invocation": invocation} if invocation is not None else {}))
     except Exception as exc:
-        print("Canonical-five gate failed: " + str(exc), file=sys.stderr)
-        if invocation is not None and invocation["admitted"]:
-            print("Owner gate status: original artifact-root gate status", file=sys.stderr)
-        elif invocation is not None or any(key in os.environ for key in (
-                "KAONLT_H2_PACKET", "KAONLT_H2_ENVIRONMENT", "KAONLT_H2_EXPECTED")):
+        packet_rejected = (invocation is not None or packet_requested) and not (
+            invocation is not None and invocation["admitted"])
+        if packet_rejected and not isinstance(exc, PreChildFailure):
+            exc = PreChildFailure(exc, "admission")
+        message = exc.terminal_message() if isinstance(exc, PreChildFailure) else str(exc)
+        print("Canonical-five gate failed: " + message, file=sys.stderr)
+        if isinstance(exc, PreChildFailure) and exc.stage == "initial_status":
+            print("Initial owner status publication failed; child not started.", file=sys.stderr)
+        elif packet_rejected or isinstance(exc, PreChildFailure) and exc.stage == "admission":
             print("Packet invocation rejected before storage admission; child not started.", file=sys.stderr)
-        elif accepted.gate_status_path(args.outdir, args.output).is_file():
+        elif (invocation is not None and invocation["admitted"]) or isinstance(exc, PreChildFailure):
+            print("Owner gate status: original artifact-root gate status", file=sys.stderr)
+        elif args is not None and accepted.gate_status_path(args.outdir, args.output).is_file():
             print("Owner gate status: " + str(accepted.gate_status_path(args.outdir, args.output)), file=sys.stderr)
         return 1
     print(result.as_posix())

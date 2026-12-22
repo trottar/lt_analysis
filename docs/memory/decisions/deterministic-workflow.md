@@ -29,6 +29,17 @@ leave the original artifact-root status without delivered companions.
 The separate direct owner keeps its final status outside the ZIP in the
 sibling attempt directory. Its receipt supports diagnosis only.
 
+For a failure before the child starts, supply the captured terminal output
+with `--terminal`. Include the original status if this attempt saved one.
+A rejected packet may have no status. An initial collision leaves an older
+attempt's status in place. Never attach that file to the rejected attempt.
+
+Read `terminal_error` and any cleanup or storage error separately. The
+terminal stage describes the attempted operation. The last recorded stage
+comes from the saved status, which can still say running if the failure
+update did not reach storage. Terminal evidence alone cannot establish
+attempt identity or supersede the saved record.
+
 The canonical-five owner checkpoints the child outcome before checking
 the ordinary checkout and installed resolver. An exit of zero still requires
 both checks and completion markers. An exception or interruption supplies

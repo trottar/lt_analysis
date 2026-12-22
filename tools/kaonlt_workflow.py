@@ -2094,6 +2094,34 @@ DIAGNOSTIC_CHECKS = {
     "companion_destination_exists", "companion_copy_identity_mismatch",
     "analysis_child_exception", "analysis_child_interrupted", "owner_status_write_failed",
     "ordinary_checkout_preservation_failed", "installed_ltsep_preservation_failed",
+    "pre_child_failure", "pre_child_cleanup_failed",
+    "initial_status_write_failed", "initial_status_collision",
+    "production_invocation_arguments_invalid",
+    "production_invocation_transport_incomplete", "production_invocation_anchor_invalid",
+    "production_local_verifier_missing", "production_local_verifier_unavailable",
+    "production_local_verifier_changed", "production_invocation_packet_mismatch",
+    "production_invocation_packet_changed", "production_execution_binding_mismatch",
+    "production_invocation_full_mode_required", "production_invocation_effective_arguments_mismatch",
+    "production_invocation_options_mismatch", "production_invocation_argument_mismatch",
+    "production_checkout_commit_mismatch", "production_executing_owner_mismatch",
+    "production_executing_python_mismatch", "production_executing_python_environment_mismatch",
+    "production_invocation_unavailable", "production_original_status_changed",
+    "production_child_interpreter_changed", "production_child_python_environment_mismatch",
+    "production_child_import_probe_failed", "production_child_import_changed",
+    "production_child_baseline_paths_changed", "production_child_caller_paths_changed",
+    "production_child_resolver_changed", "production_child_producer_paths_changed",
+    "production_approved_volatile_root_changed", "production_input_aliases_writable_destination",
+    "production_destination_unresolvable", "production_destination_outside_volatile",
+    "production_destination_not_regular", "production_output_outside_volatile",
+    "native_original_destination_exists", "native_delivery_destination_exists",
+    "native_destination_attempt_mismatch", "native_destination_relative_path_mismatch",
+    "production_materialization_hash_mismatch", "production_materialization_directory_missing",
+    "publication_review_missing", "publication_changed_since_review", "publication_binding_mismatch",
+    "source_commit_requires_full_sha", "wrong_branch", "wrong_head", "source_not_observed_pushed",
+    "owner_source_not_committed", "dirty_gate_source",
+    "candidate_materialization_directory_missing", "materialization_hash_mismatch",
+    "materialization_source_changed", "collector_profile_mismatch", "collector_source_identity_invalid",
+    "ltanapath_not_isolated", "background_simc_worksim_would_mutate",
 } | COMPLETION_FAILURES
 TERMINAL_PREFIX = {NATIVE_OWNER: "Canonical-five gate failed: ",
                    DIRECT_OWNER: "Joint D owner failed: "}
@@ -2108,6 +2136,44 @@ def diagnostic_error(message):
         code = message.partition(":")[2].split(":", 1)[0].strip()
     return {"check": code if code in DIAGNOSTIC_CHECKS else None,
             "message_sha256": sha(message.encode("utf-8", errors="surrogatepass"))}
+
+
+TERMINAL_EXCEPTION = r"(?:os_error|value_error|runtime_error|exception|interruption):[0-9a-f]{64}"
+PRE_CHILD_TERMINAL = re.compile(
+    r"(?P<primary>[a-z][a-z_0-9]{0,79}:" + TERMINAL_EXCEPTION
+    + r"); stage=(?P<stage>[a-z_0-9]{1,40})"
+    + r"(?:; cleanup=(?P<cleanup>pre_child_cleanup_failed:" + TERMINAL_EXCEPTION + r"))?"
+    + r"(?:; storage=(?P<storage>owner_status_write_failed:" + TERMINAL_EXCEPTION + r"))?"
+    + r"(?P<unconfirmed>; durable update unconfirmed)?"
+)
+PRE_CHILD_TERMINAL_STAGES = (*NATIVE_DIAGNOSTIC_STAGES[:NATIVE_DIAGNOSTIC_STAGES.index("analysis") + 1],
+                             "worktree_cleanup", "success",
+                             "admission", "initial_status")
+
+
+def native_terminal_failure(message):
+    """Read one self-contained terminal report without attributing it to a status."""
+    match = PRE_CHILD_TERMINAL.fullmatch(message)
+    if match is None or match["stage"] not in PRE_CHILD_TERMINAL_STAGES:
+        return None
+
+    def identity(value):
+        if value is None:
+            return None
+        check, kind, digest = value.split(":")
+        return {"check": check if check in DIAGNOSTIC_CHECKS else None,
+                "kind": kind, "message_sha256": digest}
+
+    primary = identity(match["primary"])
+    unconfirmed = match["storage"] is not None or primary["check"] in {
+        "initial_status_write_failed", "owner_status_write_failed"}
+    if unconfirmed != bool(match["unconfirmed"]):
+        return None
+    return {"terminal_error": primary, "terminal_stage": match["stage"],
+            "terminal_cleanup_error": identity(match["cleanup"]),
+            "terminal_storage_error": identity(match["storage"]),
+            "terminal_durable_update_unconfirmed": unconfirmed,
+            "terminal_attribution": "unestablished"}
 
 
 def native_diagnostic(status):
@@ -2372,7 +2438,9 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
         prefix = TERMINAL_PREFIX[owner]
         for line in terminal.decode("utf-8", errors="replace").splitlines():
             if line.startswith(prefix):
-                report["terminal_error"] = diagnostic_error(line[len(prefix):])
+                message = line[len(prefix):]
+                parsed = native_terminal_failure(message) if owner == NATIVE_OWNER else None
+                report.update(parsed if parsed is not None else {"terminal_error": diagnostic_error(message)})
                 break
     status = None
     if captured.get("status") is not None:
