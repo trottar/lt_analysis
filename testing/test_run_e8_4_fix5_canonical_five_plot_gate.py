@@ -1,6 +1,7 @@
 """Synthetic isolated-runtime gate checks: no farm, ROOT or real launcher."""
 from contextlib import contextmanager, ExitStack, redirect_stdout, redirect_stderr
 from copy import deepcopy
+import hashlib
 import io
 import json
 import os
@@ -2345,6 +2346,82 @@ class OwnerTests(unittest.TestCase):
                                ("Low Epsilon Completed!\nHigh Epsilon Completed!", 1)):
                 log.write_text(text)
                 with self.assertRaises(ValueError): owner.verify_completion(log, code)
+
+    def test_r1_completion_and_delivery_use_bounded_binary_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log, summary, output = (root / name for name in ("analysis.log", "summary.json", "return.zip"))
+            delivered = root / "return.log"
+            summary.write_bytes(b"{}\n")
+            low, high, debug = owner.COMPLETION_MARKERS
+            chunk = 1024 * 1024
+            raw = b"\xff" * (chunk - 4) + low
+            raw += b"\x80" * (2 * chunk - len(raw) - 2) + high
+            log.write_bytes(raw)
+            open_path, hash_file = Path.open, owner.sha256
+            requests = []
+
+            @contextmanager
+            def bounded_path(path, *args, **kwargs):
+                with open_path(path, *args, **kwargs) as stream:
+                    if path in (log, delivered) and args and "r" in args[0]:
+                        self.assertEqual(args[0], "rb")
+                        read = stream.read
+
+                        def bounded(size=-1):
+                            self.assertTrue(0 < size <= chunk)
+                            requests.append(size)
+                            return read(size)
+
+                        stream.read = bounded
+                    yield stream
+
+            def non_log_hash(path):
+                self.assertNotIn(path, (log, delivered))
+                return hash_file(path)
+
+            status = Mock(path=root / "status.json")
+            status.path.write_bytes(b"original status\n")
+            with patch.object(Path, "open", bounded_path), patch.object(owner, "sha256", non_log_hash):
+                completed = owner.verify_completion(log, 0)
+                self.assertEqual(completed[0], {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
+                owner.deliver_evidence(status, log, summary, output, completed)
+                raw += b"A" * (3 * chunk - len(raw) - 1) + debug
+                log.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, "debug_analysis_not_canonical_five"):
+                    owner.verify_completion(log, 0)
+                log.unlink()
+                with self.assertRaisesRegex(ValueError, "analysis_failed"):
+                    owner.verify_completion(log, 17)
+            self.assertEqual(max(requests), chunk)
+            self.assertEqual(delivered.stat().st_size, completed[0]["bytes"])
+
+    def test_r1_delivery_rejects_replacement_and_mutation_without_success_status(self):
+        for defect in ("replacement", "mutation"):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                log, summary, output = (root / name for name in ("analysis.log", "summary.json", "return.zip"))
+                raw = b"\n".join(owner.COMPLETION_MARKERS[:2])
+                log.write_bytes(raw)
+                summary.write_bytes(b"{}\n")
+                completed = owner.verify_completion(log, 0)
+                status = Mock(path=root / "status.json")
+                copy = owner.copy_companion
+                if defect == "replacement":
+                    replacement = root / "replacement"
+                    replacement.write_bytes(raw)
+                    replacement.replace(log)
+
+                def mutate(source, destination):
+                    copy(source, destination)
+                    if source == log:
+                        source.write_bytes(raw + b"modified")
+
+                with patch.object(owner, "copy_companion", mutate), \
+                     self.assertRaisesRegex(ValueError, "analysis_log_changed"):
+                    owner.deliver_evidence(status, log, summary, output, completed)
+                self.assertFalse((root / "return-gate-status.json").exists())
+                self.assertFalse(any(call.args == ("complete",) for call in status.update.call_args_list))
 
     def test_main_stdout_is_only_zip_on_success(self):
         for failure in (False, True):

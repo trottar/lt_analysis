@@ -1,0 +1,32 @@
+# R1 | Stream the exact native analysis log through return and replay
+
+Work decision, 22 December 2026. First return correction after E4. Recommended Codex GPT-6.2 High. Codex implements only when launched by the researcher. Work owns independent review and documentation reconciliation. Only the researcher commits, pushes and runs the farm.
+
+## Opening and scope
+
+Verify local test, origin/test and published test at ef2341be18d62a74689788e8317b7d047e8af000. E4 is SOURCE REVIEWED. Work matched the seven published blobs and modes. Before adding this contract Work observed no tracked or staged edits and 66 untracked entries. Disable Git optional writes and diff.autoRefreshIndex before the first Git observation and in subprocesses. Preserve all pending files, nested checkouts, raw index, refs and this contract. Read AGENTS and startup core in order, applicable CURRENT references, MAINTENANCE, CODEX, COMMUNICATION, TOOLS and decisions/deterministic-workflow. Stop on material conflict.
+
+Only edit the following files. Limit owner changes to bounded handling of the completed native analysis log. Keep shared imported owners unchanged.
+
+- tools/kaonlt_workflow.py 08caca6b70c31d4139d3210252118eac11a99949
+- testing/test_kaonlt_workflow.py 1f154a8d2849b984b3b2e106b51990a92e4ec32c
+- testing/run_e8_4_fix5_canonical_five_plot_gate.py c1d26f4b3cd38668186bd5f113e4a4456023d4d8
+- testing/test_run_e8_4_fix5_canonical_five_plot_gate.py be4c15fc1a46d81344a52010f3c278ee9c775682
+
+## Reproduce before editing
+
+Use disposable WorkflowTests.native_fixture(bound=True), a fully reviewed and synchronized synthetic production packet, mocked publication and matching child-verified execution receipt. Include both exact completion strings. Regenerate all dependent log, summary, companion, native manifest and ZIP identities before submitting. Work saw verify_completion accept exit 0 at both sizes. Exactly 33,554,432 bytes passed ingest_result and packet_read with owner_success true. At 33,554,433 bytes ingestion stopped with native_companion_too_large:analysis.log and no output. Separately archive_write with just the exact member native/result/analysis.log stopped during temporary archive verification at metadata_member_too_large:native/result/analysis.log. Trace native retrieval and independent review replay as well. Earlier audit log sizes motivate testing up to roughly 400 MiB. Those records use other schemas and confer no native success credit.
+
+## Required behavior
+
+1. Treat only native/result/analysis.log as a streamed binary companion. Preserve its exact name, role, original bytes and digests. Reuse stable file, archive payload, streaming digest and member identity mechanisms as appropriate. Avoid a blanket size increase. Keep current metadata caps for status, summary, review evidence, source and all other metadata. Preserve operation-specific inventory enforcement. No prefix match, arbitrary new role or conversion to generic retrieval.
+2. Cover ingestion, native retrieval, archive write and self-check, independent read and verification, review binding, recording and repackaging. Validate byte count and digest against both original companion identity and run summary wherever applicable. No truncation, decoding for transport, regenerated log, reserialization of original status or weakening of producer, cohort, execution receipt or historical replay gates. Keep missing evidence, conflicting evidence, explicit permission failures and existing diagnostic streaming behavior distinct. No new success or scientific admission.
+3. Keep reads of completed logs bounded throughout those routes. The canonical owner currently uses read_text in verify_completion and an imported whole-file SHA helper for summary and delivery. Use bounded scanning and hashing for this log only. Preserve return-code precedence, both exact low/high markers and the debug exclusion anywhere in the file, including across chunks, invalid UTF-8 and long lines. Preserve original and delivered log consistency and fail closed on mutation. Keep live child invocation, stdout/stderr handling, owner stages, other file hashes and existing evidence schema unchanged.
+4. Detect replacements or mutations between observation, validation and copying. Preserve exact-file confinement, archive integrity checks, fresh publication, temporary cleanup, non-overwrite and rejection of malformed, duplicate or unexpected entries. Keep ordinary small-log and genuine historical v1 evidence readable. Preserve E1-E4 and H1-H5. No farm command, external data, packages, science, launcher/debug changes, other owner edits, memory edits or production execution.
+
+## Acceptance and return
+
+- Exercise actual CLI and Python paths with safe fixtures. Include small, exact limit and limit plus one, and a representative larger streamed log. Use a one-off bounded-memory stress check near 400 MiB if feasible, keeping routine tests economical. Prove bounded reads with tripwires for whole-member and unbounded reads and record observed sizes. Verify identical member digest and count after ingestion, native retrieval, independent replay and review round trip. Exercise successful E1 and historical controls.
+- Exercise markers split at boundaries, missing markers, debug marker late, nonzero child, wrong length or digest, conflicting summary or status, mutation during copy, replacement, corrupt archive, oversized metadata, similarly named members, occupied output and permission denial. Verify no accepted result on failure, no damage to originals and no leaked final output. Use safe disposable roots with no real launcher.
+- Run full workflow and canonical owner suites and applicable shared regressions with Python -B. Compare failures to untouched HEAD under matching conditions. Report skips, unavailable dependencies, memory and disk limits, git diff --check with refresh disabled, tools/update_memory_manifest.py --check, tools/check_memory_health.py --root ., core byte counts, warnings, refs, raw index and inventory comparisons.
+- Return one verified actual-diff packet outside the checkout including unchanged contract under new_files, complete tracked diff, exact pre/post images, source binding, privacy checks, small reproduction and test receipts, digest and resource evidence and remaining limits. Exclude bulk synthetic logs. Stop at Work review. If a frozen dependency blocks completion report BLOCKED with the first failed invariant.

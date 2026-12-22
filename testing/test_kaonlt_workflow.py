@@ -2480,7 +2480,8 @@ class WorkflowTests(unittest.TestCase):
         for member, original in (("owner-status.json", "returned-gate-status.json"),
                                  ("run-summary.json", "returned-run-summary.json"),
                                  ("analysis.log", "returned.log")):
-            self.assertEqual(members["native/result/" + member], originals[original])
+            raw = members["native/result/" + member]
+            self.assertEqual(w.member_identity(raw), w.member_identity(originals[original]))
         result = w.decode(members["result.json"])
         self.assertEqual(result["collector_commit"], self.head)
         self.assertEqual(result["native_provenance"]["producer_commit"], producer)
@@ -2585,6 +2586,193 @@ class WorkflowTests(unittest.TestCase):
                     with self.assertRaisesRegex(w.Blocked, reason):
                         w.retrieve(self.repo, packet, native["environment"], rejected)
                     self.assertFalse(rejected.exists())
+
+    def native_log_round_trip(self, sizes):
+        native = self.native_fixture(bound=True)
+        packet = self.ready(native["request"], self.production_environment())
+        members, _, source = w.packet_read(packet)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(members["publication.json"]), child_verified=True)
+        status = self.write_native(native)
+        private = self.base / "environment.json"
+        private.write_bytes(w.encode(native["environment"]))
+        status_path = self.base / "returned-gate-status.json"
+        log_path = self.base / "returned.log"
+        member = w.NATIVE_LOG_MEMBER
+        open_path, read_member, read_zip_stream = (
+            Path.open, zipfile.ZipFile.read, zipfile.ZipExtFile.read)
+        observed = {"file": 0, "archive": 0}
+
+        def check_size(kind, size):
+            self.assertGreater(size, 0, "unbounded native log read")
+            self.assertLessEqual(size, 1024 * 1024)
+            observed[kind] = max(size, observed[kind])
+
+        @contextmanager
+        def bounded_path(path, *args, **kwargs):
+            with open_path(path, *args, **kwargs) as stream:
+                if path == log_path and args == ("rb",):
+                    read = stream.read
+
+                    def bounded(size=-1):
+                        check_size("file", size)
+                        return read(size)
+
+                    stream.read = bounded
+                yield stream
+
+        def no_whole_member(archive, name, *args, **kwargs):
+            self.assertNotEqual(getattr(name, "filename", name), member)
+            return read_member(archive, name, *args, **kwargs)
+
+        def bounded_zip_stream(stream, size=-1):
+            if stream.name == member:
+                check_size("archive", size)
+            return read_zip_stream(stream, size)
+
+        checks = []
+        for size in sizes:
+            with self.subTest(size=size):
+                # Generate the completed log separately from the small native ZIP.
+                markers = b"Low Epsilon Completed!\nHigh Epsilon Completed!\n"
+                with log_path.open("wb") as stream:
+                    stream.write(markers)
+                    stream.truncate(size)
+                with log_path.open("rb") as stream:
+                    digest, count = w.digest_stream(stream)
+                expected = {"sha256": digest, "bytes": size}
+                self.assertEqual(count, size)
+                native["summary"]["log_sha256"] = digest
+                native["status"]["companion_evidence"]["log"].update(expected)
+                self.refresh_native_inventory(native)
+                status = self.write_native(native)
+                with log_path.open("wb") as stream:
+                    stream.write(markers)
+                    stream.truncate(size)
+                raw_status = (json.dumps(status, indent=2) + "\n").encode()
+                status_path.write_bytes(raw_status)
+                request = copy.deepcopy(native["request"])
+                del request["production"]
+                request.update(operation="retrieval", expected_outputs=[], retrieval_evidence={
+                    "configuration_sha256": native["request"]["production"]["native"]["configuration_sha256"]},
+                    inputs=[{"role": "BUNDLE_ROOT", "path": "returned.zip", "sha256": None,
+                             "producer": self.head, "cohort": w.sha(w.encode(status["zip_identity"]))}])
+                retrieval = self.ready(request)
+                ingested, retrieved = self.out(), self.out()
+                with patch.object(Path, "open", bounded_path), \
+                     patch.object(zipfile.ZipFile, "read", no_whole_member), \
+                     patch.object(zipfile.ZipExtFile, "read", bounded_zip_stream), \
+                     self.remote(), redirect_stdout(io.StringIO()):
+                    self.assertEqual(w.main(["--root", str(self.repo), "result", "--packet", str(packet),
+                        "--owner-status", str(status_path), "--environment", str(private),
+                        "--output", str(ingested)]), 0)
+                    self.assertEqual(w.main(["--root", str(self.repo), "retrieve-bound",
+                        "--packet", str(retrieval), "--packet-sha256", w.packet_transport_digest(retrieval),
+                        "--environment", str(private), "--output", str(retrieved)]), 0)
+                    for returned in (ingested, retrieved):
+                        self.assertEqual(w.main(["verify", "--packet", str(returned)]), 0)
+                        reviewed = self.out()
+                        w.record(returned, "evidence_review", self.receipt(returned, "evidence_review"), reviewed)
+                        for path in (returned, reviewed):
+                            replay, _, _ = w.packet_read(path)
+                            self.assertTrue(w.decode(replay["result.json"])["owner_success"])
+                            self.assertEqual(replay["native/result/owner-status.json"], raw_status)
+                            self.assertEqual(w.member_identity(replay[member]), expected)
+                checks.append(expected)
+                self.assertEqual(status_path.read_bytes(), raw_status)
+        self.assertEqual(observed, {"file": 1024 * 1024, "archive": 1024 * 1024})
+        return {"identities": checks, "maximum_read_request": observed}
+
+    def test_r1_native_log_ingest_retrieve_verify_and_review(self):
+        self.native_log_round_trip((128, 32 * 1024 * 1024, 32 * 1024 * 1024 + 1))
+
+    def test_r1_only_exact_native_log_streams(self):
+        log = self.base / "large"
+        with log.open("wb") as stream:
+            stream.truncate(32 * 1024 * 1024 + 1)
+        payload = w.stable_payload(self.base, log.name)
+        for name in ("native/result/analysis.log.bak", "native/result/analysis.log/extra",
+                     "native/result/owner-status.json", "native/result/run-summary.json",
+                     "evidence/evidence_review/analysis.log", "native/source/analysis.log"):
+            with self.subTest(name=name):
+                output = self.out()
+                with self.assertRaisesRegex(w.Blocked, "metadata_member_too_large"):
+                    w.archive_write(output, {name: payload})
+                self.assertFalse(output.exists())
+        packet = self.prepare()
+        members, _, _ = w.packet_read(packet)
+        output = self.out()
+        w.archive_write(output, {**members, w.NATIVE_LOG_MEMBER: payload})
+        with self.assertRaisesRegex(w.Blocked, "packet_member_set_mismatch"):
+            w.packet_read(output)
+        self.assertFalse(list(self.base.glob(".kaonlt-workflow-*")))
+
+    def test_r1_native_log_failure_never_publishes(self):
+        native = self.native_fixture(bound=True)
+        packet = self.ready(native["request"], self.production_environment())
+        members, _, source = w.packet_read(packet)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(members["publication.json"]), child_verified=True)
+        log = self.base / "returned.log"
+        original_open, pack, digest_stream = Path.open, w.archive_write, w.digest_stream
+        for case, reason in (("length", "native_identity_mismatch:companion_log"),
+                             ("digest", "native_identity_mismatch:companion_log"),
+                             ("summary", "native_summary_log_mismatch"),
+                             ("status", "native_delivered_status_conflict"),
+                             ("replacement", "input_changed_before_packaging"),
+                             ("mutation", "input_changed_during_packaging"),
+                             ("permission", "denied log"),
+                             ("occupied", "output_exists")):
+            with self.subTest(case=case), ExitStack() as stack:
+                fixture = copy.deepcopy(native)
+                output = self.out()
+                if case == "length":
+                    fixture["status"]["companion_evidence"]["log"]["bytes"] += 1
+                elif case == "digest":
+                    fixture["status"]["companion_evidence"]["log"]["sha256"] = "0" * 64
+                elif case == "summary":
+                    fixture["summary"]["log_sha256"] = "0" * 64
+                    self.refresh_native_inventory(fixture)
+                status = self.write_native(fixture)
+                bundle_digest = w.sha((self.base / "returned.zip").read_bytes())
+                if case == "status":
+                    original = w.encode(status)
+                    (self.base / "returned-gate-status.json").write_bytes(b" " + original)
+                if case == "occupied":
+                    output.write_bytes(b"existing output")
+
+                def replace(destination, selected):
+                    replacement = self.base / "replacement.log"
+                    replacement.write_bytes(fixture["log"])
+                    replacement.replace(log)
+                    return pack(destination, selected)
+
+                def mutate(stream, destination=None):
+                    value = digest_stream(stream, destination)
+                    if destination is not None and stream.name == str(log):
+                        with original_open(log, "ab") as changed:
+                            changed.write(b"changed during copy")
+                    return value
+
+                def denied(path, *args, **kwargs):
+                    if path == log:
+                        raise PermissionError("denied log")
+                    return original_open(path, *args, **kwargs)
+
+                if case == "replacement":
+                    stack.enter_context(patch.object(w, "archive_write", replace))
+                if case == "mutation":
+                    stack.enter_context(patch.object(w, "digest_stream", mutate))
+                if case == "permission":
+                    stack.enter_context(patch.object(Path, "open", denied))
+                with self.assertRaisesRegex(PermissionError if case == "permission" else w.Blocked, reason):
+                    w.ingest_result(packet, status, fixture["environment"], output, w.encode(status))
+                self.assertFalse(list(self.base.glob(".kaonlt-workflow-*")))
+                if case == "occupied":
+                    self.assertEqual(output.read_bytes(), b"existing output")
+                else:
+                    self.assertFalse(output.exists())
+                self.assertEqual(w.sha((self.base / "returned.zip").read_bytes()), bundle_digest)
 
     def test_native_substitution_after_validation_and_interrupted_publication(self):
         native = self.native_fixture()
@@ -2723,7 +2911,7 @@ class WorkflowTests(unittest.TestCase):
         digest_stream = w.digest_stream
         def changed(stream, destination=None):
             result = digest_stream(stream, destination)
-            if destination is not None and type(destination).__name__ == "_ZipWriteFile":
+            if destination is not None and stream.name == str(self.base / "returned.zip"):
                 with (self.base / "returned.zip").open("ab") as file:
                     file.write(b"mutation during payload copy")
             return result

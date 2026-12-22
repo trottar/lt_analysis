@@ -59,9 +59,14 @@ original identity differs from an omitted delivery. Contradictory timelines
 cannot establish the first failure. Diagnosis grants no review or admission.
 A direct owner's original status may follow another schema. Determine
 compatibility before commissioning a run under [COMMUNICATION](../COMMUNICATION.md).
-Keep independent direct evidence in its original schema. The native companion
-reader and packet metadata reader each impose a 32 MiB limit affecting logs.
-Verify size and transfer scope before relying on that path.
+Keep independent direct evidence in its original schema. The canonical-five
+owner scans the completed analysis log in bounded reads and binds its
+original bytes to the run summary and delivery receipt. Keep the whole log
+unchanged, including line endings. Ingestion, native retrieval, replay and
+evidence review stream the exact `native/result/analysis.log` member and
+verify its byte count and SHA-256. The 32 MiB metadata limit still applies
+to the status, run summary and other metadata. Verify available disk space
+and transfer scope before packaging large logs.
 
 Unsupported owners and incomplete evidence still stop admission. In particular,
 the E.8.2 baseline-five owner never records the final ZIP's original SHA-256 and

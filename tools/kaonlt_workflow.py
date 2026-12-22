@@ -128,6 +128,7 @@ NATIVE_CHECKS = {"required_analysis_commit_ancestor", "committed_files_after_req
 NATIVE_SUCCESS_FLAGS = ("analysis_started", "analysis_completed", "artifact_verification_completed",
                         "collector_source_preflight_completed", "collection_completed",
                         "zip_verification_completed", "worktree_cleanup_completed")
+NATIVE_LOG_MEMBER = "native/result/analysis.log"
 
 
 def file_signature(info):
@@ -148,25 +149,49 @@ def digest_stream(stream, destination=None):
 
 
 class FilePayload:
-    def __init__(self, path, digest, size, signature):
+    def __init__(self, path, digest, size, signature, *, log_location=None):
         self.path, self.digest, self.size, self.signature = path, digest, size, signature
+        self.log_location = log_location
+
+    def observe_path(self):
+        if self.log_location is None:
+            return file_signature(self.path.stat())
+        root, name, resolved = self.log_location
+        require(contained(root, name).resolve(strict=True) == resolved,
+                "input_replaced_during_packaging")
+        return native_log_signature(resolved.stat())
+
+    def stream_signature(self, stream):
+        info = os.fstat(stream.fileno())
+        return native_log_signature(info) if self.log_location else file_signature(info)
 
     @contextmanager
     def open(self):
-        require(file_signature(self.path.stat()) == self.signature, "input_changed_before_packaging")
+        require(self.observe_path() == self.signature, "input_changed_before_packaging")
         with self.path.open("rb") as stream:
-            before = file_signature(os.fstat(stream.fileno()))
+            before = self.stream_signature(stream)
+            if self.log_location is not None:
+                require(self.observe_path() == self.signature
+                        and (os.name == "nt" or before == self.signature),
+                        "input_changed_before_packaging")
             yield stream
-            require(file_signature(os.fstat(stream.fileno())) == before,
-                    "input_changed_during_packaging")
-        require(file_signature(self.path.stat()) == self.signature, "input_replaced_during_packaging")
+            require(self.stream_signature(stream) == before, "input_changed_during_packaging")
+        require(self.observe_path() == self.signature, "input_replaced_during_packaging")
+
+
+def native_log_signature(info):
+    return (*file_signature(info), info.st_ctime_ns)
 
 
 class ArchivePayload:
     def __init__(self, archive, name, digest, size):
         self.archive, self.name, self.digest, self.size = archive, name, digest, size
         self.signature = (None if archive is None or isinstance(archive, bytes)
-                          else file_signature(Path(archive).stat()))
+                          else self.observe_archive())
+
+    def observe_archive(self):
+        info = Path(self.archive).stat()
+        return native_log_signature(info) if self.name == NATIVE_LOG_MEMBER else file_signature(info)
 
     @contextmanager
     def open(self):
@@ -174,10 +199,10 @@ class ArchivePayload:
             with zipfile.ZipFile(BytesIO(self.archive)) as archive, archive.open(self.name) as stream:
                 yield stream
             return
-        require(file_signature(Path(self.archive).stat()) == self.signature, "packet_changed_before_copy")
+        require(self.observe_archive() == self.signature, "packet_changed_before_copy")
         with zipfile.ZipFile(self.archive) as archive, archive.open(self.name) as stream:
             yield stream
-        require(file_signature(Path(self.archive).stat()) == self.signature, "packet_changed_during_copy")
+        require(self.observe_archive() == self.signature, "packet_changed_during_copy")
 
 
 def member_identity(value):
@@ -493,7 +518,9 @@ def archive_write(output, members):
 
 def archive_read(path):
     try:
-        archive = BytesIO(path) if isinstance(path, bytes) else path
+        in_memory = isinstance(path, bytes)
+        archive = BytesIO(path) if in_memory else Path(path)
+        before = None if in_memory else native_log_signature(archive.stat())
         with zipfile.ZipFile(archive) as z:
             names = z.namelist()
             require(len(names) == len(set(names)), "archive_duplicate_member")
@@ -514,7 +541,7 @@ def archive_read(path):
                         "archive_identity_schema")
                 require(type(identity["bytes"]) is int and identity["bytes"] >= 0
                         and HEX64.fullmatch(str(identity["sha256"])), "archive_identity_types")
-                if name.startswith("payload/"):
+                if name.startswith("payload/") or name == NATIVE_LOG_MEMBER:
                     with z.open(name) as stream:
                         digest, size = digest_stream(stream)
                     members[name] = ArchivePayload(path if isinstance(path, bytes) else Path(path),
@@ -527,6 +554,9 @@ def archive_read(path):
                     members[name] = raw
                 require(size == identity["bytes"] and digest == identity["sha256"],
                         "archive_checksum_mismatch:" + name)
+            if NATIVE_LOG_MEMBER in members and not in_memory:
+                log = members[NATIVE_LOG_MEMBER]
+                require(log.signature == before == log.observe_archive(), "packet_changed_during_read")
             return members
     except (OSError, zipfile.BadZipFile, KeyError, RuntimeError) as exc:
         raise Blocked("archive_unreadable") from exc
@@ -1324,7 +1354,8 @@ def validate_native(members, request, source):
             "native_identity_missing:companion_inventory")
     for key, filename in (("log", "analysis.log"), ("run_summary", "run-summary.json")):
         raw = members.get("native/result/" + filename)
-        require(isinstance(raw, bytes), "native_companion_missing:" + key)
+        require(isinstance(raw, (FilePayload, ArchivePayload) if key == "log" else bytes),
+                "native_companion_missing:" + key)
         native_identity(raw, companion.get(key), "companion_" + key)
         suffix = ".log" if key == "log" else "-run-summary.json"
         require(companion[key].get("path") == original_path[:-4] + suffix,
@@ -1341,7 +1372,7 @@ def validate_native(members, request, source):
             ["./run_Prod_Analysis.sh", "4p4", "2p74"] and p["mode"] == "full",
             "native_analysis_invocation_mismatch")
     require(type(summary.get("analysis_returncode")) is int and summary["analysis_returncode"] == 0
-            and summary.get("log_sha256") == sha(members["native/result/analysis.log"]),
+            and summary.get("log_sha256") == member_identity(members[NATIVE_LOG_MEMBER])["sha256"],
             "native_summary_log_mismatch")
     if has_child_boundary:
         for field in ("ordinary_checkout_preservation", "installed_ltsep_preservation"):
@@ -1927,22 +1958,25 @@ def environment_read(path):
     return env
 
 
-def stable_payload(root, name):
+def stable_payload(root, name, *, native_log=False):
     root = Path(root).resolve(strict=True)
     path = contained(root, name)
     resolved = path.resolve(strict=True)
     require(resolved.is_relative_to(root), "file_missing_or_outside_role:" + name)
-    path_before = file_signature(resolved.stat())
+    signature = native_log_signature if native_log else file_signature
+    path_before = signature(resolved.stat())
     with resolved.open("rb") as stream:
         before = os.fstat(stream.fileno())
         digest, size = digest_stream(stream)
         after = os.fstat(stream.fileno())
     # Windows fstat and stat may expose different inode representations.
-    require(file_signature(before) == file_signature(after)
-            and path_before == file_signature(resolved.stat()) and size == before.st_size
+    require(signature(before) == signature(after)
+            and (not native_log or os.name == "nt" or signature(before) == path_before)
+            and path_before == signature(resolved.stat()) and size == before.st_size
             and contained(root, name).resolve(strict=True) == resolved,
             "input_changed_during_collection:" + name)
-    return FilePayload(path, digest, size, path_before)
+    return FilePayload(resolved if native_log else path, digest, size, path_before,
+                       log_location=(root, name, resolved) if native_log else None)
 
 
 def collect_files(request, environment):
@@ -2028,6 +2062,9 @@ def read_native_evidence(original, role_root, raw_status=None):
                          ("-gate-status.json", "owner-status.json")):
         candidate = original.with_name(original.stem + suffix)
         relative_name = candidate.relative_to(root).as_posix()
+        if name == "analysis.log":
+            result[NATIVE_LOG_MEMBER] = stable_payload(root, relative_name, native_log=True)
+            continue
         path = contained(root, relative_name)
         require(path.stat().st_size <= 32 * 1024 * 1024, "native_companion_too_large:" + name)
         with path.open("rb") as stream:

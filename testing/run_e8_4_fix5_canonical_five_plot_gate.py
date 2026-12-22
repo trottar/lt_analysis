@@ -1156,12 +1156,50 @@ def run_analysis(worktree, log_path, env=None):
         return process.wait()
 
 
+COMPLETION_MARKERS = (b"Low Epsilon Completed!", b"High Epsilon Completed!",
+                      b"Left / lowe debug analysis completed.")
+
+
+def analysis_log_signature(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def analysis_log_state(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode), "analysis_log_not_regular")
+    return analysis_log_signature(info)
+
+
+def inspect_analysis_log(path, markers=()):
+    """Hash the original bytes and optionally search for ASCII completion markers."""
+    signature = analysis_log_state(path)
+    digest, size = hashlib.sha256(), 0
+    overlap = max(map(len, markers), default=1) - 1
+    tail, found = b"", set()
+    with path.open("rb") as stream:
+        opened = analysis_log_signature(os.fstat(stream.fileno()))
+        require(analysis_log_state(path) == signature
+                and (os.name == "nt" or opened == signature), "analysis_log_changed")
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+            if overlap:
+                window = tail + chunk
+                found.update(marker for marker in markers if marker in window)
+                tail = window[-overlap:]
+        require(analysis_log_signature(os.fstat(stream.fileno())) == opened, "analysis_log_changed")
+    require(analysis_log_state(path) == signature and size == signature[2], "analysis_log_changed")
+    return {"sha256": digest.hexdigest(), "bytes": size}, signature, found
+
+
 def verify_completion(log_path, returncode):
     require(returncode == 0, "analysis_failed")
-    text = log_path.read_text(encoding="utf-8", errors="replace")
-    require("Low Epsilon Completed!" in text and "High Epsilon Completed!" in text,
+    identity, signature, found = inspect_analysis_log(log_path, COMPLETION_MARKERS)
+    low, high, debug = COMPLETION_MARKERS
+    require(low in found and high in found,
             "full_analysis_completion_missing")
-    require("Left / lowe debug analysis completed." not in text, "debug_analysis_not_canonical_five")
+    require(debug not in found, "debug_analysis_not_canonical_five")
+    return identity, signature
 
 
 def pdf_name(phi, epsilon):
@@ -1475,7 +1513,7 @@ def copy_companion(source, destination):
         os.fsync(dst.fileno())
 
 
-def deliver_evidence(status, log_path, summary_path, output):
+def deliver_evidence(status, log_path, summary_path, output, completed_log):
     destinations = {
         "log": output.with_name(output.stem + ".log"),
         "run_summary": output.with_name(output.stem + "-run-summary.json"),
@@ -1484,14 +1522,23 @@ def deliver_evidence(status, log_path, summary_path, output):
         require(not os.path.lexists(destination), "companion_destination_exists:" + str(destination))
     status.update("companion_delivery")
     identities = {}
+    log_identity, log_signature = completed_log
     for name, source in (("log", log_path), ("run_summary", summary_path)):
         destination = destinations[name]
-        identity = {"path": str(destination), "sha256": sha256(source),
-                    "bytes": source.stat().st_size}
+        if name == "log":
+            require(analysis_log_state(source) == log_signature, "analysis_log_changed")
+            expected = log_identity
+        else:
+            expected = {"sha256": sha256(source), "bytes": source.stat().st_size}
         copy_companion(source, destination)
-        require(sha256(destination) == identity["sha256"] and
-                destination.stat().st_size == identity["bytes"], "companion_copy_identity_mismatch:" + name)
-        identities[name] = identity
+        if name == "log":
+            observed, delivered_signature, _ = inspect_analysis_log(destination)
+        else:
+            observed = {"sha256": sha256(destination), "bytes": destination.stat().st_size}
+        require(observed == expected, "companion_copy_identity_mismatch:" + name)
+        identities[name] = {"path": str(destination), **expected}
+    require(analysis_log_state(log_path) == log_signature
+            and analysis_log_state(destinations["log"]) == delivered_signature, "analysis_log_changed")
     status.update("complete", status="success", companion_evidence=identities,
                   delivered_gate_status_path=str(destinations["gate_status"]))
     # Final acceptance operation: transfer the already-published success receipt.
@@ -1740,7 +1787,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                 boundary = ChildBoundary(status)
                 returncode, preservation, ltsep_preservation = boundary.run(
                     worktree, log_path, env, repo, provenance, overlay_record)
-                verify_completion(log_path, returncode)
+                completed_log = verify_completion(log_path, returncode)
                 status.update(analysis_completed=True)
                 status.update("verify_artifacts")
                 records, setting_checks = verify_artifacts(outdir, profile, started_ns, before)
@@ -1753,7 +1800,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                     "f6_3_lineage_preflight": lineage,
                     "ltsep_runtime_overlay": overlay_record, "installed_ltsep_preservation": ltsep_preservation,
                     "ordinary_checkout_before": provenance, "ordinary_checkout_preservation": preservation,
-                    "analysis_returncode": returncode, "log_sha256": sha256(log_path),
+                    "analysis_returncode": returncode, "log_sha256": completed_log[0]["sha256"],
                     "setting_verification": setting_checks, "candidate_sha256": dict(CANDIDATES),
                     "collector_source_checks": checks, "artifacts": records,
                     # A packaged summary cannot contain its enclosing ZIP's own hash.
@@ -1821,7 +1868,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
             output.with_name(output.stem + "-run-summary.json"): "delivered_summary",
             output.with_name(output.stem + "-gate-status.json"): "delivered_status",
         })
-        deliver_evidence(status, log_path, summary_path, output)
+        deliver_evidence(status, log_path, summary_path, output, completed_log)
         return output
     except BaseException as exc:
         cleanup = exc.cleanup if isinstance(exc, CleanupFailure) else None
