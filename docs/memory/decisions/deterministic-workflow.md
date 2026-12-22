@@ -274,8 +274,20 @@ separate directory outside child scratch and checks its identity before
 collection and cleanup. A refused cleanup blocks success. Preserve the
 status and inspect the retained workspace before any manual cleanup.
 
-These controls cover owner-managed workspace and scratch. Verify external
-launcher links and writable targets separately before farm execution.
+For synchronized canonical-five production, the owner checks the launcher's
+planned write destinations before lineage and again before child execution.
+It checks the setup links, resolved output and log roles, skim directory
+creation, SIMC links and named writable files, including the five model ROOT
+files and their five histogram companions. The packet permits existing
+read-only skim inputs outside volatile storage. It rejects isolated merge
+because the merger can delete corrupt skims and the packet grants no such
+authority. The preflight never repairs external links.
+
+On a launcher_write_preflight or launcher_write_recheck failure, retain the
+original status and terminal evidence. Review the failed role against the
+installed resolver and actual link targets. A passing observation cannot
+guarantee that paths stay fixed after the check or cover all dynamic writes.
+Farm placement and execution still require independent runtime evidence.
 
 For synchronized retrieval, the workstation can render `command --packet ...`
 without a private environment or access to retained files. The quoted tcsh

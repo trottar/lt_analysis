@@ -34,6 +34,24 @@ def pages(phi="Left", epsilon="lowe"):
     return payload
 
 
+def launcher_fixture_pages(phi, epsilon):
+    """Minimal manifest for the writer-safety fixture, without renderer imports."""
+    manifest = [{"page_id": page_id, "scope": scope}
+                for page_id, scope in owner.accepted.CRITICAL_PAGES]
+    for page_id in owner.accepted.NEW_PAGE_IDS:
+        if page_id == owner.accepted.NEW_PAGE_IDS[-1]:
+            manifest.append({"page_id": page_id, "scope": "setting"})
+        else:
+            manifest.append({"page_id": page_id, "scope": page_id[-2:], "t_index": int(page_id[-1]) - 1,
+                             "represented_phi_inventory": [{"phi_index": i} for i in range(9)]})
+    return {"schema_version": "full_background_subtraction_page_manifest/v1",
+            "setting": {"kinematic_token": owner.KINEMATIC,
+                        "phi_setting": phi, "epsilon_filename_token": epsilon,
+                        "epsilon_setting": {"lowe": "low", "highe": "high"}[epsilon],
+                        "particle_type": "kaon"},
+            "pdf_basename": owner.pdf_name(phi, epsilon), "renderer_failures": [], "pages": manifest}
+
+
 class CleanupSafety(unittest.TestCase):
     """Real disposable filesystem; only Git worktree operations are mocked."""
 
@@ -148,6 +166,20 @@ class CleanupSafety(unittest.TestCase):
 
 
 class OwnerTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires Bash for normalization parity")
+    def test_launcher_skim_normalization_matches_fixed_bash_function(self):
+        # Run just the source's pure function and never the launcher body.
+        source = (ROOT / "run_Prod_Analysis.sh").read_text(encoding="utf-8")
+        body = source.split("normalize_ltsep_dir() {", 1)[1].split("\n}", 1)[0]
+        command = 'normalize_ltsep_dir() {' + body + '\n}\nANATYPE=Kaon; normalize_ltsep_dir "$1"'
+        for path in ("/fixture/Analysis/KaonLT", "/fixture/KaonLT", "/fixture/Analysis/None/subdir",
+                     "/fixture/None/None", "/fixture/Analysis", "/fixture/Skim_ROOTfiles",
+                     "/fixture/Skim_ROOTfiles/", "/fixture/skims"):
+            with self.subTest(path=path):
+                result = subprocess.run(["bash", "-c", command, "skim-normalization", path],
+                                        check=True, text=True, capture_output=True)
+                self.assertEqual(owner.launcher_skim_directory(path, "Kaon"), result.stdout.rstrip("\n"))
+
     def runtime_fixture(self, directory):
         root = Path(directory).resolve()
         repo = root / "ordinary"; repo.mkdir()
@@ -447,7 +479,7 @@ class OwnerTests(unittest.TestCase):
     def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False,
                  packet_edge=None, *, child_exit=None, child_error=None, resolver_changed=False,
                  boundary_observations=None, fail_status_at=None, fail_cleanup=False,
-                 pre_child_canary=None, real_placement=False):
+                 pre_child_canary=None, real_placement=False, launcher_case=None):
         root = Path(directory).resolve()
         if real_placement:
             repo, _, package, config = self.runtime_fixture(directory)
@@ -480,6 +512,93 @@ class OwnerTests(unittest.TestCase):
             profile_path.write_text(raw_profile.replace(owner.BASE_HEAD, base), encoding="utf-8")
             fields = owner.read_path_config(config.read_bytes())
             fields["VOLATILEPATH"] = str(root / "volatile")
+            if launcher_case is not None:
+                volatile = root / "volatile"
+                for path in (volatile / "log", volatile / "worksim", volatile / "other-log",
+                             root / "simc", root / "background-simc", root / "input",
+                             root / "skim/Analysis/KaonLT", root / "volatile-lookalike",
+                             repo / "background_samples", repo / "src/plotting", repo / "src/setup"):
+                    path.mkdir(parents=True, exist_ok=True)
+                (root / "outside").mkdir()
+                canary = root / "outside/protected"
+                canary.write_bytes(b"outside canary")
+                (root / "outside/readonly").mkdir()
+                fields.update(SKIMPATH=str(root / "skim/Analysis/None"), SIMCPATH=str(root / "simc"))
+                alias = root / "volatile-alias"
+                alias.symlink_to(volatile, target_is_directory=True)
+                if launcher_case == "root_alias":
+                    fields["VOLATILEPATH"] = str(alias)
+                if launcher_case in {"missing_skim", "skim_escape", "prefix"}:
+                    skim_base = volatile / "new-skim"
+                    if launcher_case == "skim_escape":
+                        skim_base.symlink_to(root / "outside", target_is_directory=True)
+                    elif launcher_case == "prefix":
+                        skim_base = root / "volatile-lookalike"
+                    fields["SKIMPATH"] = str(skim_base)
+                if launcher_case == "background_escape":
+                    (volatile / "worksim").rmdir()
+                    (volatile / "worksim").symlink_to(root / "outside", target_is_directory=True)
+                log_route = volatile / "log"
+                if launcher_case == "retarget":
+                    log_route.rmdir()
+                    log_route.symlink_to(volatile / "other-log", target_is_directory=True)
+                if launcher_case == "log_escape":
+                    log_route.rmdir()
+                    log_route.symlink_to(root / "outside", target_is_directory=True)
+                (root / "simc/input").symlink_to(root / "input", target_is_directory=True)
+                for leaf, target in (("OUTPUTS", outdir), ("worksim", volatile / "worksim")):
+                    if launcher_case == "missing_simc" and leaf == "OUTPUTS":
+                        continue
+                    if launcher_case == "broken_simc" and leaf == "OUTPUTS":
+                        target = root / "outside/missing"
+                    if launcher_case in {"main_escape", "storage"} and leaf == "OUTPUTS":
+                        target = root / "outside"
+                    (root / "simc" / leaf).symlink_to(target, target_is_directory=True)
+                background_worksim = (root / "background-simc/worksim")
+                if launcher_case != "background_missing":
+                    text = fields["VOLATILEPATH"] + ("/worksim" if launcher_case == "background_literal" else "/worksim/")
+                    background_worksim.symlink_to(text, target_is_directory=True)
+                if launcher_case == "background_output_escape":
+                    (outdir / "background_samples").symlink_to(root / "outside", target_is_directory=True)
+                (repo / "background_samples/background_samples.conf").write_text(
+                    'BACKGROUND_SIMC_PATH="' + str(background_worksim.parent) + '"\n', encoding="utf-8")
+                for name in ("src/check_ratios.py", "src/plotting/plot_xsects.py", "src/models/lt_2D_fit.py",
+                             "src/setup/set_sig_fortran.py", "src/setup/findEffectiveCharge.py"):
+                    (repo / name).touch()
+                output_leaf = outdir / "table_kaon_Q4p4W2p74_lowe.csv"
+                if launcher_case == "leaf_alias":
+                    output_leaf.symlink_to(canary)
+                if launcher_case == "hardlink":
+                    os.link(canary, output_leaf)
+                if launcher_case == "protected_file":
+                    output_leaf.write_bytes(b"declared input")
+                if launcher_case.startswith("model_"):
+                    extension = "hist" if launcher_case == "model_hist_alias" else "root"
+                    model_leaf = outdir / f"Left_kaon_Simc_Q4p4W2p74_lowe.{extension}"
+                    archive_leaf = outdir / f"Prod_Coin_Q4p4W2p74left_lowe.{extension}"
+                    if launcher_case in {"model_root_alias", "model_hist_alias"}:
+                        model_leaf.symlink_to(canary)
+                    elif launcher_case == "model_hardlink":
+                        os.link(canary, model_leaf)
+                    else:
+                        model_leaf.write_bytes(b"original model")
+                        if launcher_case == "model_archive_overlap":
+                            archive_leaf.symlink_to(model_leaf)
+                        elif launcher_case == "model_readonly_archive":
+                            archive_leaf.symlink_to(canary)
+                        elif launcher_case == "model_combined_overlap":
+                            (outdir / "Left_kaon_Analysed_Data_Q4p4W2p74_lowe.root").symlink_to(model_leaf)
+                if launcher_case == "support_alias":
+                    (outdir / "kaon_xsect_support_Q4p4W2p74_lowe.npz").symlink_to(canary)
+                if launcher_case in {"merge_external_skim", "merge_volatile_skim", "joint_readonly_skim"}:
+                    if launcher_case == "merge_volatile_skim":
+                        skim_dir = volatile / "skims/Analysis/KaonLT"
+                        skim_dir.mkdir(parents=True)
+                        fields["SKIMPATH"] = str(skim_dir)
+                    else:
+                        skim_dir = root / "skim/Analysis/KaonLT"
+                    skim_file = skim_dir / "kaon_1_-1_Raw_Data.root"
+                    skim_file.write_bytes(b"protected skim")
             config.write_text("".join(f"{key}={value}\n" for key, value in fields.items()), encoding="utf-8")
             (repo / "src/main.py").touch()
             real_git(repo, "add", ".")
@@ -538,6 +657,18 @@ class OwnerTests(unittest.TestCase):
             return {"passed": True, "files": []}
         def lineage(*args):
             events.append("lineage_preflight")
+            if launcher_case == "retarget":
+                replacement = root / "volatile/replacement-log"
+                replacement.mkdir()
+                log_route.unlink()
+                log_route.symlink_to(replacement, target_is_directory=True)
+            if launcher_case == "model_retarget":
+                replacement = model_leaf.with_suffix(".replacement")
+                replacement.write_bytes(b"replacement model")
+                replacement.replace(model_leaf)
+            if launcher_case == "model_retarget_alias":
+                model_leaf.unlink()
+                model_leaf.symlink_to(canary)
             if lineage_override is not None: return lineage_override(*args)
             if defect and defect.startswith("lineage_"): raise ValueError("synthetic_" + defect)
             return {"passed": True, "f4_shared_reproduction_passed": True,
@@ -717,12 +848,26 @@ class OwnerTests(unittest.TestCase):
             return real_ltsep_preserve(*args)
         real_persist = owner.GateStatus._persist
         def persist(status, *, initial=False):
+            if launcher_case == "storage" and status.record["status"] == "failed":
+                raise OSError("synthetic private storage failure")
             if fail_status_at in (status.record["stage"], status.record["status"]) and (
                     status.record["stage"] in {"ordinary_checkout_preservation", "completion_markers"}):
                 raise OSError("synthetic private storage failure")
             return real_persist(status, initial=initial)
         with ExitStack() as stack:
             stack.enter_context(patch.object(owner, "BASE_HEAD", base))
+            if launcher_case is None:
+                # Older tests exercise ordering, E1–E3 evidence and cleanup
+                # independently of the launcher topology fixtures below.
+                stack.enter_context(patch.object(owner, "packet_launcher_destinations",
+                                                  return_value=({}, {"passed": True})))
+            else:
+                stack.enter_context(patch(__name__ + ".pages", launcher_fixture_pages))
+                joint_d = launcher_case in {"merge_external_skim", "merge_volatile_skim", "joint_readonly_skim"}
+                stack.enter_context(patch.dict(os.environ, {
+                    "LT_ANALYSIS_ESTIMATOR": "joint_d" if joint_d else "legacy",
+                    "LT_JOINT_D_ISOLATED_MERGE": "1" if launcher_case.startswith("merge_") else "0",
+                }))
             if real_placement:
                 pythonpath = os.pathsep.join(filter(None, (str(package.parent), os.environ.get("PYTHONPATH"))))
                 hostile = {"PYTHONPATH": pythonpath, "GIT_DIR": str(ambient / "hostile-git"),
@@ -748,7 +893,7 @@ class OwnerTests(unittest.TestCase):
                     "verify_ltsep_preservation": ltsep_preserve}.items():
                 if not real_placement or name not in {"collector_source_preflight", "prepare_runtime_overlay", "probe_paths"}:
                     stack.enter_context(patch.object(owner, name, replacement))
-            if fail_status_at is not None:
+            if fail_status_at is not None or launcher_case == "storage":
                 stack.enter_context(patch.object(owner.GateStatus, "_persist", persist))
             if packet_edge is not None:
                 class FixtureBlocked(Exception):
@@ -775,6 +920,8 @@ class OwnerTests(unittest.TestCase):
                         self.assertFalse(any(args[0] == "worktree" for _, args in calls))
                     if packet_edge == ("child" if child_boundary else "entry"):
                         raise FixtureBlocked("production_execution_binding_mismatch:fixture")
+                    if launcher_case == "protected_file":
+                        kwargs["launcher_scope"]["protected"] = (("INPUT", output_leaf),)
                     if real_placement and not child_boundary:
                         entry = workflow.launcher_python()
                         _, runtime = workflow.python_runtime(entry, repo)
@@ -863,6 +1010,14 @@ class OwnerTests(unittest.TestCase):
                     result = owner.execute_gate(repo, outdir, output, source_commit, root / "materialization",
                                                 lineage_preflight_only=preflight_only)
             finally:
+                if launcher_case is not None:
+                    self.assertEqual(canary.read_bytes(), b"outside canary")
+                    self.assertEqual(sorted(p.name for p in canary.parent.iterdir()), ["protected", "readonly"])
+                    self.assertFalse((root / "volatile/new-skim").is_dir() and launcher_case == "missing_skim")
+                    if launcher_case == "protected_file":
+                        self.assertEqual(output_leaf.read_bytes(), b"declared input")
+                    if launcher_case in {"merge_external_skim", "merge_volatile_skim", "joint_readonly_skim"}:
+                        self.assertEqual(skim_file.read_bytes(), b"protected skim")
                 if real_placement:
                     self.assertEqual(protected_inventory(), protected_bytes)
                     self.assertEqual(list(ambient.iterdir()), [ambient / "canary"])
@@ -901,6 +1056,76 @@ class OwnerTests(unittest.TestCase):
                     self.assertFalse(ran)
                     self.assertNotIn("collection", events)
         return result, events, outdir
+
+    @unittest.skipUnless(os.name == "posix" and shutil.rmtree.avoids_symlink_attacks and
+                         os.geteuid() != 0, "requires unprivileged POSIX Git worktrees")
+    def test_packet_launcher_destinations_real_posix_owner(self):
+        cases = {
+            "ordinary": None, "root_alias": None, "missing_skim": None,
+            "skim_escape": "launcher_destination_invalid:skim_creation:outside_role_root",
+            "prefix": "launcher_destination_invalid:skim_creation:outside_role_root",
+            "main_escape": "launcher_destination_invalid:main_simc_outputs:resolved_target_mismatch",
+            "log_escape": "launcher_destination_invalid:log_directory:outside_role_root",
+            "missing_simc": "launcher_destination_invalid:main_simc_outputs:external_link_repair",
+            "broken_simc": "launcher_destination_invalid:main_simc_outputs:unresolvable",
+            "background_escape": "launcher_destination_invalid:worksim_directory:outside_role_root",
+            "background_literal": "launcher_destination_invalid:background_simc_worksim:external_link_repair",
+            "background_missing": "launcher_destination_invalid:background_simc_worksim:external_link_repair",
+            "background_output_escape": "launcher_destination_invalid:background_output:outside_role_root",
+            "leaf_alias": "launcher_destination_invalid:analysis_file:symlink_leaf",
+            "hardlink": "launcher_destination_invalid:analysis_file:hardlink_leaf",
+            "protected_file": "launcher_destination_invalid:analysis_file:protected_file",
+            "retarget": "launcher_destination_changed:log_directory",
+            "storage": "launcher_destination_invalid:main_simc_outputs:resolved_target_mismatch",
+            "model_root_alias": "launcher_destination_invalid:simc_model:symlink_leaf",
+            "model_hist_alias": "launcher_destination_invalid:simc_model:symlink_leaf",
+            "hist_parent_rewrite": "launcher_destination_invalid:simc_model:hist_extension_rewrites_parent",
+            "plot_parent_rewrite": "launcher_destination_invalid:analysis_file:plot_name_rewrites_parent",
+            "model_hardlink": "launcher_destination_invalid:simc_model:hardlink_leaf",
+            "model_archive_overlap": "launcher_destination_invalid:simc_model:protected_file",
+            "model_combined_overlap": "launcher_destination_invalid:simc_model:protected_file",
+            "model_readonly_archive": None,
+            "model_retarget": "launcher_destination_changed:simc_model",
+            "model_retarget_alias": "launcher_destination_invalid:simc_model:symlink_leaf",
+            "support_alias": "launcher_destination_invalid:analysis_file:symlink_leaf",
+            "merge_external_skim": "launcher_destination_invalid:skim_merge:input_deletion_authority_unbound",
+            "merge_volatile_skim": "launcher_destination_invalid:skim_merge:input_deletion_authority_unbound",
+            "joint_readonly_skim": None,
+        }
+        for case, reason in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory, \
+                    redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+                if case in {"hist_parent_rewrite", "plot_parent_rewrite"}:
+                    parent = Path(directory) / ("fixture.root" if case == "hist_parent_rewrite" else "kaon_fixture")
+                    parent.mkdir()
+                    directory = str(parent)
+                result, events, outdir = self.exercise(directory, cli=True, packet_edge="pass",
+                    real_placement=True, launcher_case=case)
+                record = json.loads((outdir / "fresh-gate-status.json").read_bytes())
+                if reason is None:
+                    self.assertIsNotNone(result, stderr.getvalue())
+                    self.assertEqual(record["status"], "success")
+                    self.assertIn("isolated_analysis", events)
+                    self.assertIn("collection", events)
+                else:
+                    self.assertIsNone(result)
+                    self.assertNotIn("isolated_analysis", events)
+                    self.assertNotIn("collection", events)
+                    self.assertFalse(record["analysis_started"])
+                    expected_stage = ("launcher_write_recheck" if case in {"retarget", "model_retarget",
+                                                                            "model_retarget_alias"}
+                                      else "launcher_write_preflight")
+                    self.assertEqual(record["stage"], expected_stage)
+                    self.assertIn("; stage=" + expected_stage, stderr.getvalue())
+                    self.assertIn(reason.split(":")[0] + ":value_error:", stderr.getvalue())
+                    self.assertNotIn(directory, stderr.getvalue())
+                    if case == "storage":
+                        self.assertIn("owner_status_write_failed", stderr.getvalue())
+                        self.assertIn("durable update unconfirmed", stderr.getvalue())
+                        self.assertIsNone(record["failure_reason"])
+                    else:
+                        self.assertEqual(record["status"], "failed")
+                        self.assertEqual(record["failure_reason"], reason)
 
     @unittest.skipUnless(os.name == "posix" and shutil.rmtree.avoids_symlink_attacks and
                          os.geteuid() != 0, "requires unprivileged POSIX Git worktrees")
@@ -1118,7 +1343,7 @@ class OwnerTests(unittest.TestCase):
                     self.assertEqual(last_bytes, [raw])
                     self.assertEqual(saved["status"], "running")
                     self.assertIsNone(saved["failure_reason"])
-                    self.assertEqual(saved["stage"], "f6_3_lineage_preflight" if edge == "progress" else stage)
+                    self.assertEqual(saved["stage"], "launcher_write_recheck" if edge == "progress" else stage)
                     self.assertEqual(attempted[-1], (stage, "running" if edge == "progress" else "failed"))
                 else:
                     self.assertFalse(last_bytes)

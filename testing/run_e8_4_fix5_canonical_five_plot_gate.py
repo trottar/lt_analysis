@@ -122,6 +122,7 @@ PRE_CHILD_CHECKS = {
     "collector_profile_mismatch", "collector_source_check_failed", "collector_source_identity_invalid",
     "canonical_five_lineage_preflight_failed", "analysis_artifact_root_mismatch", "ltsep_probe_failed",
     "ltanapath_not_isolated", "background_simc_worksim_would_mutate",
+    "launcher_destination_invalid", "launcher_destination_changed",
     "ordinary_checkout_changed", "installed_ltsep_changed",
     "worktree_cleanup_path_invalid", "worktree_cleanup_incomplete", "worktree_parent_cleanup_incomplete",
 }
@@ -822,6 +823,327 @@ def external_symlink_preflight(worktree, paths):
     return {"passed": True, "background_simc_path": configured, "links": records}
 
 
+def launcher_skim_directory(value, anatype):
+    """Match run_Prod_Analysis.sh's normalize_ltsep_dir, including replacement order."""
+    leaf = anatype + "LT"
+    if value.endswith("/" + leaf):
+        return value
+    if "/Analysis/None" in value:
+        return value.replace("Analysis/None", "Analysis/" + leaf, 1)
+    if "None" in value:
+        return value.replace("None", "Analysis/" + leaf, 1)
+    if value.endswith("/Analysis"):
+        return value + "/" + leaf
+    return value + "/Analysis/" + leaf
+
+
+def packet_launcher_destinations(invocation, worktree, guard, outdir, profile, paths, env, previous=None):
+    """Observe the fixed launcher's setup paths and identified file writes without
+    running setup. The observations are private and compared before starting it.
+    """
+    guard()
+    volatile = verify_volatile(invocation)
+    workspace = worktree.parent.parent
+    repo = invocation["repo"]
+    observed = {}
+
+    def check(condition, role, reason):
+        require(condition, f"launcher_destination_invalid:{role}:{reason}")
+
+    def overlap(left, right):
+        return left.is_relative_to(right) or right.is_relative_to(left)
+
+    def inspect(path, role, *, directory=True, existing=False, leaf_alias=True, read_only=False):
+        """Resolve existing prefixes strictly, and keep missing suffixes lexical."""
+        path = Path(path)
+        check(path.is_absolute() and ".." not in path.parts, role, "absolute_clean_path_required")
+        current = Path(path.anchor)
+        chain = []
+        for index, part in enumerate(path.parts[1:], 1):
+            current /= part
+            last = index == len(path.parts) - 1
+            try:
+                entry = current.lstat()
+            except FileNotFoundError:
+                check(not existing, role, "missing")
+                chain.extend(path.parts[index:])
+                current = current.joinpath(*path.parts[index + 1:])
+                break
+            except OSError:
+                raise ValueError(f"launcher_destination_invalid:{role}:unobservable") from None
+            literal = None
+            try:
+                if stat.S_ISLNK(entry.st_mode):
+                    check(not last or leaf_alias, role, "symlink_leaf")
+                    literal = os.readlink(current)
+                    current = current.resolve(strict=True)
+                target = current.stat()
+            except (OSError, RuntimeError):
+                raise ValueError(f"launcher_destination_invalid:{role}:unresolvable") from None
+            if directory or not last:
+                check(stat.S_ISDIR(target.st_mode), role, "not_directory")
+            else:
+                check(stat.S_ISREG(target.st_mode), role, "not_regular")
+                if not read_only:
+                    check(target.st_nlink == 1, role, "hardlink_leaf")
+            chain.append((entry.st_dev, entry.st_ino, literal, target.st_dev, target.st_ino))
+        observed.setdefault(role, []).append((path, current, tuple(chain)))
+        return current
+
+    def external_dir(path, role, *, existing=False):
+        target = inspect(path, role, existing=existing)
+        check(target != volatile and target.is_relative_to(volatile)
+              and not overlap(target, workspace) and not overlap(target, repo), role, "outside_role_root")
+        return target
+
+    check(worktree.is_relative_to(volatile) and worktree.resolve(strict=True) == worktree
+          and worktree.name == "analysis", "worktree", "identity")
+    inspect(worktree, "worktree", existing=True)
+    # Both shell callers consume the same CSV from the worktree root. Their
+    # unquoted echo would reinterpret whitespace, glob patterns and escapes.
+    for field in PATH_FIELDS:
+        value = paths.get(field)
+        check(isinstance(value, str) and not re.search(r"[\s,\\*?\[\]\x00-\x1f]", value),
+              "shell_fields", "ambiguous_" + field.lower())
+    check(paths["ANATYPE"] == "Kaon" and inspect(paths["LTANAPATH"], "worktree", existing=True) == worktree,
+          "shell_fields", "canonical_launcher_mapping")
+    check(inspect(paths["VOLATILEPATH"], "volatile", existing=True) == volatile,
+          "volatile", "identity")
+    check(not any(env.get(key) == "true" for key in ("a_flag", "c_flag", "d_flag", "i_flag", "p_flag"))
+          and not env.get("LT_ANALYSIS_PION_HIGH_EPSILON_COMPARISON"),
+          "shell_fields", "launcher_mode_override")
+    check(not env.get("BASH_ENV") and not any(key.startswith("BASH_FUNC_") for key in env),
+          "shell_fields", "shell_override")
+
+    volatile_path = Path(paths["VOLATILEPATH"])
+    output = external_dir(volatile_path / "OUTPUT", "output_directory", existing=True)
+    analysis = external_dir(volatile_path / "OUTPUT/Analysis/KaonLT", "artifact_directory", existing=True)
+    check(analysis == outdir and analysis.is_relative_to(output) and analysis != output,
+          "artifact_directory", "approved_destination_mismatch")
+    log = external_dir(volatile_path / "log", "log_directory")
+    check(not overlap(log, output), "log_directory", "output_overlap")
+    background_output = external_dir(volatile_path / "OUTPUT/Analysis/KaonLT/background_samples",
+                                     "background_output")
+    check(background_output == analysis / "background_samples",
+          "background_output", "artifact_subdirectory_mismatch")
+    input_path = Path(paths["SKIMPATH"])
+    check(input_path.is_absolute(), "skim_directory", "absolute_clean_path_required")
+    skim = inspect(launcher_skim_directory(paths["SKIMPATH"], paths["ANATYPE"]), "skim_directory")
+    if not skim.is_dir():
+        external_dir(skim, "skim_creation")
+    check(not any(overlap(skim, target) for target in (analysis, log, workspace)),
+          "skim_directory", "write_or_protected_overlap")
+    joint_d = env.get("LT_ANALYSIS_ESTIMATOR") == "joint_d"
+    # The frozen merger maps its input root to cache if applicable and can
+    # unlink corrupt kaon or pion skims. Neither a path under volatile nor a
+    # packet input digest grants deletion authority over that population.
+    check(not (joint_d and env.get("LT_JOINT_D_ISOLATED_MERGE") == "1"),
+          "skim_merge", "input_deletion_authority_unbound")
+
+    pre_setup = inspect(paths["OUTPATH"], "outpath_before_setup")
+    worktree_out = worktree / "OUTPUT"
+    relative = Path("Analysis/KaonLT")
+    check(pre_setup in (worktree_out / relative, analysis), "outpath_before_setup", "outside_role_root")
+    # The initial mkdir may create OUTPUT in the worktree. git clean removes
+    # that untracked tree and setup installs OUTPUT, log and src/data links.
+    links = ((worktree_out, output, "worktree_output"),
+             (worktree / "log", log, "worktree_log"),
+             (worktree / "src/data", analysis, "worktree_data"),
+             (worktree / "background_samples/OUTPUTS", background_output, "worktree_background_output"))
+    for link, expected, role in links:
+        parent = inspect(link.parent, role, existing=True)
+        check(parent == link.parent, role, "worktree_parent_alias")
+        if os.path.lexists(link):
+            check(link.is_symlink() and inspect(link, role, existing=True) == expected,
+                  role, "worktree_link_conflict")
+    projected = analysis if pre_setup == worktree_out / relative else pre_setup
+    check(projected == analysis, "outpath_after_setup", "approved_destination_mismatch")
+    # The charge caller is no-mode and derives its writable table location
+    # from LTANAPATH. The other consumers independently resolve Plot_LTSep.
+    caller_env = {**env, "USER": paths["USER"]} if "USER" in env else env
+    for caller, role, mode in (
+        ("src/main.py", "main_analysis", "Plot_LTSep"),
+        ("src/setup/findEffectiveCharge.py", "effective_charge", ""),
+        ("src/setup/set_sig_fortran.py", "fortran_model", "Plot_LTSep"),
+        ("src/models/lt_2D_fit.py", "cross_section_fit", "Plot_LTSep"),
+        ("src/plotting/plot_xsects.py", "cross_section_plot", "Plot_LTSep"),
+        ("src/check_ratios.py", "ratio_check", "Plot_LTSep"),
+    ):
+        try:
+            caller_path = worktree / caller
+            mapped = python_json(caller_path.parent,
+                'import json,sys; sys.path.append(sys.argv[1]); '
+                'from farm_env.ltsep_paths import create_ltsep_root; '
+                'p=create_ltsep_root(sys.argv[2], *filter(None, sys.argv[3:])); '
+                'print(json.dumps({k:str(getattr(p,k,"")) for k in '
+                '("LTANAPATH","ANATYPE","OUTPATH")}))',
+                (str(worktree), str(caller_path), mode), env=caller_env)
+        except (OSError, ValueError, RuntimeError):
+            raise ValueError(f"launcher_destination_invalid:{role}:resolver_unavailable") from None
+        check(mapped["ANATYPE"] == "Kaon" and
+              inspect(mapped["LTANAPATH"], role, existing=True) == worktree, role, "resolver_worktree_mismatch")
+        if mode:
+            destination = inspect(mapped["OUTPATH"], role)
+            check(destination in (worktree_out / relative, analysis), role, "resolver_output_mismatch")
+        if role == "main_analysis":
+            # The producer replaces substrings on the entire pathname, so a
+            # matching resolved OUTPATH alone cannot model these write routes.
+            actual = invocation.get("child_producer_outpath", mapped["OUTPATH"])
+            check(actual == mapped["OUTPATH"], role, "producer_output_spelling_mismatch")
+            check(".root" not in actual, "simc_model", "hist_extension_rewrites_parent")
+            check("kaon_" not in actual, "analysis_file", "plot_name_rewrites_parent")
+
+    simc = inspect(paths["SIMCPATH"], "main_simc", existing=True)
+    check(not overlap(simc, workspace), "main_simc", "workspace_overlap")
+    linked = []
+    def simc_link(base, name, role, expected=None, literal=None):
+        path = base / name
+        check(path.is_symlink(), role, "external_link_repair")
+        target = inspect(path, role, existing=True)
+        raw = observed[role][-1][2][-1][2]
+        check(literal is None or raw.rstrip("\n") == literal, role, "external_link_repair")
+        check(expected is None or target == expected, role, "resolved_target_mismatch")
+        linked.append({"path": str(path), "literal_target": raw, "resolved_target": str(target),
+                       "mutation_required": False})
+        return target
+
+    worksim = external_dir(volatile_path / "worksim", "worksim_directory", existing=True)
+    check(not any(overlap(worksim, p) for p in (output, log, skim)), "worksim_directory", "role_overlap")
+    simc_link(simc, "OUTPUTS", "main_simc_outputs", expected=analysis)
+    main_input = simc_link(simc, "input", "main_simc_input")
+    check(not any(overlap(main_input, p) for p in (analysis, log, worksim, workspace)),
+          "main_simc_input", "write_or_protected_overlap")
+    simc_link(simc, "worksim", "main_simc_worksim", expected=worksim)
+
+    config = worktree / "background_samples/background_samples.conf"
+    # This tracked file is sourced after USER is assigned from the shell fields.
+    # Use only the observed assignment bytes, even if the file entry changes
+    # between inspection and this probe. Reject unsupported executable syntax.
+    try:
+        check(inspect(config, "background_config", directory=False, existing=True, leaf_alias=False) == config,
+              "background_config", "worktree_parent_alias")
+        raw = config.read_bytes()
+        setting = rb'(?:BACKGROUND_SIMC_PATH|BACKGROUND_REACTION|RUN_(?:NEUTRON|DELTA|SIDIS|SIGMA0)|KSIGMA0_(?:ARCHIVE|BASE|SOURCE))'
+        assignment = setting + rb'=(?:[A-Za-z0-9_./-]*|"(?:[A-Za-z0-9_./-]|\$\{USER\})*")'
+        check(all(not line.strip() or line.lstrip().startswith(b"#") or re.fullmatch(assignment, line)
+                  for line in raw.splitlines(keepends=False)),
+              "background_config", "unsupported_syntax")
+        observed["background_config"].append(hashlib.sha256(raw).hexdigest())
+        shell_env = {**env, "KAONLT_SETUP_USER": paths["USER"]}
+        result = subprocess.run(["bash", "-c",
+            'USER="$KAONLT_SETUP_USER"; source /dev/stdin || exit; printf "%s" "${BACKGROUND_SIMC_PATH:-}"'],
+            cwd=worktree, input=raw, env=shell_env, capture_output=True)
+    except OSError:
+        raise ValueError("launcher_destination_invalid:background_config:unobservable") from None
+    check(result.returncode == 0 and not result.stderr, "background_config", "resolution_failed")
+    background = os.fsdecode(result.stdout)
+    for link, configured, role in ((worktree / "simc_gfortran", paths["SIMCPATH"], "worktree_simc"),
+                                   (config.parent / "simc_gfortran", background, "worktree_background_simc")):
+        if os.path.lexists(link):
+            check(bool(configured) and link.is_symlink()
+                  and inspect(link, role, existing=True) == inspect(configured, role, existing=True),
+                  role, "worktree_link_conflict")
+    if background:
+        verify_background = inspect(background, "background_simc", existing=True)
+        check(not overlap(verify_background, workspace), "background_simc", "workspace_overlap")
+        simc_link(verify_background, "worksim", "background_simc_worksim",
+                  expected=worksim, literal=paths["VOLATILEPATH"] + "/worksim/")
+
+    protected = invocation.get("launcher_scope", {}).get("protected", ())
+    try:
+        protected_paths = {path.resolve(strict=True) for _, path in protected}
+    except (OSError, RuntimeError):
+        raise ValueError("launcher_destination_invalid:evidence:unobservable") from None
+    protected_paths.update(invocation.get("launcher_scope", {}).get("evidence", ()))
+
+    # Both SIMC preparation branches in main.py copy these archived inputs
+    # to the same fixed model names. The iteration-zero ROOT update follows
+    # the copy. Track archive targets too, including inverse symlink aliases.
+    model_names = []
+    for setting in CANONICAL_SETTINGS:
+        phi, epsilon = setting["phi"], setting["epsilon"]
+        for species in (("kaon", "pion") if joint_d else ("kaon",)):
+            for kind in ("Data", "Dummy"):
+                combined = analysis / f"{phi}_{species}_Analysed_{kind}_{KINEMATIC}_{epsilon}.root"
+                protected_paths.add(inspect(combined, "combined_input", directory=False, read_only=True))
+        for extension in ("root", "hist"):
+            archive = analysis / f"Prod_Coin_{KINEMATIC}{phi.lower()}_{epsilon}.{extension}"
+            protected_paths.add(inspect(archive, "simc_archive", directory=False, read_only=True))
+            model_names.append(f"{phi}_kaon_Simc_{KINEMATIC}_{epsilon}.{extension}")
+
+    def analysis_write(name, role):
+        target = inspect(analysis / name, role, directory=False, leaf_alias=False)
+        check(target == analysis / name, role, "artifact_parent_alias")
+        check(target not in protected_paths, role, "protected_file")
+
+    for name in model_names:
+        analysis_write(name, "simc_model")
+    names = set(artifact_names(profile)) - set(CANDIDATES) - {SUMMARY}
+    names.update({"KaonLT_Q4p4W2p74.csv", "kaon_lt_fit_Q4p4W2p74.pdf", "kaon_xsects_Q4p4W2p74.pdf"})
+    names.update(f"kaon_{KINEMATIC}_{kind}_no_empirical_residual.{extension}"
+                 for kind, extension in (("0th_iteration_input_bundle", "json"), ("frozen_manifest", "json"),
+                                         ("epsilon_empirical_compare", "json"), ("epsilon_empirical_compare", "csv"),
+                                         ("final_analysis_summary", "json"), ("final_analysis_summary", "csv"),
+                                         ("final_analysis_summary", "md")))
+    for epsilon in ("lowe", "highe"):
+        settings = [s["phi"] for s in CANONICAL_SETTINGS if s["epsilon"] == epsilon]
+        names.add(f"table_kaon_Q4p4W2p74_{epsilon}.csv")
+        prefix = f"kaon_FullAnalysis_Q4p4W2p74_{epsilon}"
+        names.update(prefix + suffix for suffix in (".root", ".txt", ".json", ".pdf",
+                     "_bg_opt_low.json", "_bg_opt_high.json", "_bg_opt_low.csv", "_bg_opt_high.csv",
+                     "_bg_opt_low.pdf", "_bg_opt_high.pdf", "_canonical_t_prepass_low.json",
+                     "_canonical_t_prepass_high.json"))
+        if joint_d:
+            names.add(f"joint_d_support_{KINEMATIC}_{epsilon[:-1]}_iter0.json")
+            names.update(f"joint_d_{phi}_{KINEMATIC}_{epsilon[:-1]}_FullAnalysis_{KINEMATIC}_{epsilon}.npz"
+                         for phi in settings)
+        else:
+            names.add(f"kaon_xsect_support_{KINEMATIC}_{epsilon}.npz")
+        for phi in settings:
+            names.add(f"{phi}_kaon_diamond_{KINEMATIC}.pdf")
+            names.update(f"{phi}_kaon_{plot}_{KINEMATIC}_{epsilon}.pdf"
+                         for plot in ("rand_sub", "simc", "averages_data", "yield_data", "yield_simc"))
+        names.add(f"kaon_binned_FullAnalysis_{KINEMATIC}_{epsilon}.pdf")
+    for name in sorted(names):
+        analysis_write(name, "analysis_file")
+    for leaf in ("cache_transfer", "cache_transfer/kaon", "cache_transfer/kaon/Q4p4W2p74"):
+        target = inspect(analysis / leaf, "analysis_cache")
+        check(target == analysis / leaf and not any(overlap(target, p) for p in protected_paths),
+              "analysis_cache", "protected_or_aliased_directory")
+    for leaf in ("src/kaon/kindata", "src/kaon/yields", "src/kaon/averages", "src/kaon/xsects"):
+        check(inspect(worktree / leaf, "worktree_file") == worktree / leaf,
+              "worktree_file", "worktree_parent_alias")
+    worktree_files = [
+        "src/models/xmodel_kaon_pl.f", "src/models/xmodel_active.f",
+        "src/models/param_active.py", "src/models/lt_active.py",
+        "src/kaon/parameters/par.pl_Q44W274.dat", "src/kaon/functions/Q4p4W2p74.model",
+        "src/kaon/beam/Eb_KLT.dat", "src/kaon/list.settings", "kaon_Q4p4W2p74_iter.dat",
+        "src/kaon/averages/avek.Q44W274.dat", "src/kaon/xsects/x_sep.pl_Q44W274.dat",
+        "src/kaon/xsects/unsep_Q44W274.csv", "src/calc_xsect",
+    ]
+    for axis in ("t", "phi"):
+        interval = f"src/kaon/{axis}_bin_interval_Q44W274"
+        worktree_files.extend((interval, interval + ".metadata.json"))
+    for epsilon in (48, 71):
+        worktree_files.extend((f"src/kaon/averages/aver.pl_Q44W274_{epsilon}.dat",
+                               f"src/kaon/xsects/x_unsep.pl_Q44W274_{epsilon}.dat"))
+    if joint_d:
+        worktree_files.extend("src/kaon/" + name for name in (
+            "joint_d_combined_ratios.npz", "joint_d_average_kinematics.json",
+            "joint_d_unseparated.npz", "joint_d_separated.npz"))
+        worktree_files.extend(f"src/kaon/joint_d_setting_{KINEMATIC}_{s['phi']}_{s['epsilon']}.json"
+                              for s in CANONICAL_SETTINGS)
+    else:
+        worktree_files.extend(("src/average_kinematics", "src/average_ratios"))
+    for leaf in worktree_files:
+        target = inspect(worktree / leaf, "worktree_file", directory=False, leaf_alias=False)
+        check(target == worktree / leaf, "worktree_file", "worktree_parent_alias")
+    if previous is not None:
+        for role in sorted(observed.keys() | previous.keys()):
+            require(observed.get(role) == previous.get(role), "launcher_destination_changed:" + role)
+    return observed, {"passed": True, "background_simc_path": background, "links": linked}
+
+
 def run_analysis(worktree, log_path, env=None):
     with log_path.open("xb") as log:
         process = subprocess.Popen(COMMAND, cwd=worktree, env=env,
@@ -1206,9 +1528,11 @@ def verify_packet_execution(invocation, *, original_status=None, worktree=None, 
     verifier = invocation["verifier"]
     packet, environment, expected = invocation["transport"]
     try:
+        launcher_scope = {}
         receipt, observed, paths, volatile = verifier.verify_owner_invocation(
             invocation["repo"], packet, environment, expected, invocation["argv"], __file__,
             sys.executable, original_status=original_status, path_fields=path_fields,
+            launcher_scope=launcher_scope,
             actual_runtime={"executable": sys.executable, "prefix": sys.prefix,
                             "base_prefix": sys.base_prefix, "version": sys.version,
                             "implementation": sys.implementation.name, "search": sys.path[1:]})
@@ -1216,6 +1540,7 @@ def verify_packet_execution(invocation, *, original_status=None, worktree=None, 
                 "production_approved_volatile_root_changed")
         require(invocation.setdefault("volatile_identity", directory_identity(volatile)) ==
                 directory_identity(volatile), "production_approved_volatile_root_changed")
+        invocation["launcher_scope"] = launcher_scope
         if worktree is not None:
             entry = verifier.launcher_python(env)
             require(verifier.sha(entry.as_posix().encode()) == observed["host"]["python3_entry"]
@@ -1244,6 +1569,9 @@ def verify_packet_execution(invocation, *, original_status=None, worktree=None, 
                     verifier.execution_path_map_digest(probes[0]["paths"]), "production_child_producer_paths_changed")
             require(Path(producer_paths["VOLATILEPATH"]).resolve(strict=True) == verify_volatile(invocation),
                     "production_approved_volatile_root_changed")
+            invocation["child_launcher_paths"] = probes[0]["paths"]
+            if "OUTPATH" in producer_paths:
+                invocation["child_producer_outpath"] = producer_paths["OUTPATH"]
             receipt["child_environment_verified"] = True
         return receipt, paths
     except verifier.Blocked as exc:
@@ -1376,8 +1704,13 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                         verify_volatile(packet_invocation), "production_approved_volatile_root_changed")
             require(outdir == (Path(probes[0]["paths"]["VOLATILEPATH"]) /
                               "OUTPUT/Analysis/KaonLT").resolve(), "analysis_artifact_root_mismatch")
-            status.update("external_symlink_preflight")
-            external = external_symlink_preflight(worktree, probes[0]["paths"])
+            if packet_invocation is None:
+                status.update("external_symlink_preflight")
+                external = external_symlink_preflight(worktree, probes[0]["paths"])
+            else:
+                status.update("launcher_write_preflight")
+                launcher_before, external = packet_launcher_destinations(packet_invocation, worktree,
+                    guard, outdir, profile, probes[0]["paths"], env)
             identity = {"path": str(worktree), "head": source_commit, "detached": True,
                         "clean_before_execution": True, "owner_created": True}
             status.update("f6_3_lineage_preflight")
@@ -1397,7 +1730,9 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                             "production_original_status_changed")
                     receipt, _ = verify_packet_execution(packet_invocation, original_status=status.path,
                         worktree=worktree, env=env, overlay=overlay_record)
-                    status.update(execution_binding=receipt)
+                    status.update("launcher_write_recheck", execution_binding=receipt)
+                    _, external = packet_launcher_destinations(packet_invocation, worktree,
+                        guard, outdir, profile, packet_invocation["child_launcher_paths"], env, launcher_before)
                 started_ns = time.time_ns()
                 status.update("analysis", analysis_started=True, analysis_worktree=identity,
                               isolation_probes=probes, external_symlink_preflight=external)

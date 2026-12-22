@@ -1135,7 +1135,7 @@ def execution_inputs(request, environment):
 
 
 def execution_configuration(root, request, environment, spec, *, original_status=None,
-                            path_fields=None, expected=None, transport_inputs=()):
+                            path_fields=None, expected=None, transport_inputs=(), launcher_scope=None):
     root = Path(root).resolve(strict=True)
     artifact, output, candidate = check_production_destinations(
         root, request, environment, original_status=original_status)
@@ -1182,6 +1182,10 @@ def execution_configuration(root, request, environment, spec, *, original_status
     inputs_digest, declared = execution_inputs(request, environment)
     require_protected_files_disjoint([*protected, *declared], reserved)
     validate_writable_destinations(volatile, reserved)
+    if launcher_scope is not None:
+        launcher_scope.update(protected=(*protected, *declared),
+                              evidence=tuple(path for path, role in reserved.items()
+                                             if role != "profile_artifact"))
     observed = {"schema": EXECUTION_SCHEMA, "roles": roots, "host": host,
                 "inputs": inputs_digest,
                 "materialization": sha(encode([candidate.as_posix(), materialization]))}
@@ -1822,7 +1826,7 @@ def packet_transport_digest(packet):
 
 def verify_owner_invocation(root, packet, environment_path, expected, argv, owner_file,
                             actual_python, *, original_status=None, path_fields=None,
-                            actual_runtime=None):
+                            actual_runtime=None, launcher_scope=None):
     require(HEX64.fullmatch(expected) and packet_transport_digest(packet) == expected,
             "production_invocation_packet_mismatch")
     members, request, source, published = farm_ready(root, packet)
@@ -1840,7 +1844,8 @@ def verify_owner_invocation(root, packet, environment_path, expected, argv, owne
     spec = check_packet_execution(members, request, source)
     observed, paths, volatile = execution_configuration(root, request, environment, spec,
         original_status=original_status, path_fields=path_fields,
-        expected=source["execution"], transport_inputs=production_transport_inputs(packet, environment_path))
+        expected=source["execution"], transport_inputs=production_transport_inputs(packet, environment_path),
+        launcher_scope=launcher_scope)
     check_execution_configuration(source["execution"], observed)
     require(python_entry(actual_python) == paths[0], "production_executing_python_mismatch")
     if actual_runtime is not None:
@@ -2036,7 +2041,8 @@ def read_native_evidence(original, role_root, raw_status=None):
 
 NATIVE_DIAGNOSTIC_STAGES = (
     "preflight", "candidate_materialization_verification", "collector_source_preflight",
-    "candidate_staging", "path_isolation", "external_symlink_preflight", "f6_3_lineage_preflight",
+    "candidate_staging", "path_isolation", "external_symlink_preflight", "launcher_write_preflight",
+    "f6_3_lineage_preflight", "launcher_write_recheck",
     "analysis", "ordinary_checkout_preservation", "completion_markers", "verify_artifacts",
     "collection", "source_recheck", "verify_zip", "worktree_cleanup", "companion_delivery",
     "complete",
@@ -2074,6 +2080,7 @@ FAILURE_STAGES = {
 # Only source-owned codes may be printed. Original error text can include paths,
 # private inputs and child diagnostics. Keep its identity even for unknown codes.
 DIAGNOSTIC_CHECKS = {
+    "launcher_destination_invalid", "launcher_destination_changed",
     "analysis_failed", "ordinary_launcher_command_drift", "ordinary_index_bytes_changed",
     "canonical_five_lineage_preflight_failed", "collector_source_check_failed",
     "collector_returned_incomplete", "collector_zip_integrity_failed",
@@ -2126,6 +2133,19 @@ DIAGNOSTIC_CHECKS = {
 TERMINAL_PREFIX = {NATIVE_OWNER: "Canonical-five gate failed: ",
                    DIRECT_OWNER: "Joint D owner failed: "}
 DIAGNOSTIC_FILES = ("status", "terminal", "log", "bundle", "run-summary")
+LAUNCHER_DESTINATION_CHECKS = {"launcher_destination_invalid", "launcher_destination_changed"}
+LAUNCHER_DESTINATION_STAGES = {"launcher_write_preflight", "launcher_write_recheck"}
+LAUNCHER_DESTINATION_ROLES = {
+    "worktree", "shell_fields", "volatile", "output_directory", "artifact_directory",
+    "log_directory", "background_output", "skim_directory", "skim_creation",
+    "outpath_before_setup", "outpath_after_setup", "worktree_output", "worktree_log",
+    "worktree_data", "worktree_background_output", "effective_charge", "fortran_model",
+    "cross_section_fit", "cross_section_plot", "ratio_check", "main_simc",
+    "worksim_directory", "main_simc_outputs", "main_simc_input", "main_simc_worksim",
+    "background_config", "worktree_simc", "worktree_background_simc", "background_simc",
+    "background_simc_worksim", "evidence", "merge_log", "analysis_file", "analysis_cache",
+    "worktree_file", "skim_merge", "simc_archive", "simc_model", "combined_input", "main_analysis",
+}
 
 
 def diagnostic_error(message):
@@ -2134,8 +2154,13 @@ def diagnostic_error(message):
     code = message.split(":", 1)[0].strip()
     if code in {"RuntimeError", "ValueError", "OSError", "FileNotFoundError", "Blocked"}:
         code = message.partition(":")[2].split(":", 1)[0].strip()
-    return {"check": code if code in DIAGNOSTIC_CHECKS else None,
-            "message_sha256": sha(message.encode("utf-8", errors="surrogatepass"))}
+    record = {"check": code if code in DIAGNOSTIC_CHECKS else None,
+              "message_sha256": sha(message.encode("utf-8", errors="surrogatepass"))}
+    if code in LAUNCHER_DESTINATION_CHECKS:
+        role = message.partition(":")[2].partition(":")[0]
+        if role in LAUNCHER_DESTINATION_ROLES:
+            record["role"] = role
+    return record
 
 
 TERMINAL_EXCEPTION = r"(?:os_error|value_error|runtime_error|exception|interruption):[0-9a-f]{64}"
@@ -2304,6 +2329,12 @@ def diagnostic_timeline(owner, status, data, stage, boundary=None):
         conflicts.append("owner_child_exit_invalid")
     recorded_check = data["error"]["check"] if data["error"] else None
     failure_stage = FAILURE_STAGES[owner].get(recorded_check)
+    if owner == NATIVE_OWNER and recorded_check in LAUNCHER_DESTINATION_CHECKS:
+        if stage in LAUNCHER_DESTINATION_STAGES and (
+                recorded_check != "launcher_destination_changed" or stage == "launcher_write_recheck"):
+            failure_stage = stage
+        else:
+            conflicts.append("owner_failure_stage_conflict")
     early_boundary = boundary is not None and stage == "ordinary_checkout_preservation"
     if failure_stage is not None and stage is not None and failure_stage != stage and not early_boundary:
         conflicts.append("owner_failure_stage_conflict")

@@ -854,8 +854,13 @@ class WorkflowTests(unittest.TestCase):
         args = (self.repo, packet, private, anchor)
         caller = (self.repo / w.NATIVE_OWNER, sys.executable)
         with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
-            receipt, _, _, _ = w.verify_owner_invocation(*args, argv, *caller)
+            launcher_scope = {}
+            receipt, _, _, _ = w.verify_owner_invocation(*args, argv, *caller, launcher_scope=launcher_scope)
             self.assertEqual(receipt, w.invocation_receipt(source, published))
+            self.assertIn(("PACKET", packet), launcher_scope["protected"])
+            self.assertIn(("ENVIRONMENT", private), launcher_scope["protected"])
+            self.assertIn(input_file.resolve(), [path for _, path in launcher_scope["protected"]])
+            self.assertIn(paths[3], launcher_scope["evidence"])
             for altered, reason in ((argv + argv[:2], "production_invocation_options_mismatch"),
                                     (argv[:-1] + [self.base.as_posix()], "production_invocation_argument_mismatch")):
                 with self.subTest(reason=reason), self.assertRaisesRegex(w.Blocked, reason):
@@ -1790,12 +1795,21 @@ class WorkflowTests(unittest.TestCase):
         for stage, reason, started, code, failure_stage in (
                 ("candidate_materialization_verification", "materialization_source_or_schema_mismatch",
                  False, None, "candidate_materialization_verification"),
+                ("launcher_write_preflight", "launcher_destination_invalid:main_simc_outputs:/private/path",
+                 False, None, "launcher_write_preflight"),
+                ("launcher_write_recheck", "launcher_destination_changed:log_directory",
+                 False, None, "launcher_write_recheck"),
+                ("launcher_write_recheck", "launcher_destination_changed:simc_model",
+                 False, None, "launcher_write_recheck"),
+                ("launcher_write_preflight", "launcher_destination_invalid:skim_merge:input_deletion_authority_unbound",
+                 False, None, "launcher_write_preflight"),
                 ("completion_markers", "analysis_failed", True, 17, "completion_markers"),
                 ("verify_artifacts", "unclassified: /private/path", True, 0, None)):
             with self.subTest(stage=stage):
                 status = self.native_diagnostic_record(native, stage, status="failed", failure_reason=reason,
                     analysis_started=started, analysis_completed=stage == "verify_artifacts",
-                    collector_source_preflight_completed=started, analysis_returncode=code)
+                    collector_source_preflight_completed=started or stage.startswith("launcher_write_"),
+                    analysis_returncode=code)
                 raw = w.encode(status)
                 status_path.write_bytes(raw)
                 report = w.diagnose_result(env, evidence, packet=packet)
@@ -1803,6 +1817,10 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
                 self.assertEqual(report["last_recorded_stage"], stage)
                 self.assertEqual(report["first_failed_stage"], failure_stage)
+                if stage.startswith("launcher_write_"):
+                    self.assertEqual(report["recorded_failure"]["role"], reason.split(":")[1])
+                    self.assertEqual(report["first_failed_check"], reason.split(":")[0])
+                    self.assertEqual(report["child"]["state"], "not_started")
                 self.assertEqual(report["child"]["exit"], code)
                 self.assertEqual(report["evidence"]["status"]["sha256"], w.sha(raw))
                 self.assertNotIn("/private/path", json.dumps(report))
