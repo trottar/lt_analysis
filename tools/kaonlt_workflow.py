@@ -23,9 +23,17 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 
 SCHEMA = "kaonlt_workflow/v1"
+DIAGNOSTIC_ARCHIVE_SCHEMA = "kaonlt_workflow_diagnostic_archive/v1"
+DIAGNOSTIC_FILES = ("status", "terminal", "log", "bundle", "run-summary")
+DIAGNOSTIC_MEMBERS = {kind: "original/" + kind for kind in DIAGNOSTIC_FILES}
+DIAGNOSTIC_RECORDS = {"diagnostic.json", "report.json"}
+DIAGNOSTIC_PRIVACY = "Private diagnostic evidence. Keep outside public repository storage."
+DIAGNOSTIC_METADATA_LIMIT = 32 * 1024 * 1024
+DIAGNOSTIC_METADATA_KINDS = {"status", "terminal", "run-summary"}
 CORE = ("AGENTS.md", "docs/memory/CURRENT.md", "docs/memory/MEMORY.md",
         "docs/memory/handoffs/CURRENT_HANDOFF.md", "docs/memory/USER.md")
 CONTROLS = ("tools/kaonlt_workflow.py", "tools/check_memory_health.py",
@@ -191,7 +199,9 @@ class ArchivePayload:
 
     def observe_archive(self):
         info = Path(self.archive).stat()
-        return native_log_signature(info) if self.name == NATIVE_LOG_MEMBER else file_signature(info)
+        if self.name == NATIVE_LOG_MEMBER or self.name in DIAGNOSTIC_MEMBERS.values():
+            return native_log_signature(info)
+        return file_signature(info)
 
     @contextmanager
     def open(self):
@@ -467,22 +477,30 @@ def memory_health(root):
     return sha(result.stdout + result.stderr)
 
 
-def archive_write(output, members):
+def archive_write(output, members, *, diagnostic_validate=None):
     output = Path(output)
     require(not output.exists(), "output_exists")
     require(output.parent.is_dir(), "output_parent_missing")
     parent = output.parent.resolve(strict=True)
     parent_identity = parent.stat().st_dev, parent.stat().st_ino
     require("manifest.json" not in members, "reserved_manifest_name")
-    manifest = {"schema": SCHEMA, "files": {
+    manifest = {"schema": SCHEMA if diagnostic_validate is None else DIAGNOSTIC_ARCHIVE_SCHEMA, "files": {
         name: member_identity(raw) for name, raw in sorted(members.items())}}
     members = {**members, "manifest.json": encode(manifest)}
     for name in members:
         relative(name)
     # Private temporary file and exclusive destination creation; never replace.
     fd, temp = tempfile.mkstemp(prefix=".kaonlt-workflow-", dir=output.parent)
+    temporary = Path(temp)
+    temporary_identity = None
     try:
         with os.fdopen(fd, "w+b") as stream:
+            if diagnostic_validate is not None:
+                temporary_info = temporary.lstat()
+                require(stat.S_ISREG(temporary_info.st_mode) and temporary_info.st_nlink == 1
+                        and (os.name == "nt" or os.path.samestat(temporary_info, os.fstat(stream.fileno()))),
+                        "diagnostic_archive_temporary_replaced")
+                temporary_identity = temporary_info
             with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
                 for name, raw in sorted(members.items()):
                     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
@@ -496,7 +514,16 @@ def archive_write(output, members):
                         require(digest == raw.digest and size == raw.size, "payload_changed_during_packaging")
             stream.flush()
             os.fsync(stream.fileno())
-        archive_read(temp)
+        if diagnostic_validate is None:
+            archive_read(temp)
+        else:
+            temporary_info = temporary.lstat()
+            require(os.path.samestat(temporary_info, temporary_identity) and temporary_info.st_nlink == 1,
+                    "diagnostic_archive_temporary_replaced")
+            identity = native_log_signature(temporary_info)
+            diagnostic_validate(temp)
+            require(native_log_signature(temporary.lstat()) == identity,
+                    "diagnostic_archive_changed_before_publish")
         require(output.parent.resolve(strict=True) == parent
                 and (parent.stat().st_dev, parent.stat().st_ino) == parent_identity,
                 "output_parent_changed_before_publish")
@@ -507,16 +534,24 @@ def archive_write(output, members):
             os.rename(temp, output)
         else:
             os.link(temp, output)
-        try:
-            os.chmod(output, 0o600)
-        except OSError:
-            pass
+        if diagnostic_validate is None:
+            try:
+                os.chmod(output, 0o600)
+            except OSError:
+                pass
     finally:
-        Path(temp).unlink(missing_ok=True)
+        if diagnostic_validate is None:
+            temporary.unlink(missing_ok=True)
+        elif temporary_identity is not None:
+            try:
+                if os.path.samestat(temporary.lstat(), temporary_identity):
+                    temporary.unlink()
+            except FileNotFoundError:
+                pass
     return output
 
 
-def archive_read(path):
+def archive_read(path, *, diagnostic=False):
     try:
         in_memory = isinstance(path, bytes)
         archive = BytesIO(path) if in_memory else Path(path)
@@ -530,8 +565,21 @@ def archive_read(path):
                         "archive_member_type")
                 require(stat.S_IFMT(info.external_attr >> 16) in {0, stat.S_IFREG}, "archive_member_type")
             require("manifest.json" in names, "archive_manifest_missing")
-            manifest = decode(z.read("manifest.json"))
-            require(set(manifest) == {"schema", "files"} and manifest["schema"] == SCHEMA
+            schema = DIAGNOSTIC_ARCHIVE_SCHEMA if diagnostic else SCHEMA
+            if diagnostic:
+                records = DIAGNOSTIC_RECORDS | {"manifest.json"}
+                require(records < set(names) <= records | set(DIAGNOSTIC_MEMBERS.values()),
+                        "diagnostic_archive_inventory_invalid")
+                require(z.getinfo("manifest.json").file_size <= 1024 * 1024,
+                        "diagnostic_archive_manifest_too_large")
+            try:
+                manifest = decode(z.read("manifest.json"))
+            except ValueError as exc:
+                if not diagnostic:
+                    raise
+                raise Blocked("diagnostic_archive_manifest_invalid") from exc
+            require(isinstance(manifest, dict) and set(manifest) == {"schema", "files"}
+                    and manifest["schema"] == schema
                     and isinstance(manifest["files"], dict), "archive_manifest_schema")
             require(set(names) == set(manifest["files"]) | {"manifest.json"},
                     "archive_inventory_mismatch")
@@ -541,7 +589,14 @@ def archive_read(path):
                         "archive_identity_schema")
                 require(type(identity["bytes"]) is int and identity["bytes"] >= 0
                         and HEX64.fullmatch(str(identity["sha256"])), "archive_identity_types")
-                if name.startswith("payload/") or name == NATIVE_LOG_MEMBER:
+                if diagnostic and name in DIAGNOSTIC_MEMBERS.values():
+                    require(z.getinfo(name).file_size == identity["bytes"],
+                            "archive_checksum_mismatch:" + name)
+                    require(name in {DIAGNOSTIC_MEMBERS["log"], DIAGNOSTIC_MEMBERS["bundle"]}
+                            or identity["bytes"] <= DIAGNOSTIC_METADATA_LIMIT,
+                            "diagnostic_metadata_too_large:" + name)
+                if name.startswith("payload/") or name == NATIVE_LOG_MEMBER or (
+                        diagnostic and name in DIAGNOSTIC_MEMBERS.values()):
                     with z.open(name) as stream:
                         digest, size = digest_stream(stream)
                     members[name] = ArchivePayload(path if isinstance(path, bytes) else Path(path),
@@ -557,8 +612,10 @@ def archive_read(path):
             if NATIVE_LOG_MEMBER in members and not in_memory:
                 log = members[NATIVE_LOG_MEMBER]
                 require(log.signature == before == log.observe_archive(), "packet_changed_during_read")
+            if diagnostic and not in_memory:
+                require(before == native_log_signature(archive.stat()), "diagnostic_archive_changed")
             return members
-    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError) as exc:
+    except (OSError, zipfile.BadZipFile, KeyError, RuntimeError, EOFError, zlib.error) as exc:
         raise Blocked("archive_unreadable") from exc
 
 
@@ -1949,13 +2006,29 @@ def command(root, packet, environment=None, *, environment_path=None):
             '"${KAONLT_PYTHON}" -B ' + " ".join(tcsh_token(a, commit) for a in argv) + "\n")
 
 
+class PrivateEnvironment(dict):
+    def __init__(self, roles, source_path, resolved_source, source_stat, source_digest):
+        super().__init__(roles)
+        self.source_path = source_path
+        self.resolved_source = resolved_source
+        self.source_stat = source_stat
+        self.source_digest = source_digest
+
+
 def environment_read(path):
-    env = decode(Path(path).read_bytes())
+    path = Path(path).absolute()
+    resolved_source = path.resolve(strict=True)
+    source_stat = path.stat()
+    raw = path.read_bytes()
+    require(path.resolve(strict=True) == resolved_source
+            and native_log_signature(path.stat()) == native_log_signature(source_stat),
+            "environment_changed_during_read")
+    env = decode(raw)
     require(isinstance(env, dict) and env, "environment_roles_missing")
     for role, value in env.items():
         require(ROLES.fullmatch(role) and isinstance(value, str)
                 and Path(value).is_absolute(), "environment_role_invalid")
-    return env
+    return PrivateEnvironment(env, path, resolved_source, source_stat, sha(raw))
 
 
 def stable_payload(root, name, *, native_log=False):
@@ -2169,7 +2242,6 @@ DIAGNOSTIC_CHECKS = {
 } | COMPLETION_FAILURES
 TERMINAL_PREFIX = {NATIVE_OWNER: "Canonical-five gate failed: ",
                    DIRECT_OWNER: "Joint D owner failed: "}
-DIAGNOSTIC_FILES = ("status", "terminal", "log", "bundle", "run-summary")
 LAUNCHER_DESTINATION_CHECKS = {"launcher_destination_invalid", "launcher_destination_changed"}
 LAUNCHER_DESTINATION_STAGES = {"launcher_write_preflight", "launcher_write_recheck"}
 LAUNCHER_DESTINATION_ROLES = {
@@ -2430,20 +2502,89 @@ def diagnostic_timeline(owner, status, data, stage, boundary=None):
     return conflicts, failure_stage
 
 
-def diagnostic_file(environment, spec, kind):
+def diagnostic_bytes(item, kind):
+    if item.size > DIAGNOSTIC_METADATA_LIMIT:
+        return None
+    with item.open() as stream:
+        remaining = item.size
+        chunks = []
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        require(not stream.read(1), "diagnostic_evidence_changed:" + kind)
+        raw = b"".join(chunks)
+    require(member_identity(raw) == member_identity(item), "diagnostic_evidence_changed:" + kind)
+    return raw
+
+
+def diagnostic_file(environment, spec, kind, *, archive=False):
     role, name = spec
-    require(role in environment, "diagnostic_role_missing:" + role)
+    if archive:
+        require(isinstance(role, str) and ROLES.fullmatch(role), "diagnostic_role_invalid:" + kind)
+    require(role in environment, "diagnostic_role_missing:" + (kind if archive else role))
+    private = environment if isinstance(environment, PrivateEnvironment) else None
     try:
-        item = stable_payload(environment[role], name)
+        if archive or private is not None:
+            root = Path(environment[role]).absolute()
+            if archive:
+                require(root.resolve(strict=True) == root, "diagnostic_evidence_alias")
+            path = contained(root, name)
+            info = path.stat()
+            resolved = path.resolve(strict=True)
+            if private is not None:
+                require(path != private.source_path and resolved != private.resolved_source
+                        and not os.path.samestat(info, private.source_stat), "diagnostic_private_environment")
+            if archive:
+                require(resolved == path and info.st_nlink == 1, "diagnostic_evidence_alias")
+                require(kind not in DIAGNOSTIC_METADATA_KINDS or info.st_size <= DIAGNOSTIC_METADATA_LIMIT,
+                        "diagnostic_metadata_too_large")
+        item = stable_payload(environment[role], name, native_log=archive)
+        if private is not None:
+            require(item.digest != private.source_digest
+                    and not os.path.samestat(item.path.stat(), private.source_stat),
+                    "diagnostic_private_environment")
+        if archive:
+            require(item.path == path and path.stat().st_nlink == 1, "diagnostic_evidence_alias")
+            require(kind not in DIAGNOSTIC_METADATA_KINDS or item.size <= DIAGNOSTIC_METADATA_LIMIT,
+                    "diagnostic_metadata_too_large")
     except Blocked as exc:
         raise Blocked(str(exc).partition(":")[0] + ":diagnostic_" + kind) from exc
-    record = {"role": role, "bytes": item.size, "sha256": item.digest, "binding": "unestablished"}
-    raw = None
-    if kind in {"status", "terminal"} and item.size <= 1024 * 1024:
-        with item.open() as stream:
-            raw = stream.read(1024 * 1024 + 1)
-        require(len(raw) == item.size and sha(raw) == item.digest, "diagnostic_evidence_changed:" + kind)
-    return record, raw, item
+    except OSError as exc:
+        if not archive:
+            raise
+        raise Blocked("diagnostic_evidence_unreadable:" + kind) from exc
+    return item
+
+
+def diagnostic_evidence(roles, items):
+    evidence = {kind: {"role": role, **member_identity(items[kind]), "binding": "unestablished"}
+                for kind, role in roles.items()}
+    captured = {kind: diagnostic_bytes(items[kind], kind)
+                for kind in ("status", "terminal") if kind in items}
+    return evidence, captured, diagnostic_json(captured.get("status"))
+
+
+def diagnostic_json(raw):
+    try:
+        return decode(raw) if raw is not None else None
+    except ValueError:
+        return None
+
+
+def diagnostic_inputs(environment, files, *, archive=False):
+    require(files and set(files) <= set(DIAGNOSTIC_FILES), "diagnostic_evidence_required")
+    roles, items = {}, {}
+    for kind, spec in sorted(files.items()):
+        item = diagnostic_file(environment, spec, kind, archive=archive)
+        require(not any(os.path.samefile(item.path, prior.path) for prior in items.values()),
+                "diagnostic_evidence_role_collision:" + kind)
+        items[kind], roles[kind] = item, spec[0]
+    for item in items.values():
+        require(item.observe_path() == item.signature, "diagnostic_evidence_changed")
+    return roles, items
 
 
 def diagnose_result(environment, files, *, packet=None, owner=None, source_commit=None,
@@ -2451,13 +2592,24 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     """Report explicitly named original evidence. This path cannot write a result."""
     require(files and set(files) <= set(DIAGNOSTIC_FILES),
             "diagnostic_evidence_required")
-    adapter = None
-    packet_source = None
-    published = None
+    context = None
     if packet is not None:
         require(all(value is None for value in (owner, source_commit, attempt_sha256, request_id)),
                 "diagnostic_packet_expectations_cannot_be_overridden")
-        members, request, source = packet_read(packet, diagnostic_only=True)
+        context = packet_read(packet, diagnostic_only=True)
+    roles, items = diagnostic_inputs(environment, files)
+    return interpret_diagnosis(*diagnostic_evidence(roles, items), context=context, owner=owner,
+                               source_commit=source_commit, attempt_sha256=attempt_sha256,
+                               request_id=request_id)
+
+
+def interpret_diagnosis(evidence, captured, status, *, context=None, owner=None, source_commit=None,
+                        attempt_sha256=None, request_id=None):
+    adapter = None
+    packet_source = None
+    published = None
+    if context is not None:
+        members, request, source = context
         packet_source = source
         require(request["operation"] == "production", "diagnostic_requires_production_request")
         owner, request_id = request["production"]["owner"], request["id"]
@@ -2481,15 +2633,6 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     if owner == DIRECT_OWNER:
         adapter = "production_packet_adapter_missing"
 
-    evidence, captured, opened = {}, {}, []
-    for kind, spec in sorted(files.items()):
-        evidence[kind], captured[kind], item = diagnostic_file(environment, spec, kind)
-        require(not any(os.path.samefile(item.path, earlier.path) for earlier in opened),
-                "diagnostic_evidence_role_collision:" + kind)
-        opened.append(item)
-    for item in opened:
-        require(file_signature(item.path.stat()) == item.signature, "diagnostic_evidence_changed")
-
     report = {"schema": "kaonlt_workflow_diagnosis/v1", "request_id": request_id, "owner": owner,
               "expected_source_commit": source_commit, "expected_attempt_sha256": attempt_sha256,
               "observed_source_commit": None, "observed_attempt_sha256": None,
@@ -2510,12 +2653,6 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
                 parsed = native_terminal_failure(message) if owner == NATIVE_OWNER else None
                 report.update(parsed if parsed is not None else {"terminal_error": diagnostic_error(message)})
                 break
-    status = None
-    if captured.get("status") is not None:
-        try:
-            status = decode(captured["status"])
-        except (Blocked, ValueError):
-            pass
     if not isinstance(status, dict):
         report["classification"] = "transfer_incomplete" if (
             "status" not in evidence and "bundle" in evidence) else "incomplete"
@@ -2691,6 +2828,148 @@ def diagnose_result(environment, files, *, packet=None, owner=None, source_commi
     return report
 
 
+def diagnostic_reviewed_packet(packet):
+    """Use the held synchronized packet without consulting publication or runtime."""
+    require(packet is not None, "diagnostic_synchronized_packet_required")
+    packet = Path(packet).absolute()
+    snapshot = stable_payload(packet.parent, packet.name, native_log=True)
+    members, request, source = packet_read(snapshot.path, diagnostic_only=True)
+    require(request["operation"] == "production" and request["production"]["owner"] == NATIVE_OWNER,
+            "diagnostic_archive_requires_canonical_five_production")
+    require("publication.json" in members and "result.json" not in members,
+            "diagnostic_synchronized_packet_required")
+    reviews_pass(members, request, source)
+    published = decode(members["publication.json"])
+    require(published.get("ref") == "refs/heads/test", "diagnostic_publication_ref_mismatch")
+    outputs = production_route(request, source, members)
+    require(check_packet_execution(members, request, source) is not None,
+            "diagnostic_execution_binding_required")
+    require(snapshot.observe_path() == snapshot.signature, "diagnostic_packet_changed")
+    identity = {**binding(request, source), **member_identity(snapshot),
+                "request_id": request["id"], "owner": NATIVE_OWNER,
+                "expected_source_commit": published["commit"],
+                "expected_attempt_sha256": request["production"]["native"]["attempt_sha256"]}
+    return (members, request, source), outputs[0], identity, snapshot
+
+
+def diagnostic_archive_report(roles, items, context, output):
+    evidence, captured, status = diagnostic_evidence(roles, items)
+    report = interpret_diagnosis(evidence, captured, status, context=context)
+    if "terminal" in items:
+        report["terminal_attribution"] = "unestablished"
+    raw_summary = None
+    if "run-summary" in items:
+        raw_summary = diagnostic_bytes(items["run-summary"], "run-summary")
+        summary = diagnostic_json(raw_summary)
+        if isinstance(summary, dict) and summary.get("schema_version") == "e8_4_fix5_canonical_five_run_summary/v1":
+            source = summary.get("source_commit")
+            identity = summary.get("zip_identity")
+            attempt = identity.get("path") if isinstance(identity, dict) else None
+            report["observed_run_summary"] = {
+                "source_commit": source if isinstance(source, str) and HEX40.fullmatch(source) else None,
+                "attempt_sha256": sha(attempt.encode("utf-8", errors="surrogatepass"))
+                if isinstance(attempt, str) and attempt else None}
+        else:
+            report["uncertainty"].append("run_summary_schema_unavailable_or_unsupported")
+
+    # A complete claim requires the original native checks. Use only the four
+    # explicitly supplied originals, never sibling discovery or live custody.
+    if isinstance(status, dict) and status.get("status") == "success" and {
+            "bundle", "log", "run-summary"} <= items.keys():
+        members, request, source = context
+        candidate = {**members, "native/result/owner-status.json": captured["status"],
+                     "native/result/run-summary.json": raw_summary, NATIVE_LOG_MEMBER: items["log"],
+                     "payload/" + output["role"] + "/" + output["path"]: items["bundle"]}
+        try:
+            validate_native(candidate, request, source)
+        except (Blocked, ValueError, TypeError, KeyError, AttributeError):
+            if report["classification"] == "success_reported":
+                report.update(classification="conflicting", attribution="unestablished")
+                report["uncertainty"].append("original_success_claim_fails_native_validation")
+                evidence["status"]["binding"] = "unestablished"
+        else:
+            raise Blocked("diagnostic_complete_return_use_result")
+
+    # Once a durable record identifies a companion, omission is observable even
+    # when collection or delivery failed. An unstarted child's log is optional.
+    if report["owner_schema"] == NATIVE_STATUS_SCHEMA and report.get("scope") == "full":
+        data = native_diagnostic(status)
+        companions = data["companions"] if isinstance(data["companions"], dict) else {}
+        for kind, identity in (("bundle", data["bundle"]), ("run-summary", companions.get("run_summary"))):
+            if kind not in items and diagnostic_identity(identity) and kind not in report["missing_roles"]:
+                report["missing_roles"].append(kind)
+        report["missing_roles"].sort()
+    return report
+
+
+def diagnostic_archive_records(path, reviewed):
+    context, output, identity, snapshot = reviewed
+    members = archive_read(path, diagnostic=True)
+    try:
+        metadata = decode(members["diagnostic.json"])
+    except ValueError as exc:
+        raise Blocked("diagnostic_archive_metadata_invalid") from exc
+    require(isinstance(metadata, dict), "diagnostic_archive_metadata_invalid")
+    require(metadata.get("packet") == identity, "diagnostic_reviewed_packet_mismatch")
+    items = {kind: members[name] for kind, name in DIAGNOSTIC_MEMBERS.items() if name in members}
+    require(any(item.size for item in items.values()), "diagnostic_evidence_required")
+    roles = metadata.get("roles")
+    require(isinstance(roles, dict) and set(roles) == set(items)
+            and all(isinstance(role, str) and ROLES.fullmatch(role) for role in roles.values()),
+            "diagnostic_archive_roles_invalid")
+    expected = diagnostic_archive_metadata(identity, roles)
+    require(members["diagnostic.json"] == encode(expected), "diagnostic_archive_metadata_invalid")
+    report = diagnostic_archive_report(roles, items, context, output)
+    require(members["report.json"] == encode(report), "diagnostic_archive_report_mismatch")
+    require(snapshot.observe_path() == snapshot.signature, "diagnostic_packet_changed")
+    require(all(item.observe_archive() == item.signature for item in items.values()),
+            "diagnostic_archive_changed")
+    return {"archive_integrity": "PASS", "admission": "diagnostic_only",
+            "privacy": DIAGNOSTIC_PRIVACY, "diagnosis": report}
+
+
+def diagnostic_archive_metadata(identity, roles):
+    return {"packet": identity, "roles": roles, "privacy": DIAGNOSTIC_PRIVACY,
+            "admission": "diagnostic_only", "historical_authenticity": "NOT VERIFIED"}
+
+
+def package_diagnosis(environment, files, *, packet, output):
+    """Publish a private ZIP of exact originals only after offline replay passes."""
+    reviewed = diagnostic_reviewed_packet(packet)
+    context, declaration, identity, snapshot = reviewed
+    destination = collection_destination(environment, output)
+    lexical_root = Path(environment["BUNDLE_ROOT"]).absolute()
+    lexical_output = Path(output).absolute()
+    require(lexical_root == lexical_root.resolve(strict=True) and destination == lexical_output
+            and ".." not in lexical_output.parts, "diagnostic_output_alias")
+    relative(lexical_output.relative_to(lexical_root).as_posix())
+    roles, items = diagnostic_inputs(environment, files, archive=True)
+    require(any(item.size for item in items.values()), "diagnostic_evidence_required")
+    for kind, item in items.items():
+        require(not os.path.samefile(item.path, snapshot.path), "diagnostic_packet_evidence_collision:" + kind)
+    report = diagnostic_archive_report(roles, items, context, declaration)
+    members = {DIAGNOSTIC_MEMBERS[kind]: item for kind, item in items.items()}
+    members.update({"diagnostic.json": encode(diagnostic_archive_metadata(identity, roles)),
+                    "report.json": encode(report)})
+
+    def verify_candidate(path):
+        require(diagnostic_archive_records(path, reviewed)["diagnosis"] == report,
+                "diagnostic_archive_evidence_changed")
+        require(collection_destination(environment, output) == destination,
+                "diagnostic_output_changed")
+        for kind, item in items.items():
+            require(item.observe_path() == item.signature, "diagnostic_evidence_changed:" + kind)
+
+    archive_write(destination, members, diagnostic_validate=verify_candidate)
+    return {"diagnostic_archive_created": True, "archive_integrity": "PASS",
+            "admission": "diagnostic_only", "privacy": DIAGNOSTIC_PRIVACY, "diagnosis": report}
+
+
+def replay_diagnosis(archive, *, packet):
+    """Reinterpret a transferred diagnostic ZIP with the independently held packet."""
+    return diagnostic_archive_records(archive, diagnostic_reviewed_packet(packet))
+
+
 def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None, *, root=None):
     """Package supplied production results; never start or repeat a run."""
     members, request, source = packet_read(packet)
@@ -2788,11 +3067,15 @@ def main(argv=None):
     p.add_argument("--source-commit")
     p.add_argument("--attempt-sha256")
     p.add_argument("--request-id")
+    p.add_argument("--output", type=Path, help="Write one private diagnostic ZIP under BUNDLE_ROOT")
     for kind in DIAGNOSTIC_FILES:
         p.add_argument("--" + kind, nargs=2, metavar=("ROLE", "RELATIVE_PATH"))
+    p = commands.add_parser("replay-diagnosis", help="Verify and interpret a private diagnostic ZIP offline")
+    p.add_argument("--archive", required=True, type=Path)
+    p.add_argument("--packet", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        root = args.root.resolve(strict=True)
+        root = args.root.resolve(strict=True) if args.action != "replay-diagnosis" else None
         if args.action == "prepare":
             result = prepare(root, decode(args.request.read_bytes()), args.output,
                              environment_read(args.environment) if args.environment else None)
@@ -2823,9 +3106,18 @@ def main(argv=None):
         elif args.action == "diagnose":
             files = {kind: getattr(args, kind.replace("-", "_")) for kind in DIAGNOSTIC_FILES
                      if getattr(args, kind.replace("-", "_")) is not None}
-            result = diagnose_result(environment_read(args.environment), files, packet=args.packet,
-                                     owner=args.owner, source_commit=args.source_commit,
-                                     attempt_sha256=args.attempt_sha256, request_id=args.request_id)
+            environment = environment_read(args.environment)
+            if args.output is None:
+                result = diagnose_result(environment, files, packet=args.packet, owner=args.owner,
+                                         source_commit=args.source_commit, attempt_sha256=args.attempt_sha256,
+                                         request_id=args.request_id)
+            else:
+                require(all(value is None for value in (args.owner, args.source_commit, args.attempt_sha256,
+                                                        args.request_id)),
+                        "diagnostic_packet_expectations_cannot_be_overridden")
+                result = package_diagnosis(environment, files, packet=args.packet, output=args.output)
+        elif args.action == "replay-diagnosis":
+            result = replay_diagnosis(args.archive, packet=args.packet)
         else:
             raw_status = args.owner_status.read_bytes()
             ingest_result(args.packet, decode(raw_status),

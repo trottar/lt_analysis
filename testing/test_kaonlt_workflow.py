@@ -2235,6 +2235,505 @@ class WorkflowTests(unittest.TestCase):
                 self.assertRaisesRegex(w.Blocked, "input_changed_during_collection"):
             w.diagnose_result(env, evidence, owner=w.NATIVE_OWNER)
 
+    def diagnostic_archive_fixture(self):
+        native = self.native_fixture(bound=True)
+        packet = self.ready(native["request"], self.production_environment())
+        members, _, source = w.packet_read(packet)
+        publication = w.decode(members["publication.json"])
+        status = self.native_diagnostic_record(native, "launcher_write_preflight",
+            status="failed", failure_reason="launcher_destination_invalid:main_simc_outputs:resolved_target_mismatch",
+            collector_source_preflight_completed=True,
+            execution_binding=w.invocation_receipt(source, publication))
+        custody = self.base / "original-custody"
+        custody.mkdir()
+        environment = dict(native["environment"], PRIVATE=str(custody))
+        return native, packet, environment, custody, status
+
+    def test_r2_cli_exact_private_return_and_offline_replay(self):
+        _, packet, env, custody, status = self.diagnostic_archive_fixture()
+        status_bytes = (json.dumps(status, indent=1) + "\r\n").encode()
+        terminal_bytes = b"Canonical-five gate failed: wrong_branch: /private/user/path\r\n"
+        originals = {"status": status_bytes, "terminal": terminal_bytes,
+                     "bundle": b"partial transfer\0", "run-summary": b'{"partial":true}\r\n'}
+        environment = custody / "environment.json"
+        environment.write_bytes(w.encode(env))
+        command = [sys.executable, "-B", str(MODULE), "diagnose", "--packet", str(packet),
+                   "--environment", str(environment)]
+        for kind, raw in originals.items():
+            name = "private-" + kind
+            (custody / name).write_bytes(raw)
+            command.extend(("--" + kind, "PRIVATE", name))
+        bundle = Path(env["BUNDLE_ROOT"])
+        first, second = bundle / "first.zip", bundle / "second.zip"
+        reports = []
+        for output in (first, second):
+            result = subprocess.run(command + ["--output", str(output)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            reports.append(json.loads(result.stdout))
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        refused = bundle / "refused.zip"
+        rejected = subprocess.run(command + ["--output", str(refused), "--log", "PRIVATE", "missing"],
+                                  capture_output=True, text=True)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(json.loads(rejected.stderr)["first_failed_invariant"],
+                         "file_missing_or_outside_role:diagnostic_log")
+        self.assertEqual(rejected.stdout, "")
+        self.assertFalse(refused.exists())
+        report = reports[0]["diagnosis"]
+        self.assertEqual(report["classification"], "failed")
+        self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
+        self.assertEqual(report["first_failed_stage"], "launcher_write_preflight")
+        self.assertEqual(report["recorded_failure"]["role"], "main_simc_outputs")
+        self.assertEqual(report["missing_roles"], [])
+        self.assertEqual(report["terminal_attribution"], "unestablished")
+        self.assertEqual(report["evidence"]["bundle"]["binding"], "unestablished")
+        with zipfile.ZipFile(first) as archive:
+            self.assertEqual(archive.namelist(), sorted(archive.namelist()))
+            for kind, raw in originals.items():
+                self.assertEqual(archive.read(w.DIAGNOSTIC_MEMBERS[kind]), raw)
+                self.assertEqual((custody / ("private-" + kind)).read_bytes(), raw)
+            for name in ("diagnostic.json", "report.json", "manifest.json"):
+                raw = archive.read(name)
+                for private in (b"owner_success", b"private-user", b"/private/user/path",
+                                str(custody).encode(), b"private-status", b"expected_zip_path"):
+                    self.assertNotIn(private, raw)
+        moved = first.rename(self.base / "moved.zip")
+        shutil.rmtree(custody)
+        self.repo.rename(self.base / "unavailable-repo")
+        with patch.object(w, "git", side_effect=AssertionError("offline replay used Git")), \
+             patch("socket.socket", side_effect=AssertionError("offline replay used network")):
+            replay = w.replay_diagnosis(moved, packet=packet)
+        self.assertEqual(replay["diagnosis"], report)
+        result = subprocess.run([sys.executable, "-B", str(MODULE), "--root", str(self.repo),
+                                 "replay-diagnosis", "--archive", str(moved), "--packet", str(packet)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), replay)
+        self.assertEqual(replay["admission"], "diagnostic_only")
+        for use in (lambda: w.packet_read(moved, diagnostic_only=True),
+                    lambda: w.record(moved, "evidence_review", {}, self.out()),
+                    lambda: w.synchronize(self.repo, moved, self.out()),
+                    lambda: w.command(self.repo, moved),
+                    lambda: w.ingest_result(moved, status, env, self.out()),
+                    lambda: w.retrieve(self.repo, moved, environment, self.out())):
+            with self.assertRaisesRegex(w.Blocked, "archive_manifest_schema"):
+                use()
+
+    def test_r2_preserves_failure_timeline_and_complete_success_uses_result(self):
+        native, packet, env, custody, failure = self.diagnostic_archive_fixture()
+        terminal = custody / "terminal.txt"
+        terminal.write_bytes(
+            (f"Canonical-five gate failed: production_execution_binding_mismatch:value_error:{'1' * 64}"
+             f"; stage=f6_3_lineage_preflight; storage=owner_status_write_failed:os_error:{'2' * 64}"
+             "; durable update unconfirmed\n").encode())
+        files = {"terminal": ("PRIVATE", terminal.name)}
+        status = custody / "status.txt"
+        running = dict(failure, status="running", failure_reason=None)
+        identity = {"kind": "value_error", "message_sha256": "3" * 64}
+        e1 = dict(failure, stage="ordinary_checkout_preservation", analysis_started=True,
+                  analysis_returncode=7, failure_reason="analysis_failed",
+                  execution_binding=dict(failure["execution_binding"], child_environment_verified=True),
+                  child_boundary={
+                      "outcome": "exited", "checks": [
+                          {"role": "ordinary_checkout", "error": "ordinary_checkout_changed:porcelain",
+                           "exception": identity},
+                          {"role": "installed_ltsep", "error": "installed_ltsep_changed", "exception": identity}]})
+        interrupted = dict(e1, failure_reason="analysis_child_interrupted", child_boundary={
+            "outcome": "interrupted", "checks": [{"role": "ordinary_checkout"}, {"role": "installed_ltsep"}],
+            "exception": {"kind": "interruption", "message_sha256": "4" * 64}})
+        del interrupted["analysis_returncode"]
+        for raw, classification, stage, first, missing, attribution in (
+            (None, "terminal_failure_unbound", None, None, ["status"], "unestablished"),
+            (b'{"bad":', "terminal_failure_unbound", None, None, [], "unestablished"),
+            (w.encode(running), "incomplete", "launcher_write_preflight", None, [],
+             "matched_expected_source_and_attempt"),
+            (w.encode(e1), "failed", "ordinary_checkout_preservation", "analysis", ["log"],
+             "matched_expected_source_and_attempt"),
+            (w.encode(interrupted), "failed", "ordinary_checkout_preservation", "analysis", ["log"],
+             "matched_expected_source_and_attempt"),
+            (w.encode(dict(e1, analysis_returncode=0)), "conflicting", "ordinary_checkout_preservation",
+             None, ["log"], "unestablished"),
+            (w.encode(dict(failure, expected_zip_path="/private/wrong.zip")), "conflicting",
+             "launcher_write_preflight", None, [], "unestablished"),
+        ):
+            with self.subTest(classification=classification, stage=stage):
+                named = dict(files)
+                if raw is not None:
+                    status.write_bytes(raw)
+                    named["status"] = ("PRIVATE", status.name)
+                output = Path(env["BUNDLE_ROOT"]) / self.out().name
+                result = w.package_diagnosis(env, named, packet=packet, output=output)
+                report = result["diagnosis"]
+                self.assertEqual(w.replay_diagnosis(output, packet=packet)["diagnosis"], report)
+                self.assertEqual(report["classification"], classification)
+                self.assertEqual(report["last_recorded_stage"], stage)
+                self.assertEqual(report["first_failed_stage"], first)
+                self.assertEqual(report["missing_roles"], missing)
+                self.assertEqual(report["attribution"], attribution)
+                self.assertTrue(report["terminal_durable_update_unconfirmed"])
+                self.assertEqual(report["terminal_attribution"], "unestablished")
+                if raw == w.encode(e1):
+                    self.assertEqual(report["child"]["exit"], 7)
+                    self.assertEqual([item["role"] for item in report["preservation_errors"]],
+                                     ["ordinary_checkout", "installed_ltsep"])
+                if raw == w.encode(interrupted):
+                    self.assertEqual(report["child"]["state"], "interrupted")
+                    self.assertIsNone(report["child"]["exit"])
+        with self.assertRaisesRegex(w.Blocked, "owner_not_successful"):
+            w.ingest_result(packet, failure, env, self.out())
+        members, _, source = w.packet_read(packet)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(members["publication.json"]), child_verified=True)
+        status_record = self.write_native(native, directory=custody)
+        names = {"bundle": "returned.zip", "log": "returned.log",
+                 "run-summary": "returned-run-summary.json", "status": "returned-gate-status.json"}
+        success = {kind: ("PRIVATE", name) for kind, name in names.items()}
+        output = Path(env["BUNDLE_ROOT"]) / "diagnostic.zip"
+        incomplete = w.package_diagnosis(env, {"status": success["status"]}, packet=packet, output=output)
+        self.assertEqual(incomplete["diagnosis"]["classification"], "transfer_incomplete")
+        self.assertEqual(incomplete["diagnosis"]["missing_roles"], ["bundle", "log", "run-summary"])
+        output.unlink()
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_complete_return_use_result"):
+            w.package_diagnosis(env, success, packet=packet, output=output)
+        self.assertFalse(output.exists())
+        for name in names.values():
+            shutil.copyfile(custody / name, Path(env["BUNDLE_ROOT"]) / name)
+        w.ingest_result(packet, status_record, env, output, (custody / names["status"]).read_bytes())
+        self.assertTrue(w.decode(w.packet_read(output)[0]["result.json"])["owner_success"])
+        (custody / names["run-summary"]).write_bytes(b'{"forged":true}')
+        partial = Path(env["BUNDLE_ROOT"]) / "conflict.zip"
+        report = w.package_diagnosis(env, success, packet=packet, output=partial)["diagnosis"]
+        self.assertEqual(report["classification"], "conflicting")
+        self.assertEqual(report["evidence"]["run-summary"]["binding"], "conflict")
+        self.assertEqual(w.replay_diagnosis(partial, packet=packet)["diagnosis"], report)
+        forged = (custody / names["run-summary"]).read_bytes()
+        status_record["companion_evidence"]["run_summary"].update(w.member_identity(forged))
+        (custody / names["status"]).write_bytes(w.encode(status_record))
+        report = w.package_diagnosis(env, success, packet=packet,
+            output=Path(env["BUNDLE_ROOT"]) / "coherent-outer-hashes.zip")["diagnosis"]
+        self.assertEqual(report["classification"], "conflicting")
+        self.assertIn("original_success_claim_fails_native_validation", report["uncertainty"])
+
+    def test_r2_bounded_large_original_and_closed_archive_validation(self):
+        _, packet, env, custody, _ = self.diagnostic_archive_fixture()
+        log = custody / "large.log"
+        with log.open("wb") as stream:
+            stream.write(b"private original log\r\n")
+            stream.truncate(33 * 1024 * 1024 + 1)
+        output = Path(env["BUNDLE_ROOT"]) / "diagnostic.zip"
+        original_open, original_read = Path.open, zipfile.ZipExtFile.read
+        original_name = w.DIAGNOSTIC_MEMBERS["log"]
+        observations = set()
+
+        @contextmanager
+        def guarded_open(path, *args, **kwargs):
+            with original_open(path, *args, **kwargs) as stream:
+                if path == log:
+                    read = stream.read
+                    def bounded(count=-1):
+                        self.assertTrue(0 < count <= 1024 * 1024)
+                        observations.add("file")
+                        return read(count)
+                    stream.read = bounded
+                yield stream
+
+        def guarded_read(stream, count=-1):
+            if stream.name == original_name:
+                self.assertTrue(0 < count <= 1024 * 1024)
+                observations.add("zip")
+            return original_read(stream, count)
+
+        with patch.object(Path, "open", guarded_open), patch.object(zipfile.ZipExtFile, "read", guarded_read):
+            w.package_diagnosis(env, {"log": ("PRIVATE", log.name)}, packet=packet, output=output)
+            replay = w.replay_diagnosis(output, packet=packet)
+            with zipfile.ZipFile(output) as archive, archive.open(original_name) as member, log.open("rb") as raw:
+                for chunk in iter(lambda: raw.read(1024 * 1024), b""):
+                    self.assertEqual(member.read(len(chunk)), chunk)
+                self.assertEqual(member.read(1), b"")
+        self.assertEqual(observations, {"file", "zip"})
+        self.assertEqual(replay["diagnosis"]["missing_roles"], ["status"])
+        self.assertEqual(replay["diagnosis"]["evidence"]["log"]["bytes"], log.stat().st_size)
+        terminal = custody / "terminal"
+        terminal.write_bytes(b"Canonical-five gate failed: wrong_branch\n")
+        small = Path(env["BUNDLE_ROOT"]) / "small.zip"
+        w.package_diagnosis(env, {"terminal": ("PRIVATE", terminal.name)}, packet=packet, output=small)
+        with zipfile.ZipFile(small) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        manifest = w.decode(members["manifest.json"])
+        terminal_name = w.DIAGNOSTIC_MEMBERS["terminal"]
+
+        def forged(changes, *, rehash=False, duplicate=False):
+            changed = dict(members, **changes)
+            if rehash:
+                changed["manifest.json"] = w.encode({"schema": w.DIAGNOSTIC_ARCHIVE_SCHEMA,
+                    "files": {name: w.member_identity(raw) for name, raw in changed.items()
+                              if name != "manifest.json"}})
+            target = self.out()
+            with zipfile.ZipFile(target, "w") as archive:
+                for name, raw in sorted(changed.items()):
+                    archive.writestr(name, raw)
+                if duplicate:
+                    with self.assertWarns(UserWarning):
+                        archive.writestr(terminal_name, changed[terminal_name])
+            return target
+
+        for override, error, options in (
+            ({terminal_name: b"z" * len(members[terminal_name])}, "archive_checksum_mismatch", {}),
+            ({terminal_name: b"short"}, "archive_checksum_mismatch", {}),
+            ({"report.json": w.encode({"classification": "success", "owner_success": True})},
+             "diagnostic_archive_report_mismatch", {"rehash": True}),
+            ({"result.json": w.encode({"owner_success": True})}, "diagnostic_archive_inventory_invalid",
+             {"rehash": True}),
+            ({"../escape": b"x"}, "relative_path_invalid", {"rehash": True}),
+            ({}, "archive_duplicate_member", {"duplicate": True}),
+        ):
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(w.Blocked, error):
+                    w.replay_diagnosis(forged(override, **options), packet=packet)
+        self.assertEqual(manifest["schema"], w.DIAGNOSTIC_ARCHIVE_SCHEMA)
+        other = self.out()
+        other.write_bytes(packet.read_bytes())
+        with zipfile.ZipFile(other, "a") as archive:
+            archive.comment = b"different transport bytes"
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_reviewed_packet_mismatch"):
+            w.replay_diagnosis(small, packet=other)
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_archive_requires_canonical_five_production"):
+            w.replay_diagnosis(small, packet=self.prepare())
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_archive_inventory_invalid"):
+            w.replay_diagnosis(packet, packet=packet)
+
+    def test_r2_refusal_preserves_originals_and_does_not_publish(self):
+        _, packet, env, custody, _ = self.diagnostic_archive_fixture()
+        log = custody / "log"
+        log.write_bytes(b"original")
+        files = {"log": ("PRIVATE", log.name)}
+        bundle = Path(env["BUNDLE_ROOT"])
+        output = bundle / "diagnosis.zip"
+        alias = custody / "hardlink"
+        os.link(log, alias)
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_evidence_alias"):
+            w.package_diagnosis(env, files, packet=packet, output=output)
+        alias.unlink()
+        if os.name != "nt":
+            alias.symlink_to(log)
+            with self.assertRaisesRegex(w.Blocked, "diagnostic_evidence_alias"):
+                w.package_diagnosis(env, {"log": ("PRIVATE", alias.name)}, packet=packet, output=output)
+            output_alias = bundle / "alias"
+            output_alias.symlink_to(bundle, target_is_directory=True)
+            with self.assertRaisesRegex(w.Blocked, "diagnostic_output_alias"):
+                w.package_diagnosis(env, files, packet=packet, output=output_alias / output.name)
+            output_alias.unlink()
+        for named, error in (
+                ({}, "diagnostic_evidence_required"),
+                ({**files, "terminal": ("PRIVATE", "missing")}, "file_missing_or_outside_role:diagnostic_terminal"),
+                ({"log": ("PRIVATE", "../escape")}, "relative_path_invalid"),
+                ({"terminal": ("MISSING", "missing")}, "diagnostic_role_missing:terminal"),
+                ({**files, "bundle": files["log"]}, "diagnostic_evidence_role_collision")):
+            with self.subTest(error=error), self.assertRaisesRegex(w.Blocked, error):
+                w.package_diagnosis(env, named, packet=packet, output=output)
+            self.assertFalse(output.exists())
+        original_open = Path.open
+        def deny(path, *args, **kwargs):
+            if path == log:
+                raise PermissionError("private exception")
+            return original_open(path, *args, **kwargs)
+        with patch.object(Path, "open", deny), self.assertRaisesRegex(
+                w.Blocked, "^diagnostic_evidence_unreadable:log$"):
+            w.package_diagnosis(env, files, packet=packet, output=output)
+        output.write_bytes(b"occupied")
+        with self.assertRaisesRegex(w.Blocked, "output_exists"):
+            w.package_diagnosis(env, files, packet=packet, output=output)
+        self.assertEqual(output.read_bytes(), b"occupied")
+        output.unlink()
+        before = set(bundle.iterdir())
+        original_digest = w.digest_stream
+        def mutate(stream, destination=None):
+            if destination is not None and Path(stream.name) == log:
+                with log.open("ab") as changed:
+                    changed.write(b" changed by test")
+            return original_digest(stream, destination)
+        with patch.object(w, "digest_stream", side_effect=mutate), self.assertRaisesRegex(
+                w.Blocked, "input_changed_during_packaging|payload_changed_during_packaging"):
+            w.package_diagnosis(env, files, packet=packet, output=output)
+        self.assertEqual(log.read_bytes(), b"original changed by test")
+        self.assertEqual(set(bundle.iterdir()), before)
+        verify = w.diagnostic_archive_records
+        def occupy(path, reviewed):
+            result = verify(path, reviewed)
+            output.write_bytes(b"another writer")
+            return result
+        with patch.object(w, "diagnostic_archive_records", side_effect=occupy), \
+                self.assertRaisesRegex(w.Blocked, "output_exists"):
+            w.package_diagnosis(env, files, packet=packet, output=output)
+        self.assertEqual(output.read_bytes(), b"another writer")
+        self.assertEqual(set(bundle.iterdir()), before | {output})
+
+    def test_r2_private_environment_is_never_diagnostic_evidence(self):
+        _, packet, env, custody, _ = self.diagnostic_archive_fixture()
+        private = custody / "environment.json"
+        raw = w.encode(env)
+        private.write_bytes(raw)
+        alias = custody / "private-environment-link"
+        os.link(private, alias)
+        copied = custody / "private-environment-copy"
+        copied.write_bytes(raw)
+        bundle = Path(env["BUNDLE_ROOT"])
+        output = bundle / "refused.zip"
+        cases = [(private, private, "log"), (private, alias, "status"),
+                 (alias, private, "terminal"), (private, copied, "bundle")]
+        symbolic = custody / "private-environment-symlink"
+        try:
+            symbolic.symlink_to(private)
+        except OSError:
+            if os.name != "nt":
+                raise
+        else:
+            cases.append((private, symbolic, "run-summary"))
+        for config, supplied, kind in cases:
+            with self.subTest(config=config.name, evidence=supplied.name, role=kind):
+                environment = w.environment_read(config)
+                files = {kind: ("PRIVATE", supplied.name)}
+                error = "diagnostic_private_environment:diagnostic_" + kind
+                with self.assertRaisesRegex(w.Blocked, "^" + error + "$"):
+                    w.package_diagnosis(environment, files, packet=packet, output=output)
+                with self.assertRaisesRegex(w.Blocked, "^" + error + "$"):
+                    w.diagnose_result(environment, files, packet=packet)
+                command = [sys.executable, "-B", str(MODULE), "diagnose", "--packet", str(packet),
+                           "--environment", str(config), "--" + kind, "PRIVATE", supplied.name]
+                run = subprocess.run(command + ["--output", str(output)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(json.loads(run.stderr)["first_failed_invariant"], error)
+                self.assertNotIn(str(custody), run.stderr)
+                self.assertEqual(run.stdout, "")
+                self.assertFalse(output.exists())
+                self.assertEqual(supplied.read_bytes(), raw)
+        terminal = custody / "actual-terminal.txt"
+        terminal.write_bytes(b"Canonical-five gate failed: wrong_branch\n")
+        before = set(bundle.iterdir())
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_private_environment:diagnostic_log"):
+            w.package_diagnosis(w.environment_read(private),
+                {"terminal": ("PRIVATE", terminal.name), "log": ("PRIVATE", private.name)},
+                packet=packet, output=output)
+        self.assertEqual(set(bundle.iterdir()), before)
+        self.assertEqual(private.read_bytes(), raw)
+        environment = w.environment_read(private)
+        replacement = custody / "new-environment.json"
+        replacement_raw = w.encode({**env, "ALTERNATE": str(bundle)})
+        replacement.write_bytes(replacement_raw)
+        replacement.replace(private)
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_private_environment:diagnostic_log"):
+            w.package_diagnosis(environment, {"log": ("PRIVATE", private.name)}, packet=packet, output=output)
+        self.assertEqual(private.read_bytes(), replacement_raw)
+        self.assertEqual(set(bundle.iterdir()), before)
+
+    def test_r2_diagnostic_metadata_boundaries_preserve_attribution(self):
+        _, packet, env, custody, failure = self.diagnostic_archive_fixture()
+        status, terminal = custody / "status", custody / "terminal"
+        bundle = Path(env["BUNDLE_ROOT"])
+        expected = w.encode(failure)
+        terminal_line = b"Canonical-five gate failed: wrong_branch\r\n"
+        metadata_limit = w.DIAGNOSTIC_METADATA_LIMIT
+        kinds = {"status": status, "terminal": terminal}
+        files = {kind: ("PRIVATE", path.name) for kind, path in kinds.items()}
+        observations = set()
+        original_open, original_read = Path.open, zipfile.ZipExtFile.read
+
+        @contextmanager
+        def guarded_open(path, *args, **kwargs):
+            with original_open(path, *args, **kwargs) as stream:
+                if path in kinds.values() and args == ("rb",):
+                    read = stream.read
+                    def bounded(count=-1):
+                        self.assertTrue(0 < count <= 1024 * 1024)
+                        observations.add(path.name)
+                        return read(count)
+                    stream.read = bounded
+                yield stream
+
+        def guarded_read(stream, count=-1):
+            if stream.name in {w.DIAGNOSTIC_MEMBERS[kind] for kind in files}:
+                self.assertTrue(0 < count <= 1024 * 1024)
+                observations.add(stream.name)
+            return original_read(stream, count)
+
+        for size in (1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1, metadata_limit):
+            with self.subTest(size=size):
+                status.write_bytes(b" " * (size - len(expected)) + expected)
+                terminal.write_bytes(b"x" * (size - len(terminal_line) - 1) + b"\n" + terminal_line)
+                output = bundle / f"boundary-{size}.zip"
+                with patch.object(Path, "open", guarded_open), patch.object(zipfile.ZipExtFile, "read", guarded_read):
+                    before = w.diagnose_result(env, files, packet=packet)
+                    report = w.package_diagnosis(env, files, packet=packet, output=output)["diagnosis"]
+                    replay = w.replay_diagnosis(output, packet=packet)["diagnosis"]
+                self.assertEqual(replay, report)
+                for row in (before, report, replay):
+                    self.assertEqual(row["classification"], "failed")
+                    self.assertEqual(row["attribution"], "matched_expected_source_and_attempt")
+                    self.assertEqual(row["first_failed_check"], "launcher_destination_invalid")
+                    self.assertEqual(row["recorded_failure"]["role"], "main_simc_outputs")
+                    self.assertEqual(row["terminal_error"]["check"], "wrong_branch")
+                    self.assertEqual(row["missing_roles"], [])
+                with zipfile.ZipFile(output) as archive:
+                    for kind, path in kinds.items():
+                        self.assertEqual(archive.read(w.DIAGNOSTIC_MEMBERS[kind]), path.read_bytes())
+        self.assertEqual(observations, {"status", "terminal", "original/status", "original/terminal"})
+        for kind in w.DIAGNOSTIC_METADATA_KINDS:
+            oversized = custody / "oversized"
+            with oversized.open("wb") as stream:
+                stream.truncate(metadata_limit + 1)
+            output = bundle / "oversized.zip"
+            with self.subTest(kind=kind), self.assertRaisesRegex(w.Blocked, "diagnostic_metadata_too_large"):
+                w.package_diagnosis(env, {kind: ("PRIVATE", oversized.name)}, packet=packet, output=output)
+            self.assertFalse(output.exists())
+        # The replay reader independently rejects over-limit evidence in a rehashed ZIP.
+        with zipfile.ZipFile(bundle / f"boundary-{metadata_limit}.zip") as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        manifest = w.decode(members["manifest.json"])
+        members["original/status"] += b" "
+        manifest["files"]["original/status"] = w.member_identity(members["original/status"])
+        members["manifest.json"] = w.encode(manifest)
+        with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as archive:
+            for name, raw in members.items():
+                archive.writestr(name, raw)
+        with self.assertRaisesRegex(w.Blocked, "diagnostic_metadata_too_large"):
+            w.replay_diagnosis(output, packet=packet)
+
+    def test_r2_large_complete_success_routes_through_result(self):
+        native, packet, env, custody, _ = self.diagnostic_archive_fixture()
+        members, _, source = w.packet_read(packet)
+        native["status"]["execution_binding"] = w.invocation_receipt(
+            source, w.decode(members["publication.json"]), child_verified=True)
+        bundle = Path(env["BUNDLE_ROOT"])
+        status = self.write_native(native, directory=bundle)
+        names = {"status": "returned-gate-status.json", "log": "returned.log",
+                 "run-summary": "returned-run-summary.json", "bundle": "returned.zip"}
+        files = {kind: ("BUNDLE_ROOT", name) for kind, name in names.items()}
+        environment = custody / "environment.json"
+        environment.write_bytes(w.encode(env))
+        command = [sys.executable, "-B", str(MODULE), "diagnose", "--packet", str(packet),
+                   "--environment", str(environment)]
+        for kind, (role, name) in files.items():
+            command.extend(("--" + kind, role, name))
+        for size in (1024 * 1024 + 1, w.DIAGNOSTIC_METADATA_LIMIT):
+            with self.subTest(size=size):
+                encoded = w.encode(status)
+                raw = b" " * (size - len(encoded)) + encoded
+                status_path = bundle / names["status"]
+                status_path.write_bytes(raw)
+                rejected = bundle / "refused.zip"
+                run = subprocess.run(command + ["--output", str(rejected)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(json.loads(run.stderr)["first_failed_invariant"],
+                                 "diagnostic_complete_return_use_result")
+                self.assertFalse(rejected.exists())
+                admitted = bundle / f"result-{size}.zip"
+                w.ingest_result(packet, status, env, admitted, raw)
+                result, _, _ = w.packet_read(admitted)
+                self.assertTrue(w.decode(result["result.json"])["owner_success"])
+                self.assertEqual(result["native/result/owner-status.json"], raw)
+                self.assertEqual(status_path.read_bytes(), raw)
+
     def test_diagnose_rejects_alias_escape(self):
         private = self.base / "private"
         private.mkdir()

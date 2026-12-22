@@ -29,6 +29,19 @@ leave the original artifact-root status without delivered companions.
 The separate direct owner keeps its final status outside the ZIP in the
 sibling attempt directory. Its receipt supports diagnosis only.
 
+For an unsuccessful synchronized canonical-five production attempt, use
+`diagnose --packet ... --environment ... --output ...` with the named
+originals above. Choose a fresh ZIP under `BUNDLE_ROOT`. Keep it private
+because originals can contain local paths. Never supply the environment
+file as evidence. Status, terminal and run summary each have a 32 MiB
+limit. Logs and partial bundles stream separately. Return a complete
+success through `result`.
+
+Run `replay-diagnosis --archive ... --packet ...` offline with the exact
+synchronized packet held independently. Replay checks archive integrity
+and recomputes the diagnosis. It cannot authenticate the producer or grant
+success or review credit. Terminal-only evidence remains unbound.
+
 For a failure before the child starts, supply the captured terminal output
 with `--terminal`. Include the original status if this attempt saved one.
 A rejected packet may have no status. An initial collision leaves an older
