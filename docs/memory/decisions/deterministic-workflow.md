@@ -264,6 +264,19 @@ The owner rechecks the binding before storage admission and before the child.
 Keep the rendered invocation private. Existing source pins, isolation checks,
 validators and scientific admissions remain in force.
 
+After admission and initial status publication, the canonical-five packet
+owner uses a private workspace under the verified installed VOLATILEPATH.
+It creates a full local clone for Git administration and detached analysis
+and collector worktrees. The ordinary checkout remains the source for
+publication and preservation checks. Allow space for the clone and concurrent
+worktrees. The collector creates its effective profile exclusively in a
+separate directory outside child scratch and checks its identity before
+collection and cleanup. A refused cleanup blocks success. Preserve the
+status and inspect the retained workspace before any manual cleanup.
+
+These controls cover owner-managed workspace and scratch. Verify external
+launcher links and writable targets separately before farm execution.
+
 For synchronized retrieval, the workstation can render `command --packet ...`
 without a private environment or access to retained files. The quoted tcsh
 roles refer to the execution host. Rendering checks the reviewed request and

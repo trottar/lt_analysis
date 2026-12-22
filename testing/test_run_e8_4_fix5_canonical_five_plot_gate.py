@@ -255,6 +255,7 @@ class OwnerTests(unittest.TestCase):
             with patch.dict(os.environ, {"PYTHONPATH": str(package.parent), "FIXTURE_REDIRECT": ""}), \
                     patch.object(owner.subprocess, "run", side_effect=self.local_python):
                 env, overlay = owner.prepare_runtime_overlay(repo, worktree)
+                Path(overlay["baseline_paths"]["VOLATILEPATH"]).mkdir()
                 _, digest = workflow.producer_resolver(python, repo)
                 observed = {"host": {"python3_entry": workflow.sha(python.as_posix().encode()),
                     "python3_binary": workflow.executable_digest(python), "python": "fixture-runtime",
@@ -262,7 +263,8 @@ class OwnerTests(unittest.TestCase):
                 invocation = {"verifier": workflow, "repo": repo, "transport": ("packet", "private", SHA),
                               "argv": []}
                 with patch.object(workflow, "verify_owner_invocation",
-                                  return_value=({"child_environment_verified": False}, observed, (), repo)), \
+                                  return_value=({"child_environment_verified": False}, observed, (),
+                                                Path(overlay["baseline_paths"]["VOLATILEPATH"]))), \
                         patch.object(workflow, "launcher_python", return_value=python), \
                         patch.object(workflow, "python_runtime", return_value=(python, "fixture-runtime")):
                     def verify_child(child_env):
@@ -445,9 +447,12 @@ class OwnerTests(unittest.TestCase):
     def exercise(self, directory, defect=None, cli=False, lineage_override=None, preflight_only=False,
                  packet_edge=None, *, child_exit=None, child_error=None, resolver_changed=False,
                  boundary_observations=None, fail_status_at=None, fail_cleanup=False,
-                 pre_child_canary=None):
+                 pre_child_canary=None, real_placement=False):
         root = Path(directory).resolve()
-        repo = root / "ordinary"; repo.mkdir()
+        if real_placement:
+            repo, _, package, config = self.runtime_fixture(directory)
+        else:
+            repo = root / "ordinary"; repo.mkdir()
         outdir = root / "volatile/OUTPUT/Analysis/KaonLT"; outdir.mkdir(parents=True)
         output_root = root / "volatile" if packet_edge is not None else root
         output = output_root / "fresh.zip"
@@ -462,7 +467,28 @@ class OwnerTests(unittest.TestCase):
             path.write_bytes(b"accepted farm-local bytes")
         primary_bytes = {name: (repo / name).read_bytes() for name in owner.FARM_OUTPUTS}
         dirty = " M src/models/xmodel_kaon_pl.f\n?? src/kaon/functions/Q4p4W2p74.model"
-        profile = owner.resolved_profile(repo, SHA)
+        real_git = owner.git
+        source_commit, base = SHA, owner.BASE_HEAD
+        if real_placement:
+            real_git(repo, "init", "-q", "-b", "test")
+            real_git(repo, "config", "user.name", "Fixture")
+            real_git(repo, "config", "user.email", "fixture@example.invalid")
+            real_git(repo, "commit", "--allow-empty", "-qm", "fixture base")
+            base = real_git(repo, "rev-parse", "HEAD")
+            profile_path = repo / owner.PROFILE
+            raw_profile = profile_path.read_text(encoding="utf-8")
+            profile_path.write_text(raw_profile.replace(owner.BASE_HEAD, base), encoding="utf-8")
+            fields = owner.read_path_config(config.read_bytes())
+            fields["VOLATILEPATH"] = str(root / "volatile")
+            config.write_text("".join(f"{key}={value}\n" for key, value in fields.items()), encoding="utf-8")
+            (repo / "src/main.py").touch()
+            real_git(repo, "add", ".")
+            real_git(repo, "commit", "-qm", "fixture source")
+            source_commit = real_git(repo, "rev-parse", "HEAD")
+            real_git(repo, "update-ref", "refs/remotes/origin/test", source_commit)
+            real_git(repo, "worktree", "add", "--detach", str(root / "existing-worktree"), base)
+        with patch.object(owner, "BASE_HEAD", base):
+            profile = owner.resolved_profile(repo, source_commit)
         candidates = {}
         for name in owner.CANDIDATES:
             (outdir / name).write_text('{"synthetic": true}')
@@ -474,7 +500,32 @@ class OwnerTests(unittest.TestCase):
             installed.write_bytes(b"installed resolver fixture")
             installed_before[str(installed)] = owner.sha256(installed)
         original_status = owner.accepted.gate_status_path(outdir, output)
+        placements = []
         ran = False
+        def inspect_workspace(tree):
+            common = Path(real_git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+            workspace = common.parent.parent
+            self.assertEqual(workspace.parent, root / "volatile")
+            self.assertEqual(common, workspace / "git/.git")
+            self.assertTrue(tree.is_relative_to(workspace))
+            self.assertTrue(tree.as_posix() in real_git(tree, "worktree", "list", "--porcelain"))
+            self.assertEqual(real_git(repo, "worktree", "list", "--porcelain"), ordinary_registry)
+            self.assertEqual(Path(tempfile.gettempdir()), workspace / "scratch")
+            self.assertEqual(os.environ["GIT_OPTIONAL_LOCKS"], "0")
+            self.assertNotIn("GIT_DIR", os.environ)
+            self.assertNotIn("GIT_INDEX_FILE", os.environ)
+            placements.append((tree.name, workspace))
+            return workspace
+
+        if real_placement:
+            ordinary_registry = real_git(repo, "worktree", "list", "--porcelain")
+            ambient = root / "ambient"
+            ambient.mkdir()
+            (ambient / "canary").write_bytes(b"ambient scratch canary")
+            def protected_inventory():
+                return {p: owner.sha256(p) for target in (repo, package, root / "existing-worktree", ambient)
+                        for p in target.rglob("*") if p.is_file()}
+            protected_bytes = protected_inventory()
         def materialization(directory):
             if defect == "materialization":
                 raise ValueError("materialization_hash_mismatch:" + pre_child_canary if pre_child_canary
@@ -493,6 +544,16 @@ class OwnerTests(unittest.TestCase):
                     "settings": [{"setting_id": k} for k in owner.F1_SHA256]}
         def git(cwd, *args):
             calls.append((cwd, args))
+            if real_placement:
+                if args[0] == "clone" and defect == "clone":
+                    (Path(args[-1]) / "partial").write_bytes(b"synthetic partial clone")
+                    raise ValueError("synthetic_clone_failure")
+                if args[:2] == ("worktree", "add") and defect == "setup":
+                    raise ValueError("synthetic_setup_failure")
+                result = real_git(cwd, *args)
+                if args[:2] == ("worktree", "remove") and fail_cleanup and ran:
+                    raise ValueError("synthetic_cleanup_failure")
+                return result
             if args[:2] == ("worktree", "add"):
                 worktree = Path(args[-2]); worktree.mkdir()
                 (worktree / "testing").mkdir()
@@ -508,6 +569,7 @@ class OwnerTests(unittest.TestCase):
                     raise OSError(pre_child_canary)
             if args[0] == "branch": return "other" if defect == "branch" and cwd == repo else "test" if cwd == repo else ""
             if args[0] == "rev-parse":
+                if args[1] == "--is-shallow-repository": return "false"
                 if cwd == repo and ((defect == "head" and args[1] == "HEAD") or
                                     (defect == "origin" and args[1] != "HEAD")): return "b" * 40
                 return SHA
@@ -527,6 +589,22 @@ class OwnerTests(unittest.TestCase):
             ran = True; events.append("isolated_analysis")
             self.assertNotEqual(worktree, repo)
             self.assertEqual(worktree.name, "analysis")
+            if real_placement:
+                workspace = inspect_workspace(worktree)
+                self.assertEqual(Path(env["PYTHONPATH"].split(os.pathsep)[0]), worktree.parent / "runtime-python")
+                for name in ("TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "MPLCONFIGDIR", "PYTHONPYCACHEPREFIX"):
+                    self.assertEqual(Path(env[name]), workspace / "scratch")
+                subprocess.run([sys.executable, "-B", "-c",
+                    "import os,tempfile; from pathlib import Path; from ltsep import Root; "
+                    "p=Root(str(Path.cwd()/'src/main.py')); assert Path(p.LTANAPATH)==Path.cwd(); "
+                    "assert tempfile.gettempdir()==os.environ['TMPDIR']; tempfile.mkdtemp(prefix='child-')"],
+                    cwd=worktree, env=env, check=True)
+                (workspace / "scratch/profile.json").write_bytes(b"child-owned profile")
+                if defect == "replacement":
+                    workspace.rename(workspace.with_name(workspace.name + "-moved"))
+                    workspace.mkdir()
+                    (workspace / "foreign").write_bytes(b"do not delete")
+                    raise ValueError("synthetic_child_failure")
             (worktree / "src/models/xmodel_kaon_pl.f").write_bytes(b"runtime rewritten")
             self.assertEqual((repo / "src/models/xmodel_kaon_pl.f").read_bytes(), primary_bytes["src/models/xmodel_kaon_pl.f"])
             if defect == "hash_changed": (repo / "src/models/xmodel_kaon_pl.f").write_bytes(b"unexpected primary mutation")
@@ -578,7 +656,7 @@ class OwnerTests(unittest.TestCase):
             return real_verify(*args)
         checks = [{"name": "required_analysis_commit_ancestor", "returncode": 0, "stdout": "", "stderr": ""},
                   {"name": "committed_files_after_required_analysis_commit", "returncode": 0, "stdout": "", "stderr": ""}]
-        def source_checks(*args):
+        def source_checks(*args, **kwargs):
             events.append("source_recheck" if ran else "source_preflight")
             if defect == "source_preflight":
                 raise ValueError("collector_source_check_failed:" + pre_child_canary if pre_child_canary
@@ -589,13 +667,30 @@ class OwnerTests(unittest.TestCase):
             events.append("collection")
             self.assertNotEqual(kwargs["repo_root"], repo)
             self.assertNotIn("phi", kwargs); self.assertNotIn("epsilon", kwargs)
+            if real_placement:
+                workspace = inspect_workspace(kwargs["repo_root"])
+                self.assertEqual(kwargs["profile_path"].parent.parent, workspace)
+                self.assertNotEqual(kwargs["profile_path"].parent, workspace / "scratch")
+                self.assertTrue(kwargs["profile_path"].is_file())
+                self.assertEqual((workspace / "scratch/profile.json").read_bytes(), b"child-owned profile")
+                self.assertEqual(list((workspace / "scratch").glob("child-*"))[0].parent, workspace / "scratch")
             if defect == "collector": return {"returncode": 1}
             def command_runner(command, cwd=None):
-                return {"command": command, "returncode": 0, "stdout": SHA + "\n" if command[:3] == ["git", "rev-parse", "HEAD"] else "", "stderr": ""}
+                stdout = source_commit + "\n" if command[:3] == ["git", "rev-parse", "HEAD"] else ""
+                if real_placement and command[0] == "git":
+                    stdout = real_git(cwd, *command[1:]) + "\n"
+                return {"command": command, "returncode": 0, "stdout": stdout, "stderr": ""}
             return real_collect(**kwargs, command_runner=command_runner)
         @contextmanager
         def module(worktree):
-            yield SimpleNamespace(collect_validation_bundle=collect)
+            def collect_source_checks(tree, **options):
+                inspect_workspace(tree)
+                self.assertEqual(real_git(tree, "rev-parse", "HEAD"), source_commit)
+                real_git(tree, "merge-base", "--is-ancestor", base, source_commit)
+                events.append("source_recheck" if ran else "source_preflight")
+                return "", checks
+            yield SimpleNamespace(collect_validation_bundle=collect, collect_source_checks=collect_source_checks,
+                                  _committed_identity=owner.collector._committed_identity)
         def verify_zip(*args):
             events.append("zip_verify")
             if defect == "zip": raise ValueError("synthetic_zip_failure")
@@ -627,6 +722,21 @@ class OwnerTests(unittest.TestCase):
                 raise OSError("synthetic private storage failure")
             return real_persist(status, initial=initial)
         with ExitStack() as stack:
+            stack.enter_context(patch.object(owner, "BASE_HEAD", base))
+            if real_placement:
+                pythonpath = os.pathsep.join(filter(None, (str(package.parent), os.environ.get("PYTHONPATH"))))
+                hostile = {"PYTHONPATH": pythonpath, "GIT_DIR": str(ambient / "hostile-git"),
+                           "GIT_INDEX_FILE": str(ambient / "hostile-index"),
+                           "GIT_TRACE": str(ambient / "hostile-trace"), "GIT_OPTIONAL_LOCKS": "1",
+                           "TMPDIR": str(ambient), "TEMP": str(ambient), "TMP": str(ambient)}
+                stack.enter_context(patch.dict(os.environ, hostile))
+                protected_targets = [repo, root, *repo.rglob("*")]
+                for path in protected_targets:
+                    mode = stat.S_IMODE(path.stat().st_mode)
+                    path.chmod(mode & ~0o222)
+                    stack.callback(path.chmod, mode)
+                self.assertFalse(os.access(repo, os.W_OK))
+                self.assertFalse(os.access(root, os.W_OK))
             for name, replacement in {"git": git, "CANDIDATES": candidates, "probe_paths": probes,
                     "verify_candidate_materialization": materialization, "stage_candidates": staging,
                     "lineage_preflight": lineage,
@@ -636,7 +746,8 @@ class OwnerTests(unittest.TestCase):
                     "collector_source_preflight": source_checks, "collection_module": module,
                     "verify_zip": verify_zip, "copy_companion": copy,
                     "verify_ltsep_preservation": ltsep_preserve}.items():
-                stack.enter_context(patch.object(owner, name, replacement))
+                if not real_placement or name not in {"collector_source_preflight", "prepare_runtime_overlay", "probe_paths"}:
+                    stack.enter_context(patch.object(owner, name, replacement))
             if fail_status_at is not None:
                 stack.enter_context(patch.object(owner.GateStatus, "_persist", persist))
             if packet_edge is not None:
@@ -664,7 +775,15 @@ class OwnerTests(unittest.TestCase):
                         self.assertFalse(any(args[0] == "worktree" for _, args in calls))
                     if packet_edge == ("child" if child_boundary else "entry"):
                         raise FixtureBlocked("production_execution_binding_mismatch:fixture")
-                    return ({"schema": owner.PACKET_EXECUTION_SCHEMA, "commit": SHA,
+                    if real_placement and not child_boundary:
+                        entry = workflow.launcher_python()
+                        _, runtime = workflow.python_runtime(entry, repo)
+                        _, resolver = workflow.producer_resolver(entry, repo)
+                        observed["host"] = {"python3_entry": workflow.sha(entry.as_posix().encode()),
+                            "python3_binary": workflow.executable_digest(entry), "python": runtime,
+                            "paths": workflow.execution_path_map_digest(owner.path_fields(repo, repo)),
+                            "ltsep": resolver}
+                    return ({"schema": owner.PACKET_EXECUTION_SCHEMA, "commit": source_commit,
                              "handoff_digest": "1" * 64, "execution_digest": "2" * 64,
                              "child_environment_verified": False}, observed,
                             (executable, repo, outdir, output, root / "materialization"), root / "volatile")
@@ -688,17 +807,24 @@ class OwnerTests(unittest.TestCase):
                 invocation = {"verifier": verifier, "repo": repo, "transport": ("packet", "private", SHA),
                               "argv": [], "admitted": False}
                 stack.enter_context(patch.object(owner, "packet_execution", return_value=invocation))
-                stack.enter_context(patch.object(owner.shutil, "which", return_value=str(executable)))
-                stack.enter_context(patch.object(owner, "import_identity", return_value=imported))
-                stack.enter_context(patch.object(owner, "prepare_runtime_overlay", return_value=(
-                    {}, {"baseline_paths": {}, "original_source_sha256": installed_before if resolver_changed else {},
-                         "overlay_parent": str(overlay), "child_import_identity": imported,
-                         "original_package_identity": imported})))
+                if real_placement:
+                    for name in ("launcher_python", "executable_digest", "python_runtime",
+                                 "producer_resolver", "execution_path_map_digest"):
+                        setattr(verifier, name, getattr(workflow, name))
+                else:
+                    stack.enter_context(patch.object(owner.shutil, "which", return_value=str(executable)))
+                    stack.enter_context(patch.object(owner, "import_identity", return_value=imported))
+                    stack.enter_context(patch.object(owner, "path_fields",
+                        return_value={"VOLATILEPATH": str(root / "volatile")}))
+                    stack.enter_context(patch.object(owner, "prepare_runtime_overlay", return_value=(
+                        {}, {"baseline_paths": {}, "original_source_sha256": installed_before if resolver_changed else {},
+                             "overlay_parent": str(overlay), "child_import_identity": imported,
+                             "original_package_identity": imported})))
                 if not shutil.rmtree.avoids_symlink_attacks:
                     # These tests own the disposable directories and exercise
                     # packet ordering. POSIX cleanup safety has separate fixtures.
                     @contextmanager
-                    def fixture_worktree(repository, source, leaf):
+                    def fixture_worktree(repository, source, leaf, **kwargs):
                         path = root / ("h2-fixture-" + leaf) / leaf
                         path.parent.mkdir()
                         git(repository, "worktree", "add", "--detach", str(path), source)
@@ -706,6 +832,18 @@ class OwnerTests(unittest.TestCase):
                                 lambda: git(repository, "worktree", "remove", "--force", str(path))):
                             yield path
                     stack.enter_context(patch.object(owner, "owned_worktree", fixture_worktree))
+                    @contextmanager
+                    def fixture_workspace(repository, source, invocation):
+                        with tempfile.TemporaryDirectory(dir=invocation["volatile"]) as workspace:
+                            yield Path(workspace), Path(workspace), lambda: None
+                    stack.enter_context(patch.object(owner, "packet_workspace", fixture_workspace))
+                    @contextmanager
+                    def fixture_profile(workspace, guard, profile):
+                        with tempfile.TemporaryDirectory() as directory:
+                            path = Path(directory) / "profile.json"
+                            path.write_text(json.dumps(profile), encoding="utf-8")
+                            yield path, lambda: None
+                    stack.enter_context(patch.object(owner, "packet_collector_profile", fixture_profile))
             if preflight_only:
                 # Explicit tripwires: even an ignored return value is forbidden.
                 for name in ("run_analysis", "verify_completion", "verify_artifacts",
@@ -713,17 +851,32 @@ class OwnerTests(unittest.TestCase):
                              "verify_zip", "deliver_evidence", "copy_companion", "artifact_names"):
                     stack.enter_context(patch.object(owner, name,
                         Mock(side_effect=AssertionError("preflight-only called " + name))))
+            result = None
             try:
                 if cli:
-                    rc = owner.main(["--source-commit", SHA, "--repo", str(repo),
+                    rc = owner.main(["--source-commit", source_commit, "--repo", str(repo),
                                      "--outdir", str(outdir), "--output", str(output),
                                      "--candidate-materialization-dir", str(root / "materialization")] +
                                     (["--lineage-preflight-only"] if preflight_only else []))
                     result = (owner.accepted.gate_status_path(outdir, output) if preflight_only else output) if rc == 0 else None
                 else:
-                    result = owner.execute_gate(repo, outdir, output, SHA, root / "materialization",
+                    result = owner.execute_gate(repo, outdir, output, source_commit, root / "materialization",
                                                 lineage_preflight_only=preflight_only)
             finally:
+                if real_placement:
+                    self.assertEqual(protected_inventory(), protected_bytes)
+                    self.assertEqual(list(ambient.iterdir()), [ambient / "canary"])
+                    self.assertEqual({k: os.environ[k] for k in hostile}, hostile)
+                    workspaces = set((root / "volatile").glob("kaonlt-canonical-five-*"))
+                    if defect == "replacement":
+                        self.assertEqual(len(workspaces), 2)
+                        foreign = next(iter(workspaces - {p for p in workspaces if p.name.endswith("-moved")}))
+                        self.assertEqual((foreign / "foreign").read_bytes(), b"do not delete")
+                    elif not fail_cleanup:
+                        self.assertFalse(workspaces)
+                    if result is not None:
+                        self.assertEqual([role for role, _ in placements], ["source", "analysis", "source", "source"])
+                        self.assertEqual(len({workspace for _, workspace in placements}), 1)
                 if preflight_only:
                     self.assertFalse(ran)
                     self.assertFalse(output.exists())
@@ -748,6 +901,154 @@ class OwnerTests(unittest.TestCase):
                     self.assertFalse(ran)
                     self.assertNotIn("collection", events)
         return result, events, outdir
+
+    @unittest.skipUnless(os.name == "posix" and shutil.rmtree.avoids_symlink_attacks and
+                         os.geteuid() != 0, "requires unprivileged POSIX Git worktrees")
+    def test_real_packet_workspace_with_readonly_checkout(self):
+        cases = (
+            (None, "pass", None, False, None),
+            (None, "entry", None, False, "production_execution_binding_mismatch"),
+            (None, "child", None, False, "production_execution_binding_mismatch"),
+            ("clone", "pass", None, False, "synthetic_clone_failure"),
+            ("setup", "pass", None, False, "synthetic_setup_failure"),
+            ("analysis", "pass", None, False, "analysis_failed"),
+            ("collector", "pass", None, False, "collection_failed"),
+            (None, "pass", ValueError("synthetic child failure"), True, "analysis_child_exception"),
+            ("replacement", "pass", None, False, "analysis_child_exception"),
+        )
+        for defect, edge, child_error, fail_cleanup, expected in cases:
+            with self.subTest(defect=defect, edge=edge, fail_cleanup=fail_cleanup), \
+                    tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()), \
+                    redirect_stderr(io.StringIO()) as stderr:
+                result, _, outdir = self.exercise(directory, defect, cli=True, packet_edge=edge,
+                    child_error=child_error, fail_cleanup=fail_cleanup, real_placement=True)
+                status = outdir / "fresh-gate-status.json"
+                if expected is None:
+                    self.assertTrue(result.is_file(), stderr.getvalue())
+                    self.assertEqual(json.loads(status.read_bytes())["status"], "success")
+                else:
+                    self.assertIsNone(result)
+                    self.assertFalse((outdir.parents[1] / "fresh-gate-status.json").exists())
+                    if edge == "entry":
+                        self.assertFalse(status.exists())
+                        self.assertIn(expected, stderr.getvalue())
+                    else:
+                        record = json.loads(status.read_bytes())
+                        self.assertEqual(record["status"], "failed")
+                        self.assertEqual(record["failure_reason"].partition(":")[0], expected)
+                        if fail_cleanup or defect == "replacement":
+                            self.assertIn("cleanup_exception", record["child_boundary"])
+
+    @unittest.skipUnless(shutil.rmtree.avoids_symlink_attacks, "POSIX workspace identity guards")
+    def test_packet_workspace_revalidates_volatile_before_each_distinct_attempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repo = root / "ordinary"
+            repo.mkdir()
+            volatile = root / "volatile"
+            volatile.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(volatile, target_is_directory=True)
+            owner.git(repo, "init", "-q")
+            owner.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "commit", "--allow-empty", "-qm", "fixture")
+            source = owner.git(repo, "rev-parse", "HEAD")
+            invocation = {"volatile": volatile, "volatile_identity": owner.directory_identity(volatile)}
+            with patch.object(owner, "BASE_HEAD", source), patch.object(owner, "path_fields",
+                    return_value={"VOLATILEPATH": str(alias)}):
+                attempts = []
+                for _ in range(2):
+                    with owner.packet_workspace(repo, source, invocation) as (private, scratch, _):
+                        attempts.append(private.parent)
+                        self.assertEqual(scratch.parent, private.parent)
+                    self.assertFalse(attempts[-1].exists())
+                self.assertNotEqual(*attempts)
+                unrelated = root / "unrelated"
+                unrelated.mkdir()
+                alias.unlink()
+                alias.symlink_to(unrelated, target_is_directory=True)
+                for removed in (False, True):
+                    if removed:
+                        volatile.rmdir()
+                    with patch.object(owner.tempfile, "mkdtemp") as create, \
+                            self.assertRaisesRegex(ValueError, "production_approved_volatile_root_changed"), \
+                            owner.packet_workspace(repo, source, invocation):
+                        self.fail("invalid volatile yielded a workspace")
+                    create.assert_not_called()
+                self.assertEqual(list(unrelated.iterdir()), [])
+
+    def test_packet_git_preflight_preserves_writable_stale_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            owner.git(repo, "init", "-q")
+            source = repo / "fixture"
+            source.write_bytes(b"fixture\n")
+            owner.git(repo, "add", "fixture")
+            owner.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                      "commit", "-qm", "fixture")
+            index = repo / ".git/index"
+            before = index.read_bytes()
+            later = time.time_ns() + 10_000_000_000
+            os.utime(source, ns=(later, later))
+
+            @owner.packet_git_environment
+            def read_only_checks(*, packet_invocation):
+                self.assertEqual(owner.git(repo, "diff", "--check", "HEAD"), "")
+                self.assertEqual(owner.git(repo, "status", "--porcelain=v1"), "")
+
+            read_only_checks(packet_invocation={})
+            self.assertEqual(index.read_bytes(), before)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX exclusive profile and directory identity")
+    def test_packet_profile_refuses_occupied_entries(self):
+        for kind in ("file", "symlink", "hardlink"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory).resolve()
+                canary = workspace / "canary"
+                canary.write_bytes(b"foreign bytes")
+                real_mkdtemp = tempfile.mkdtemp
+
+                def occupied(**options):
+                    created = Path(real_mkdtemp(**options))
+                    entry = created / "profile.json"
+                    if kind == "file":
+                        entry.write_bytes(b"foreign bytes")
+                    elif kind == "symlink":
+                        entry.symlink_to(canary)
+                    else:
+                        os.link(canary, entry)
+                    return str(created)
+
+                with patch.object(owner.tempfile, "mkdtemp", side_effect=occupied), \
+                        self.assertRaises(owner.CleanupFailure) as failed, \
+                        owner.packet_collector_profile(workspace, lambda: None, {}):
+                    self.fail("occupied profile was yielded")
+                self.assertIsInstance(failed.exception.primary, FileExistsError)
+                entry, = workspace.glob("collector-profile-*/profile.json")
+                self.assertEqual(entry.read_bytes(), b"foreign bytes")
+                self.assertEqual(canary.read_bytes(), b"foreign bytes")
+                self.assertEqual(entry.is_symlink(), kind == "symlink")
+                if kind == "hardlink":
+                    self.assertTrue(entry.samefile(canary))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX profile identity and retargeting")
+    def test_packet_profile_preserves_retargeted_paths(self):
+        for target in ("directory", "file"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                workspace = Path(directory).resolve()
+                with self.assertRaises(owner.CleanupFailure) as failed:
+                    with owner.packet_collector_profile(workspace, lambda: None, {"live": True}) as (path, verify):
+                        foreign = path.parent if target == "directory" else path
+                        moved = foreign.with_name(foreign.name + "-moved")
+                        foreign.rename(moved)
+                        if target == "directory":
+                            foreign.mkdir()
+                        path.write_bytes(b"replacement")
+                        verify()
+                self.assertIn("collector_profile_" + target + "_changed", str(failed.exception.primary))
+                self.assertEqual(path.read_bytes(), b"replacement")
+                original = moved / path.name if target == "directory" else moved
+                self.assertEqual(json.loads(original.read_bytes()), {"live": True})
 
     def test_pre_child_failure_publication_preserves_primary_and_actual_saved_bytes(self):
         cases = (

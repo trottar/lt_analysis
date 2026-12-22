@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import csv
+from functools import wraps
 import hashlib
 import importlib.util
 import json
@@ -142,7 +143,7 @@ class CleanupFailure(ValueError):
 
 
 @contextmanager
-def preserve_failure_during_cleanup(cleanup):
+def preserve_failure_during_cleanup(cleanup, *, keep_first_cleanup=False):
     """Run the existing cleanup while retaining a failure from its body."""
     try:
         yield
@@ -150,6 +151,8 @@ def preserve_failure_during_cleanup(cleanup):
         try:
             cleanup()
         except BaseException as secondary:
+            if keep_first_cleanup and isinstance(primary, CleanupFailure):
+                raise primary from secondary
             raise CleanupFailure(primary, secondary) from secondary
         raise
     else:
@@ -440,14 +443,160 @@ def cleanup_path(repo, parent, worktree, leaf):
                 "worktree_cleanup_path_invalid")
 
 
+def directory_identity(path):
+    info = path.lstat()
+    return (info.st_dev, info.st_ino, info.st_uid, info.st_mode)
+
+
 @contextmanager
-def owned_worktree(repo, source_commit, leaf):
+def scoped_environment(values, *, remove=()):
+    previous = {key: os.environ.get(key) for key in (*values, *remove)}
+    try:
+        for key in remove:
+            os.environ.pop(key, None)
+        os.environ.update(values)
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def verify_volatile(invocation):
+    root = invocation["volatile"]
+    require(root.is_dir() and root.resolve(strict=True) == root and
+            directory_identity(root) == invocation["volatile_identity"],
+            "production_approved_volatile_root_changed")
+    return root
+
+
+@contextmanager
+def packet_workspace(repo, source_commit, invocation):
+    root = verify_volatile(invocation)
+    configured = Path(path_fields(repo, repo)["VOLATILEPATH"])
+    require(configured.is_absolute() and configured.resolve(strict=True) == root,
+            "production_approved_volatile_root_changed")
+    require(shutil.rmtree.avoids_symlink_attacks, "worktree_cleanup_not_symlink_safe")
+    verify_volatile(invocation)
+    workspace = Path(tempfile.mkdtemp(prefix="kaonlt-canonical-five-", dir=root))
+    created = directory_identity(workspace)
+    local, scratch = workspace / "git", workspace / "scratch"
+    children = {}
+
+    def verify_workspace():
+        verify_volatile(invocation)
+        require(workspace.resolve(strict=True) == workspace and
+                directory_identity(workspace) == created and created[0] == root.stat().st_dev and
+                created[2] == os.geteuid() and stat.S_IMODE(created[3]) in (0o700, 0o2700),
+                "packet_workspace_identity_changed")
+        for path, identity in children.items():
+            require(path.resolve(strict=True) == path and directory_identity(path) == identity,
+                    "packet_workspace_child_identity_changed")
+
+    def cleanup():
+        verify_workspace()
+        # A retained worktree parent means its own removal guard failed.
+        require(set(workspace.iterdir()) == set(children), "packet_workspace_unvalidated_child_retained")
+        shutil.rmtree(workspace)
+        require(not os.path.lexists(workspace), "packet_workspace_cleanup_incomplete")
+
+    with preserve_failure_during_cleanup(cleanup, keep_first_cleanup=True):
+        verify_workspace()
+        for path in (local, scratch):
+            path.mkdir(mode=0o700)
+            children[path] = directory_identity(path)
+        controls = {name: str(scratch) for name in (
+            "TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "MPLCONFIGDIR", "PYTHONPYCACHEPREFIX")}
+        controls["PYTHONDONTWRITEBYTECODE"] = "1"
+        old_tempdir = tempfile.tempdir
+        with scoped_environment(controls):
+            tempfile.tempdir = str(scratch)
+            try:
+                # Copy objects via upload-pack, without sharing writable Git
+                # administration, hardlinks, or relying on an alternate store.
+                git(workspace, "clone", "--no-local", "--no-checkout", "--quiet",
+                    "--", str(repo), str(local))
+                require(git(local, "rev-parse", "HEAD") == source_commit, "packet_workspace_head_changed")
+                require(git(local, "rev-parse", "--is-shallow-repository") == "false",
+                        "packet_workspace_incomplete_ancestry")
+                git(local, "merge-base", "--is-ancestor", BASE_HEAD, source_commit)
+                verify_workspace()
+                yield local, scratch, verify_workspace
+            finally:
+                tempfile.tempdir = old_tempdir
+
+
+@contextmanager
+def packet_collector_profile(workspace, guard, profile):
+    """Publish the collector's profile in a separate, short-lived directory."""
+    guard()
+    directory = Path(tempfile.mkdtemp(prefix="collector-profile-", dir=workspace))
+    created = directory_identity(directory)
+    effective = directory / "profile.json"
+    payload = json.dumps(profile).encode("utf-8")
+    file_identity = None
+
+    def verify_directory():
+        guard()
+        require(directory.resolve(strict=True) == directory and directory_identity(directory) == created
+                and created[0] == workspace.stat().st_dev and created[2] == os.geteuid()
+                and stat.S_IMODE(created[3]) in (0o700, 0o2700),
+                "collector_profile_directory_changed")
+
+    with ExitStack() as descriptors:
+        verify_directory()
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        descriptors.callback(os.close, parent)
+
+        def verify_file():
+            verify_directory()
+            info = os.stat(effective.name, dir_fd=parent, follow_symlinks=False)
+            require((info.st_dev, info.st_ino) == file_identity and stat.S_ISREG(info.st_mode)
+                    and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600
+                    and info.st_nlink == 1, "collector_profile_file_changed")
+
+        def verify_profile():
+            verify_file()
+            with os.fdopen(os.dup(descriptor), "rb") as stream:
+                stream.seek(0)
+                require(stream.read(len(payload) + 1) == payload, "collector_profile_content_changed")
+            verify_file()
+
+        def cleanup():
+            verify_directory()
+            if file_identity is not None:
+                verify_file()
+                os.unlink(effective.name, dir_fd=parent)
+            verify_directory()
+            directory.rmdir()
+
+        opened = os.fstat(parent)
+        require((opened.st_dev, opened.st_ino, opened.st_uid, opened.st_mode) == created,
+                "collector_profile_directory_changed")
+        with preserve_failure_during_cleanup(cleanup, keep_first_cleanup=True):
+            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            descriptor = os.open(effective.name, flags, 0o600, dir_fd=parent)
+            with os.fdopen(descriptor, "wb", closefd=False) as stream:
+                descriptors.callback(os.close, descriptor)
+                info = os.fstat(stream.fileno())
+                file_identity = (info.st_dev, info.st_ino)
+                verify_file()
+                stream.write(payload)
+            verify_profile()
+            yield effective, verify_profile
+            verify_profile()
+
+
+@contextmanager
+def owned_worktree(repo, source_commit, leaf, *, guard=None):
     require(leaf in {"analysis", "source"}, "worktree_role_invalid")
     require(shutil.rmtree.avoids_symlink_attacks, "worktree_cleanup_not_symlink_safe")
+    if guard is not None:
+        guard()
     root = Path(repo).resolve(strict=True)
-    def identity(path):
-        info = path.lstat()
-        return (info.st_dev, info.st_ino, info.st_uid, info.st_mode)
+    identity = directory_identity
     root_identity = identity(root)
     # Explicit lifetime: no TemporaryDirectory fallback may delete a replacement
     # after a guard has refused cleanup of the original identity.
@@ -456,6 +605,8 @@ def owned_worktree(repo, source_commit, leaf):
     created = parent_identity = worktree_identity = None
 
     def cleanup():
+        if guard is not None:
+            guard()
         require(identity(root) == root_identity, "worktree_repository_identity_changed")
         cleanup_path(repo, parent, worktree, leaf)
         require(created is not None and identity(parent) == created,
@@ -468,6 +619,8 @@ def owned_worktree(repo, source_commit, leaf):
             require(identity(worktree) == worktree_identity, "worktree_identity_changed")
             git(repo, "worktree", "remove", "--force", str(worktree))
             require(not os.path.lexists(worktree), "worktree_cleanup_incomplete")
+            if guard is not None:
+                guard()
             cleanup_path(repo, parent, worktree, leaf)
             require(identity(parent) == parent_identity, "worktree_parent_identity_changed")
             require(shutil.rmtree.avoids_symlink_attacks, "worktree_cleanup_not_symlink_safe")
@@ -488,8 +641,8 @@ def owned_worktree(repo, source_commit, leaf):
         yield worktree
 
 
-def collector_source_preflight(repo, source_commit, profile):
-    with owned_worktree(repo, source_commit, "source") as worktree:
+def collector_source_preflight(repo, source_commit, profile, **workspace_options):
+    with owned_worktree(repo, source_commit, "source", **workspace_options) as worktree:
         with collection_module(worktree) as module, redirect_stdout(sys.stderr):
             require(resolved_profile(worktree, source_commit) == profile, "collector_profile_mismatch")
             _, checks = module.collect_source_checks(worktree,
@@ -1061,6 +1214,8 @@ def verify_packet_execution(invocation, *, original_status=None, worktree=None, 
                             "implementation": sys.implementation.name, "search": sys.path[1:]})
         require(invocation.setdefault("volatile", volatile) == volatile,
                 "production_approved_volatile_root_changed")
+        require(invocation.setdefault("volatile_identity", directory_identity(volatile)) ==
+                directory_identity(volatile), "production_approved_volatile_root_changed")
         if worktree is not None:
             entry = verifier.launcher_python(env)
             require(verifier.sha(entry.as_posix().encode()) == observed["host"]["python3_entry"]
@@ -1087,6 +1242,8 @@ def verify_packet_execution(invocation, *, original_status=None, worktree=None, 
             require(resolver == observed["host"]["ltsep"], "production_child_resolver_changed")
             require(verifier.execution_path_map_digest(producer_paths) ==
                     verifier.execution_path_map_digest(probes[0]["paths"]), "production_child_producer_paths_changed")
+            require(Path(producer_paths["VOLATILEPATH"]).resolve(strict=True) == verify_volatile(invocation),
+                    "production_approved_volatile_root_changed")
             receipt["child_environment_verified"] = True
         return receipt, paths
     except verifier.Blocked as exc:
@@ -1127,6 +1284,24 @@ def write_packet_summary(path, text, invocation):
             temporary.unlink(missing_ok=True)
 
 
+def packet_git_environment(execute):
+    @wraps(execute)
+    def scoped_execution(*args, packet_invocation=None, **kwargs):
+        if packet_invocation is None:
+            return execute(*args, **kwargs)
+        # Bind Git to the explicit checkout from the first owner observation.
+        overrides = tuple(key for key in os.environ if key.upper().startswith("GIT_"))
+        controls = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": "3",
+                    "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+                    "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": os.devnull,
+                    # git diff can refresh cached stat data even with optional locks disabled.
+                    "GIT_CONFIG_KEY_2": "diff.autoRefreshIndex", "GIT_CONFIG_VALUE_2": "false"}
+        with scoped_environment(controls, remove=overrides):
+            return execute(*args, packet_invocation=packet_invocation, **kwargs)
+    return scoped_execution
+
+
+@packet_git_environment
 def execute_gate(repo, outdir, output, source_commit, candidate_materialization_dir,
                  lineage_preflight_only=False, *, packet_invocation=None):
     repo, outdir, output = Path(repo).resolve(), Path(outdir).resolve(), Path(output).resolve()
@@ -1150,40 +1325,55 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
     if packet_invocation is not None:
         packet_invocation["admitted"] = True
     try:
-        if lineage_preflight_only:
-            status.update(mode="lineage-preflight-only",
-                          role="separate lineage gate; not canonical-five runtime validation",
-                          canonical_five_runtime_validation=False, analysis_started=False,
-                          expected_zip_path=None, analysis_log_path=None,
-                          receipt_path=str(status.path))
-        require(not output.exists(), "output_zip_already_exists")
-        require(output.parent.is_dir(), "output_directory_missing")
-        if provenance is None:
-            provenance = preflight(repo, source_commit)
-        if lineage_preflight_only:
-            status.update(ordinary_checkout_before=provenance)
-        profile = resolved_profile(repo, source_commit)
-        status.update("candidate_materialization_verification")
-        materialization = verify_candidate_materialization(candidate_materialization_dir)
-        status.update(candidate_materialization=materialization)
-        if not lineage_preflight_only:
-            before = {name: (path.stat().st_mtime_ns, path.stat().st_size, sha256(path))
-                      for name in artifact_names(profile) if (path := outdir / name).is_file()}
-            log_path = outdir / (output.stem + ".log")
-            require(not log_path.exists(), "run_log_already_exists")
-            status.update("collector_source_preflight")
-            checks = collector_source_preflight(repo, source_commit, profile)
-            status.update(collector_source_preflight_completed=True, collector_source_checks=checks)
-        status.update("candidate_staging")
-        validate_packet_destinations(packet_invocation,
-                                     {outdir / name: "staged_candidate" for name in CANDIDATES})
-        installation = stage_candidates(candidate_materialization_dir, outdir, materialization, status=status)
-        status.update(candidate_installation=installation)
-        with owned_worktree(repo, source_commit, "analysis") as worktree:
+        with ExitStack() as storage:
+            if lineage_preflight_only:
+                status.update(mode="lineage-preflight-only",
+                              role="separate lineage gate; not canonical-five runtime validation",
+                              canonical_five_runtime_validation=False, analysis_started=False,
+                              expected_zip_path=None, analysis_log_path=None,
+                              receipt_path=str(status.path))
+            require(not output.exists(), "output_zip_already_exists")
+            require(output.parent.is_dir(), "output_directory_missing")
+            if provenance is None:
+                provenance = preflight(repo, source_commit)
+            if lineage_preflight_only:
+                status.update(ordinary_checkout_before=provenance)
+            profile = resolved_profile(repo, source_commit)
+            status.update("candidate_materialization_verification")
+            materialization = verify_candidate_materialization(candidate_materialization_dir)
+            status.update(candidate_materialization=materialization)
+            workspace_repo, scratch, workspace_options = repo, None, {}
+            if not lineage_preflight_only:
+                before = {name: (path.stat().st_mtime_ns, path.stat().st_size, sha256(path))
+                          for name in artifact_names(profile) if (path := outdir / name).is_file()}
+                log_path = outdir / (output.stem + ".log")
+                require(not log_path.exists(), "run_log_already_exists")
+                status.update("collector_source_preflight")
+                if packet_invocation is not None:
+                    volatile = verify_volatile(packet_invocation)
+                    # An artifact-role alias back to the volatile root would
+                    # place both artifact and candidate trees over the workspace.
+                    require(outdir != volatile, "packet_workspace_overlaps_artifact_root")
+                    workspace_repo, scratch, guard = storage.enter_context(
+                        packet_workspace(repo, source_commit, packet_invocation))
+                    workspace_options = {"guard": guard}
+                checks = collector_source_preflight(workspace_repo, source_commit, profile, **workspace_options)
+                status.update(collector_source_preflight_completed=True, collector_source_checks=checks)
+            status.update("candidate_staging")
+            validate_packet_destinations(packet_invocation,
+                                         {outdir / name: "staged_candidate" for name in CANDIDATES})
+            installation = stage_candidates(candidate_materialization_dir, outdir, materialization, status=status)
+            status.update(candidate_installation=installation)
+            worktree = storage.enter_context(
+                owned_worktree(workspace_repo, source_commit, "analysis", **workspace_options))
             status.update("path_isolation")
-            env, overlay_record = prepare_runtime_overlay(repo, worktree)
+            env, overlay_record = prepare_runtime_overlay(repo, worktree, **(
+                {"workspace_repo": workspace_repo} if packet_invocation is not None else {}))
             status.update(ltsep_runtime_overlay=overlay_record)
             probes = probe_paths(worktree, env, overlay_record["baseline_paths"])
+            if packet_invocation is not None:
+                require(Path(probes[0]["paths"]["VOLATILEPATH"]).resolve(strict=True) ==
+                        verify_volatile(packet_invocation), "production_approved_volatile_root_changed")
             require(outdir == (Path(probes[0]["paths"]["VOLATILEPATH"]) /
                               "OUTPUT/Analysis/KaonLT").resolve(), "analysis_artifact_root_mismatch")
             status.update("external_symlink_preflight")
@@ -1201,6 +1391,7 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                               isolation_probes=probes, external_symlink_preflight=external)
             else:
                 if packet_invocation is not None:
+                    guard()
                     require(status.path.is_file() and not status.path.is_symlink()
                             and json.loads(status.path.read_bytes()) == json.loads(json.dumps(status.record)),
                             "production_original_status_changed")
@@ -1245,17 +1436,28 @@ def execute_gate(repo, outdir, output, source_commit, candidate_materialization_
                     write_packet_summary(summary_path, summary_text, packet_invocation)
                 records[SUMMARY] = {"sha256": sha256(summary_path), "bytes": summary_path.stat().st_size}
                 status.update("collection")
-                with tempfile.TemporaryDirectory(prefix="kaonlt-canonical-five-profile-") as directory:
-                    effective = Path(directory) / "profile.json"
-                    effective.write_text(json.dumps(profile), encoding="utf-8")
-                    with owned_worktree(repo, source_commit, "source") as source:
+                if packet_invocation is not None:
+                    guard()
+                with ExitStack() as profile_storage:
+                    if scratch is not None:
+                        effective, verify_profile = profile_storage.enter_context(
+                            packet_collector_profile(scratch.parent, guard, profile))
+                    else:
+                        directory = profile_storage.enter_context(
+                            tempfile.TemporaryDirectory(prefix="kaonlt-canonical-five-profile-"))
+                        effective = Path(directory) / "profile.json"
+                        effective.write_text(json.dumps(profile), encoding="utf-8")
+                    with owned_worktree(workspace_repo, source_commit, "source", **workspace_options) as source:
                         with collection_module(source) as module, redirect_stdout(sys.stderr):
                             validate_packet_destinations(packet_invocation, {output: "bundle"})
+                            if scratch is not None:
+                                verify_profile()
                             result = module.collect_validation_bundle(outdir=outdir, kinematic=KINEMATIC,
                                 output=output, profile_path=effective, repo_root=source)
                         require(result["returncode"] == 0, "collection_failed")
                         status.update("source_recheck", collection_completed=True)
-                        final_checks = collector_source_preflight(repo, source_commit, profile)
+                        final_checks = collector_source_preflight(workspace_repo, source_commit, profile,
+                                                                  **workspace_options)
                         status.update(final_collector_source_checks=final_checks)
                         verify_preservation(repo, provenance)
                         verify_ltsep_preservation(overlay_record)
