@@ -282,6 +282,35 @@ The owner rechecks the binding before storage admission and before the child.
 Keep the rendered invocation private. Existing source pins, isolation checks,
 validators and scientific admissions remain in force.
 
+### Single invocation and private return
+
+For a synchronized, execution-bound canonical-five request with its native
+ZIP under `BUNDLE_ROOT`, use `command --packet ... --environment ... --with-return`
+to render the private invocation. Without that flag the direct owner route
+remains available. Only the researcher runs the rendered command. It reserves
+the attempt, captures terminal output and invokes the existing owner once.
+Keep the private reservation and originals for diagnosis. Never reuse the
+attempt or delete a reservation to retry.
+
+Read the JSON receipt alongside the exit code. When `return_status` is
+`READY`, transfer only `transfer.path` (the outer `<stem>-return.zip`) and
+check its byte count and SHA-256 against the private receipt. Keep the
+synchronized packet independently for replay.
+
+- `production` with exit zero carries the ordinary result for evidence review.
+  A failed success check blocks transfer without diagnostic fallback.
+- `diagnostic_only` keeps a nonzero owner exit. Use `replay-diagnosis` with
+  the independent packet. Check `omitted_evidence` in the receipt. Originals
+  without established ownership can be absent. Packaging grants no success
+  or review credit.
+
+If blocked, preserve the receipt, original files and first failure. A ZIP
+on disk alone does not authorize transfer. Native generic ZIP publication
+and integrated return publication require atomic no-replace support on the
+target filesystem. Confirm this on the farm before claiming runtime support.
+
+### Owner workspace
+
 After admission and initial status publication, the canonical-five packet
 owner uses a private workspace under the verified installed VOLATILEPATH.
 It creates a full local clone for Git administration and detached analysis

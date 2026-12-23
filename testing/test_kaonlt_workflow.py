@@ -1,6 +1,7 @@
 """Workflow regression fixtures, not analysis or farm validation."""
 import copy
 from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout, redirect_stderr
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import io
@@ -139,6 +140,502 @@ class WorkflowTests(unittest.TestCase):
         private.write_bytes(w.encode(environment))
         with patch.object(w, "execution_host", side_effect=self.fixture_host):
             return w.command(self.repo, packet, environment, environment_path=private)
+
+    def integrated_fixture(self):
+        native = self.native_fixture(bound=True)
+        environment = self.production_environment()
+        packet = self.ready(native["request"], environment)
+        private = self.base / "private environment.json"
+        private.write_bytes(w.encode(environment))
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host):
+            command = w.command(self.repo, packet, environment, environment_path=private, with_return=True)
+        tokens = shlex.split(command)
+        self.assertEqual(tokens[:4], ["cd", self.repo.as_posix(), "&&", "/usr/bin/env"])
+        self.assertEqual(tokens[4:7], [Path(sys.executable).as_posix(), "-B",
+                                      (self.repo / "tools/kaonlt_workflow.py").as_posix()])
+        return native, environment, packet, private, tokens[7:]
+
+    def call_integrated_fixture(self, args, owner):
+        run = subprocess.run
+        with self.remote(), patch.object(w, "execution_host", side_effect=self.fixture_host), \
+             patch.dict(os.environ, dict.fromkeys(w.EXECUTION_TRANSPORT, "stale")), \
+             patch.object(subprocess, "run", side_effect=lambda argv, **kw:
+                 owner(run, argv, kw) if len(argv) > 2 and str(self.repo / w.NATIVE_OWNER) == argv[2]
+                 else run(argv, **kw)), redirect_stdout(io.StringIO()) as out, \
+             redirect_stderr(io.StringIO()) as err:
+            code = w.main(args)
+        return code, json.loads(out.getvalue() or err.getvalue())
+
+    def test_i1_rendered_success_delivers_one_ordinary_offline_result(self):
+        native, env, packet, private, args = self.integrated_fixture()
+        bundle = Path(env["BUNDLE_ROOT"])
+        members, _, source = w.packet_read(packet)
+        publication = w.decode(members["publication.json"])
+        native["status"]["execution_binding"] = w.invocation_receipt(source, publication, child_verified=True)
+        calls = []
+
+        def owner(run, argv, options):
+            calls.append(argv)
+            self.assertEqual(argv[3:], w.resolved_invocation_args(native["request"], publication,
+                (Path(sys.executable), self.repo, Path(env["ARTIFACT_ROOT"]), bundle / "returned.zip",
+                 Path(env["ARTIFACT_ROOT"]) / "candidate")))
+            self.assertEqual(options["cwd"], self.repo)
+            transport = options["env"]
+            self.assertEqual([transport[key] for key in w.EXECUTION_TRANSPORT],
+                [packet.as_posix(), private.as_posix(),
+                 w.packet_transport_digest(packet) + "." + w.sha(MODULE.read_bytes())])
+            self.write_native(native, directory=bundle)
+            return run([argv[0], "-B", "-c", "import os; os.write(1,b'fixture owner output')"], **options)
+
+        code, record = self.call_integrated_fixture(args, owner)
+        self.assertEqual(code, 0, record)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(record["return_type"], "production")
+        outer = Path(record["transfer"]["path"])
+        self.assertEqual(outer, bundle / "returned-return.zip")
+        self.assertEqual(record["transfer"]["sha256"], w.sha(outer.read_bytes()))
+        original = (bundle / "returned-gate-status.json").read_bytes()
+        moved = outer.rename(self.base / "moved-production.zip")
+        shutil.rmtree(bundle)
+        checked, _, _ = w.packet_read(moved)
+        self.assertEqual(checked["native/result/owner-status.json"], original)
+        self.assertIs(w.decode(checked["result.json"])["owner_success"], True)
+        with self.assertRaises(w.Blocked):
+            w.replay_diagnosis(moved, packet=packet)
+
+    def test_i1_rendered_failure_keeps_terminal_and_omits_foreign_partial_zip(self):
+        native, env, packet, _, args = self.integrated_fixture()
+        bundle, artifact = (Path(env[key]) for key in ("BUNDLE_ROOT", "ARTIFACT_ROOT"))
+        members, _, source = w.packet_read(packet)
+        publication = w.decode(members["publication.json"])
+        original = artifact / "returned-gate-status.json"
+        calls = []
+
+        def owner(run, argv, options):
+            calls.append(argv)
+            code, blocked = self.call_integrated_fixture(args, lambda *_: self.fail("duplicate launch"))
+            self.assertEqual(code, 2)
+            self.assertEqual(blocked["first_failed_invariant"], "integrated_attempt_reserved")
+            status = self.native_diagnostic_record(native, "launcher_write_preflight", status="failed",
+                collector_source_preflight_completed=True,
+                failure_reason="launcher_destination_invalid:main_simc_outputs:resolved_target_mismatch",
+                execution_binding=w.invocation_receipt(source, publication),
+                started_at_utc=datetime.now(timezone.utc).isoformat())
+            original.write_bytes(w.encode(status))
+            with zipfile.ZipFile(bundle / "returned.zip", "x") as foreign:
+                foreign.writestr("manifest.json", b'{"complete":false}')
+            return run([argv[0], "-B", "-c",
+                        "import os; os.write(2,b'Canonical-five gate failed: launcher_destination_invalid\\n');"
+                        "raise SystemExit(17)"], **options)
+
+        code, record = self.call_integrated_fixture(args, owner)
+        self.assertEqual(code, 17, record)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(record["return_type"], "diagnostic_only")
+        self.assertEqual(record["omitted_evidence"]["bundle"], "original_identity_unavailable_or_conflicting")
+        self.assertEqual(record["diagnosis"]["attribution"], "matched_expected_source_and_attempt")
+        self.assertEqual(record["diagnosis"]["recorded_failure"]["role"], "main_simc_outputs")
+        outer = Path(record["transfer"]["path"]).rename(self.base / "moved-diagnosis.zip")
+        with zipfile.ZipFile(outer) as archive:
+            self.assertNotIn("original/bundle", archive.namelist())
+            self.assertEqual(archive.read("original/status"), original.read_bytes())
+            self.assertEqual(archive.read("original/terminal"),
+                             b"Canonical-five gate failed: launcher_destination_invalid\n")
+        shutil.rmtree(artifact)
+        shutil.rmtree(bundle)
+        self.assertEqual(w.replay_diagnosis(outer, packet=packet)["diagnosis"], record["diagnosis"])
+        with self.assertRaises(w.Blocked):
+            w.packet_read(outer)
+
+    def test_i1_refuses_environment_substitution_and_success_without_evidence(self):
+        _, env, _, private, args = self.integrated_fixture()
+        original = private.read_bytes()
+        private.write_bytes(original + b" ")
+        code, refused = self.call_integrated_fixture(args, lambda *_: self.fail("unbound launch"))
+        self.assertEqual(code, 2)
+        self.assertEqual(refused["first_failed_invariant"], "integrated_invocation_binding_mismatch")
+        private.write_bytes(original)
+        bundle = Path(env["BUNDLE_ROOT"])
+        self.assertEqual(list(bundle.iterdir()), [])
+        code, blocked = self.call_integrated_fixture(args, lambda run, argv, options:
+            run([argv[0], "-B", "-c", "pass"], **options))
+        self.assertEqual(code, 2)
+        self.assertEqual(blocked["owner_exit"], 0)
+        self.assertNotIn("transfer", blocked)
+        self.assertFalse((bundle / "returned-return.zip").exists())
+
+    def test_i1_late_status_collision_and_storage_failure_replay(self):
+        for state in ("collision", "storage"):
+            with self.subTest(state=state):
+                other = WorkflowTests()
+                other.setUp()
+                self.addCleanup(other.doCleanups)
+                native, env, packet, _, args = other.integrated_fixture()
+                artifact = Path(env["ARTIFACT_ROOT"])
+                members, _, source = w.packet_read(packet)
+                publication = w.decode(members["publication.json"])
+
+                def owner(run, argv, options):
+                    record = other.native_diagnostic_record(native, "launcher_write_preflight",
+                        collector_source_preflight_completed=True,
+                        started_at_utc=datetime.now(timezone.utc).isoformat(),
+                        execution_binding=w.invocation_receipt(source, publication))
+                    original = artifact / "returned-gate-status.json"
+                    original.write_bytes(w.encode(record))
+                    extra = ("Initial owner status publication failed; child not started.\n"
+                             if state == "collision" else "")
+                    terminal = ("Canonical-five gate failed: launcher_destination_invalid:os_error:"
+                                + "2" * 64 + "; stage=launcher_write_preflight; storage=owner_status_write_failed:"
+                                + "os_error:" + "3" * 64 + "; durable update unconfirmed\n" + extra).encode()
+                    return run([argv[0], "-B", "-c",
+                                f"import os; os.write(2,{terminal!r}); raise SystemExit(1)"], **options)
+
+                code, returned = other.call_integrated_fixture(args, owner)
+                self.assertEqual(code, 1, returned)
+                report = returned["diagnosis"]
+                self.assertTrue(report["terminal_durable_update_unconfirmed"])
+                self.assertIsNone(report["first_failed_check"])
+                if state == "collision":
+                    self.assertEqual(report["classification"], "terminal_failure_unbound")
+                    self.assertEqual(report["missing_roles"], ["status"])
+                else:
+                    self.assertEqual(report["last_recorded_stage"], "launcher_write_preflight")
+                    self.assertEqual(report["classification"], "incomplete")
+                self.assertEqual(w.replay_diagnosis(returned["transfer"]["path"], packet=packet)["diagnosis"], report)
+
+    def test_i1_e1_child_exit_keeps_first_failure_and_large_partial_collection_log(self):
+        for outcome in ("child", "collection"):
+            with self.subTest(outcome=outcome):
+                other = WorkflowTests()
+                other.setUp()
+                self.addCleanup(other.doCleanups)
+                native, env, packet, _, args = other.integrated_fixture()
+                artifact = Path(env["ARTIFACT_ROOT"])
+                bundle = Path(env["BUNDLE_ROOT"])
+                summary_path = artifact / "Q4p4W2p74_e8_4_fix5_canonical_five_run-summary.json"
+                summary_path.write_bytes(b"prior shared summary")
+                members, _, source = w.packet_read(packet)
+                publication = w.decode(members["publication.json"])
+                log = artifact / "returned.log"
+                status_path = artifact / "returned-gate-status.json"
+                size = 33 * 1024 * 1024 + 1
+
+                def owner(run, argv, options):
+                    if outcome == "child":
+                        issue = {"kind": "value_error", "message_sha256": "3" * 64}
+                        status = other.native_diagnostic_record(native, "ordinary_checkout_preservation",
+                            status="failed", analysis_started=True, analysis_returncode=7,
+                            collector_source_preflight_completed=True, failure_reason="analysis_failed",
+                            child_boundary={"outcome": "exited", "checks": [
+                                {"role": "ordinary_checkout", "error": "ordinary_checkout_changed:porcelain",
+                                 "exception": issue}, {"role": "installed_ltsep"}]})
+                    else:
+                        status = other.native_diagnostic_record(native, "collection", status="failed",
+                            failure_reason="collection_failed", collector_source_preflight_completed=True,
+                            analysis_started=True, analysis_completed=True, artifact_verification_completed=True,
+                            analysis_returncode=0, analysis_worktree={"owner_created": True, "head": other.head})
+                        with log.open("wb") as stream:
+                            stream.write(b"exact captured log\n")
+                            stream.truncate(size)
+                        with log.open("rb") as stream:
+                            digest, _ = w.digest_stream(stream)
+                        record = {"schema_version": "e8_4_fix5_canonical_five_run_summary/v1",
+                                  "source_commit": other.head, "analysis_worktree": status["analysis_worktree"],
+                                  "log_sha256": digest, "zip_identity": {"path": status["expected_zip_path"],
+                                                                        "success_receipt": str(status_path)}}
+                        pending = artifact / "replacement-summary.json"
+                        pending.write_bytes(w.encode(record))
+                        pending.replace(summary_path)
+                        (bundle / "returned.zip").write_bytes(b"unbound partial collection")
+                    status.update(started_at_utc=datetime.now(timezone.utc).isoformat(),
+                                  execution_binding=w.invocation_receipt(source, publication, child_verified=True))
+                    status_path.write_bytes(w.encode(status))
+                    return run([argv[0], "-B", "-c",
+                                "import os; os.write(2,b'failure\\n'); raise SystemExit(1)"], **options)
+
+                code, returned = other.call_integrated_fixture(args, owner)
+                self.assertEqual(code, 1, returned)
+                report = returned["diagnosis"]
+                self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
+                self.assertNotIn("bundle", report["evidence"])
+                if outcome == "child":
+                    self.assertEqual(report["first_failed_check"], "analysis_failed")
+                    self.assertEqual(report["child"]["exit"], 7)
+                    self.assertEqual(report["preservation_errors"][0]["check"], "ordinary_checkout_changed")
+                    self.assertEqual(summary_path.read_bytes(), b"prior shared summary")
+                    self.assertNotIn("run-summary", report["evidence"])
+                else:
+                    self.assertEqual(report["first_failed_check"], "collection_failed")
+                    self.assertEqual(report["evidence"]["log"]["bytes"], size)
+                    self.assertIn("run-summary", report["evidence"])
+                self.assertEqual(w.replay_diagnosis(returned["transfer"]["path"], packet=packet)["diagnosis"], report)
+
+    def test_i1_both_outer_routes_refuse_late_competing_writer(self):
+        for outcome in ("success", "failed"):
+            with self.subTest(outcome=outcome):
+                other = WorkflowTests()
+                other.setUp()
+                self.addCleanup(other.doCleanups)
+                native, env, packet, _, args = other.integrated_fixture()
+                bundle = Path(env["BUNDLE_ROOT"])
+                outer = bundle / "returned-return.zip"
+                members, _, source = w.packet_read(packet)
+                publication = w.decode(members["publication.json"])
+                observed = []
+                operation = "rename" if os.name == "nt" else "link"
+                publish = getattr(os, operation)
+
+                def collide(temporary, destination, **options):
+                    if Path(destination).name == outer.name:
+                        with outer.open("xb") as stream:
+                            stream.write(b"foreign outer")
+                        observed.append(outer.stat())
+                    return publish(temporary, destination, **options)
+
+                def owner(run, argv, options):
+                    if outcome == "success":
+                        native["status"]["execution_binding"] = w.invocation_receipt(
+                            source, publication, child_verified=True)
+                        other.write_native(native, directory=bundle)
+                        program = "pass"
+                    else:
+                        program = "import os; os.write(2,b'Canonical-five gate failed: wrong_branch\\n'); raise SystemExit(9)"
+                    return run([argv[0], "-B", "-c", program], **options)
+
+                with patch.object(os, operation, side_effect=collide):
+                    code, blocked = other.call_integrated_fixture(args, owner)
+                self.assertEqual(code, 2 if outcome == "success" else 9, blocked)
+                self.assertEqual(blocked["packaging_or_capture_error"], "output_exists")
+                self.assertNotIn("transfer", blocked)
+                self.assertEqual(outer.read_bytes(), b"foreign outer")
+                self.assertTrue(os.path.samestat(observed[0], outer.stat()))
+                if outcome == "failed":
+                    self.assertEqual(blocked["diagnosis"]["terminal_error"]["check"], "wrong_branch")
+
+    def test_i1_final_receipt_refuses_archive_replacement_and_mutation(self):
+        for outcome in ("production", "diagnostic_only"):
+            for change in ("replacement", "mutation", "staged_mutation"):
+                with self.subTest(outcome=outcome, change=change):
+                    other = WorkflowTests()
+                    other.setUp()
+                    self.addCleanup(other.doCleanups)
+                    native, env, packet, _, args = other.integrated_fixture()
+                    bundle = Path(env["BUNDLE_ROOT"])
+                    outer = bundle / "returned-return.zip"
+                    members, _, source = w.packet_read(packet)
+                    publication = w.decode(members["publication.json"])
+                    archive_write = w.archive_write
+                    validator_name = "packet_read" if outcome == "production" else "diagnostic_archive_records"
+                    validator = getattr(w, validator_name)
+                    changed = []
+
+                    def mutate(path):
+                        before = path.stat()
+                        with path.open("r+b") as stream:
+                            stream.write(b"foreign")
+                        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                        self.assertTrue(os.path.samestat(before, path.stat()))
+                        self.assertEqual(path.stat().st_size, before.st_size)
+                        changed.append((path.stat(), path.read_bytes()))
+
+                    def validate_then_mutate(path, *args, **kwargs):
+                        result = validator(path, *args, **kwargs)
+                        if not isinstance(path, bytes) and Path(path).name.startswith(".kaonlt-workflow-"):
+                            mutate(Path(path))
+                        return result
+
+                    def substitute(output, members, **kwargs):
+                        published = archive_write(output, members, **kwargs)
+                        self.assertEqual(Path(output), outer)
+                        self.assertTrue(zipfile.is_zipfile(outer))
+                        if change == "replacement":
+                            outer.rename(bundle / "verified-displaced.zip")
+                            outer.write_bytes(b"foreign")
+                            changed.append((outer.stat(), outer.read_bytes()))
+                        else:
+                            mutate(outer)
+                        return published
+
+                    def owner(run, argv, options):
+                        if outcome == "production":
+                            native["status"]["execution_binding"] = w.invocation_receipt(
+                                source, publication, child_verified=True)
+                            other.write_native(native, directory=bundle)
+                            program = "pass"
+                        else:
+                            program = ("import os; os.write(2,b'Canonical-five gate failed: wrong_branch\\n');"
+                                       "raise SystemExit(1)")
+                        return run([argv[0], "-B", "-c", program], **options)
+
+                    fault = (patch.object(w, validator_name, side_effect=validate_then_mutate)
+                             if change == "staged_mutation" else patch.object(w, "archive_write", side_effect=substitute))
+                    with fault:
+                        code, receipt = other.call_integrated_fixture(args, owner)
+                    self.assertEqual(code, 2 if outcome == "production" else 1, receipt)
+                    self.assertEqual(receipt["owner_exit"], 0 if outcome == "production" else 1)
+                    self.assertEqual(receipt["return_status"], "BLOCKED")
+                    self.assertNotIn("transfer", receipt)
+                    self.assertNotIn("return_type", receipt)
+                    self.assertEqual(len(changed), 1)
+                    if change == "staged_mutation":
+                        self.assertEqual(receipt["packaging_or_capture_error"],
+                                         "integrated_archive_changed_before_publish")
+                        self.assertFalse(outer.exists())
+                    else:
+                        self.assertEqual(receipt["packaging_or_capture_error"],
+                                         "integrated_published_archive_changed")
+                        self.assertTrue(os.path.samestat(outer.stat(), changed[0][0]))
+                        self.assertEqual(outer.read_bytes(), changed[0][1])
+                    if outcome == "diagnostic_only":
+                        self.assertEqual(receipt["diagnosis"]["terminal_error"]["check"], "wrong_branch")
+
+    def test_i1_configured_root_aliases_render_execute_and_replay_both_routes(self):
+        for outcome in ("production", "diagnostic_only", "retargeted-at-entry", "retargeted-after-owner"):
+            with self.subTest(outcome=outcome):
+                other = WorkflowTests()
+                other.setUp()
+                self.addCleanup(other.doCleanups)
+                native = other.native_fixture(bound=True)
+                native, env = other.nested_native_fixture(native, "BUNDLE_ROOT", "nested", "nested")
+                bundle, artifact = (Path(env[key]) for key in ("BUNDLE_ROOT", "ARTIFACT_ROOT"))
+                native_parent = bundle / "nested"
+                alias, artifact_alias = bundle.with_name("bundle alias"), artifact.with_name("artifact alias")
+                env.update(BUNDLE_ROOT=str(alias), ARTIFACT_ROOT=str(artifact_alias))
+                alternate = bundle.with_name("unapproved root")
+                (alternate / "nested").mkdir(parents=True)
+                calls = []
+                retarget = outcome == "retargeted-at-entry"
+
+                with other.destination_alias(alias, bundle), other.destination_alias(artifact_alias, artifact), \
+                        other.remote(), patch.object(w, "execution_host", side_effect=other.fixture_host):
+                    packet = other.ready(native["request"], env)
+                    self.assertIn(w.NATIVE_OWNER, other.render(packet, env))
+                    config = other.base / "private environment.json"
+                    command = w.command(other.repo, packet, env, environment_path=config, with_return=True)
+                    args = shlex.split(command)[7:]
+                    _, _, source = w.packet_read(packet)
+                    publication = w.decode(w.packet_read(packet)[0]["publication.json"])
+                    resolve = Path.resolve
+
+                    def resolve_current(path, *args, **kwargs):
+                        if retarget and path.is_relative_to(alias):
+                            return resolve(alternate / path.relative_to(alias), *args, **kwargs)
+                        return resolve(path, *args, **kwargs)
+
+                    def owner(run, argv, options):
+                        nonlocal retarget
+                        calls.append(argv)
+                        self.assertIn(native["original_path"], argv)
+                        self.assertEqual(w.environment_read(config)["BUNDLE_ROOT"], str(alias))
+                        if outcome == "production":
+                            native["status"]["execution_binding"] = w.invocation_receipt(
+                                source, publication, child_verified=True)
+                            other.write_native(native, directory=native_parent)
+                            program = "pass"
+                        else:
+                            status = other.native_diagnostic_record(native, "launcher_write_preflight", status="failed",
+                                collector_source_preflight_completed=True,
+                                execution_binding=w.invocation_receipt(source, publication),
+                                failure_reason="launcher_destination_invalid:main_simc_outputs:resolved_target_mismatch",
+                                started_at_utc=datetime.now(timezone.utc).isoformat())
+                            (artifact / "returned-gate-status.json").write_bytes(w.encode(status))
+                            retarget = outcome == "retargeted-after-owner"
+                            program = ("import os; os.write(2,b'Canonical-five gate failed: launcher_destination_invalid\\n');"
+                                       "raise SystemExit(1)")
+                        return run([argv[0], "-B", "-c", program], **options)
+
+                    with patch.object(Path, "resolve", resolve_current):
+                        code, receipt = other.call_integrated_fixture(args, owner)
+
+                outer = native_parent / "returned-return.zip"
+                self.assertEqual(list((alternate / "nested").iterdir()), [])
+                if outcome.startswith("retargeted"):
+                    self.assertNotIn("transfer", receipt)
+                    self.assertFalse(outer.exists())
+                    if outcome == "retargeted-at-entry":
+                        self.assertEqual(code, 2, receipt)
+                        self.assertEqual(calls, [])
+                        self.assertEqual(list(native_parent.iterdir()), [])
+                    else:
+                        self.assertEqual(code, 1, receipt)
+                        self.assertEqual(len(calls), 1)
+                        self.assertEqual(receipt["packaging_or_capture_error"],
+                                         "integrated_configured_destination_changed")
+                    continue
+                self.assertEqual(len(calls), 1, receipt)
+                self.assertEqual(Path(receipt["transfer"]["path"]), outer)
+                self.assertEqual(receipt["transfer"]["sha256"], w.sha(outer.read_bytes()))
+                if outcome == "production":
+                    self.assertEqual(code, 0, receipt)
+                    result = w.decode(w.packet_read(outer)[0]["result.json"])
+                    self.assertIs(result["owner_success"], True)
+                else:
+                    self.assertEqual(code, 1, receipt)
+                    report = w.replay_diagnosis(outer, packet=packet)["diagnosis"]
+                    self.assertEqual(report, receipt["diagnosis"])
+                    self.assertEqual(report["attribution"], "matched_expected_source_and_attempt")
+                    self.assertEqual(report["evidence"]["status"]["role"], "ARTIFACT_ROOT")
+
+    def test_i1_refuses_packet_source_and_parent_substitutions_before_writes(self):
+        _, env, packet, _, args = self.integrated_fixture()
+        bundle = Path(env["BUNDLE_ROOT"])
+        verifier = self.repo / "tools/kaonlt_workflow.py"
+        original_packet, original_verifier = packet.read_bytes(), verifier.read_bytes()
+
+        def never(*_):
+            self.fail("owner started from an invalid binding")
+
+        try:
+            with zipfile.ZipFile(packet, "a") as archive:
+                archive.comment = b"substituted packet transport"
+            code, blocked = self.call_integrated_fixture(args, never)
+            self.assertEqual((code, blocked["first_failed_invariant"]), (2, "integrated_invocation_binding_mismatch"))
+        finally:
+            packet.write_bytes(original_packet)
+        try:
+            verifier.write_bytes(original_verifier + b"\n# changed local verifier")
+            code, blocked = self.call_integrated_fixture(args, never)
+            self.assertEqual(code, 2)
+            self.assertIn("first_failed_invariant", blocked)
+        finally:
+            verifier.write_bytes(original_verifier)
+        moved = bundle.rename(bundle.with_name("displaced"))
+        bundle.mkdir()
+        try:
+            code, blocked = self.call_integrated_fixture(args, never)
+            self.assertEqual((code, blocked["first_failed_invariant"]), (2, "integrated_invocation_binding_mismatch"))
+            self.assertEqual(list(bundle.iterdir()), [])
+        finally:
+            bundle.rmdir()
+            moved.rename(bundle)
+        self.assertEqual(list(bundle.iterdir()), [])
+
+    def test_i1_interruption_disk_failure_and_malformed_success_publish_nothing(self):
+        for outcome in ("interrupt", "disk", "malformed"):
+            with self.subTest(outcome=outcome):
+                other = WorkflowTests()
+                other.setUp()
+                self.addCleanup(other.doCleanups)
+                native, env, _, _, args = other.integrated_fixture()
+                bundle = Path(env["BUNDLE_ROOT"])
+
+                def owner(run, argv, options):
+                    if outcome == "interrupt":
+                        raise KeyboardInterrupt()
+                    if outcome == "disk":
+                        return run([argv[0], "-B", "-c",
+                                    "import os; os.write(2,b'failure'); raise SystemExit(7)"], **options)
+                    other.write_native(native, directory=bundle)
+                    (bundle / "returned-gate-status.json").write_bytes(b'{"truncated":')
+                    return run([argv[0], "-B", "-c", "pass"], **options)
+
+                fault = patch.object(w.os, "fsync", side_effect=OSError("disk full")) if outcome == "disk" else nullcontext()
+                with fault:
+                    code, blocked = other.call_integrated_fixture(args, owner)
+                self.assertEqual(code, 7 if outcome == "disk" else 2, blocked)
+                self.assertEqual(blocked["return_status"], "BLOCKED")
+                self.assertNotIn("transfer", blocked)
+                self.assertFalse((bundle / "returned-return.zip").exists())
 
     def retrieval(self):
         req = copy.deepcopy(self.req)

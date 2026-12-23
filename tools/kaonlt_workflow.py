@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable handoffs and exact retained-file collection; never runs analysis.
+"""Portable handoffs, exact retained-file collection, and reviewed owner invocation.
 
 Standard library only. Reviews are supplied attestations, not authenticated
 identities. Integrity/readiness checks do not confer scientific admission.
@@ -10,6 +10,7 @@ import argparse
 import ast
 from collections import Counter
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 from io import BytesIO
@@ -17,6 +18,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -477,9 +479,9 @@ def memory_health(root):
     return sha(result.stdout + result.stderr)
 
 
-def archive_write(output, members, *, diagnostic_validate=None):
+def archive_write(output, members, *, diagnostic_validate=None, publication_guard=None):
     output = Path(output)
-    require(not output.exists(), "output_exists")
+    require(not os.path.lexists(output), "output_exists")
     require(output.parent.is_dir(), "output_parent_missing")
     parent = output.parent.resolve(strict=True)
     parent_identity = parent.stat().st_dev, parent.stat().st_ino
@@ -490,12 +492,22 @@ def archive_write(output, members, *, diagnostic_validate=None):
     for name in members:
         relative(name)
     # Private temporary file and exclusive destination creation; never replace.
-    fd, temp = tempfile.mkstemp(prefix=".kaonlt-workflow-", dir=output.parent)
-    temporary = Path(temp)
+    directory = None
     temporary_identity = None
+    guarded = diagnostic_validate is not None or publication_guard is not None
+    temporary = None
     try:
+        if publication_guard is not None and os.name != "nt":
+            directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            info = os.fstat(directory)
+            require((info.st_dev, info.st_ino) == parent_identity, "output_parent_changed_before_publish")
+            temporary = parent / (".kaonlt-workflow-" + secrets.token_hex(16))
+            fd = os.open(temporary.name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+        else:
+            fd, name = tempfile.mkstemp(prefix=".kaonlt-workflow-", dir=output.parent)
+            temporary = Path(name)
         with os.fdopen(fd, "w+b") as stream:
-            if diagnostic_validate is not None:
+            if guarded:
                 temporary_info = temporary.lstat()
                 require(stat.S_ISREG(temporary_info.st_mode) and temporary_info.st_nlink == 1
                         and (os.name == "nt" or os.path.samestat(temporary_info, os.fstat(stream.fileno()))),
@@ -514,14 +526,27 @@ def archive_write(output, members, *, diagnostic_validate=None):
                         require(digest == raw.digest and size == raw.size, "payload_changed_during_packaging")
             stream.flush()
             os.fsync(stream.fileno())
-        if diagnostic_validate is None:
-            archive_read(temp)
-        else:
+        if guarded:
             temporary_info = temporary.lstat()
             require(os.path.samestat(temporary_info, temporary_identity) and temporary_info.st_nlink == 1,
                     "diagnostic_archive_temporary_replaced")
             identity = native_log_signature(temporary_info)
-            diagnostic_validate(temp)
+        if publication_guard is not None:
+            prepared = stable_payload(temporary.parent, temporary.name, native_log=True)
+            require(prepared.signature == identity, "integrated_archive_changed_before_publish")
+        if diagnostic_validate is None:
+            if publication_guard is None:
+                archive_read(temporary)
+            else:
+                packet_read(temporary)
+        else:
+            diagnostic_validate(temporary)
+        if publication_guard is not None:
+            checked = stable_payload(temporary.parent, temporary.name, native_log=True)
+            require(checked.signature == prepared.signature and member_identity(checked) == member_identity(prepared),
+                    "integrated_archive_changed_before_publish")
+            publication_guard()
+        if guarded:
             require(native_log_signature(temporary.lstat()) == identity,
                     "diagnostic_archive_changed_before_publish")
         require(output.parent.resolve(strict=True) == parent
@@ -529,18 +554,42 @@ def archive_write(output, members, *, diagnostic_validate=None):
                 "output_parent_changed_before_publish")
         # Same-directory hard link publishes atomically and refuses overwrite.
         # Unsupported output filesystems fail without a partial accepted ZIP.
-        if os.name == "nt":
-            # Windows rename is atomic and fails when the destination exists.
-            os.rename(temp, output)
-        else:
-            os.link(temp, output)
-        if diagnostic_validate is None:
+        try:
+            if os.name == "nt":
+                os.rename(temporary, output)
+            elif directory is not None:
+                descriptor = os.open(temporary.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+                try:
+                    require(native_log_signature(os.fstat(descriptor)) == identity,
+                            "integrated_archive_changed_before_publish")
+                    os.link("/proc/self/fd/" + str(descriptor), output.name,
+                            dst_dir_fd=directory, follow_symlinks=True)
+                finally:
+                    os.close(descriptor)
+            else:
+                os.link(temporary, output)
+        except FileExistsError:
+            raise Blocked("output_exists") from None
+        if publication_guard is not None:
+            require(os.path.samestat(output.lstat(), temporary_identity),
+                    "integrated_published_archive_changed")
+        if not guarded:
             try:
                 os.chmod(output, 0o600)
             except OSError:
                 pass
     finally:
-        if diagnostic_validate is None:
+        if directory is not None:
+            try:
+                if temporary_identity is not None:
+                    info = os.stat(temporary.name, dir_fd=directory, follow_symlinks=False)
+                    if os.path.samestat(info, temporary_identity):
+                        os.unlink(temporary.name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+            finally:
+                os.close(directory)
+        elif not guarded and temporary is not None:
             temporary.unlink(missing_ok=True)
         elif temporary_identity is not None:
             try:
@@ -548,6 +597,16 @@ def archive_write(output, members, *, diagnostic_validate=None):
                     temporary.unlink()
             except FileNotFoundError:
                 pass
+    if publication_guard is not None:
+        final = output.lstat()
+        # Linking and unlinking the stage changes ctime on POSIX. Bind the
+        # final inode to the verified stage and retain its prepublication hash.
+        require(stat.S_ISREG(final.st_mode) and final.st_nlink == 1
+                and file_signature(final) == prepared.signature[:4]
+                and output.resolve(strict=True) == output,
+                "integrated_published_archive_changed")
+        return FilePayload(output, prepared.digest, prepared.size, native_log_signature(final),
+                           log_location=(parent, output.name, output))
     return output
 
 
@@ -1948,7 +2007,16 @@ def verify_owner_invocation(root, packet, environment_path, expected, argv, owne
     return invocation_receipt(source, published), observed, paths, volatile
 
 
-def command(root, packet, environment=None, *, environment_path=None):
+def command(root, packet, environment=None, *, environment_path=None, with_return=False):
+    if with_return:
+        with integrated_git_scope():
+            plan = integrated_plan(root, packet, environment_path, environment)
+        python, repo, _, _, _ = plan["paths"]
+        argv = [python.as_posix(), "-B", (repo / "tools/kaonlt_workflow.py").as_posix(),
+                "--root", repo.as_posix(), "run-with-return", "--packet", plan["packet"].as_posix(),
+                "--environment", plan["environment_path"].as_posix(), "--binding", plan["binding"]]
+        return ("cd " + private_tcsh_token(repo.as_posix()) + " && /usr/bin/env "
+                + " ".join(private_tcsh_token(arg) for arg in argv) + "\n")
     members, request, source, observed = farm_ready(root, packet)
     commit = observed["commit"]
     if request["operation"] == "production":
@@ -2933,7 +3001,7 @@ def diagnostic_archive_metadata(identity, roles):
             "admission": "diagnostic_only", "historical_authenticity": "NOT VERIFIED"}
 
 
-def package_diagnosis(environment, files, *, packet, output):
+def package_diagnosis(environment, files, *, packet, output, publication_guard=None):
     """Publish a private ZIP of exact originals only after offline replay passes."""
     reviewed = diagnostic_reviewed_packet(packet)
     context, declaration, identity, snapshot = reviewed
@@ -2960,9 +3028,14 @@ def package_diagnosis(environment, files, *, packet, output):
         for kind, item in items.items():
             require(item.observe_path() == item.signature, "diagnostic_evidence_changed:" + kind)
 
-    archive_write(destination, members, diagnostic_validate=verify_candidate)
-    return {"diagnostic_archive_created": True, "archive_integrity": "PASS",
-            "admission": "diagnostic_only", "privacy": DIAGNOSTIC_PRIVACY, "diagnosis": report}
+    result = {"diagnostic_archive_created": True, "archive_integrity": "PASS",
+              "admission": "diagnostic_only", "privacy": DIAGNOSTIC_PRIVACY, "diagnosis": report}
+    if publication_guard is None:
+        archive_write(destination, members, diagnostic_validate=verify_candidate)
+        return result
+    published = archive_write(destination, members, diagnostic_validate=verify_candidate,
+                              publication_guard=publication_guard)
+    return result, published
 
 
 def replay_diagnosis(archive, *, packet):
@@ -2970,7 +3043,8 @@ def replay_diagnosis(archive, *, packet):
     return diagnostic_archive_records(archive, diagnostic_reviewed_packet(packet))
 
 
-def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None, *, root=None):
+def ingest_result(packet, owner_status, environment, output, owner_status_bytes=None, *, root=None,
+                  publication_guard=None):
     """Package supplied production results; never start or repeat a run."""
     members, request, source = packet_read(packet)
     require(request["operation"] == "production", "result_requires_production_request")
@@ -3021,7 +3095,335 @@ def ingest_result(packet, owner_status, environment, output, owner_status_bytes=
         "native_provenance": native, "outputs": records, "owner_success": True,
         "scientific_acceptance": "NOT VERIFIED"})
     # Validate the exact candidate members before any accepted destination exists.
-    archive_write(output, members)
+    if publication_guard is None:
+        archive_write(output, members)
+    else:
+        return archive_write(output, members, publication_guard=publication_guard)
+
+
+@contextmanager
+def integrated_git_scope():
+    previous = {key: value for key, value in os.environ.items() if key.upper().startswith("GIT_")}
+    controls = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": "3",
+                "GIT_CONFIG_KEY_0": "core.fsmonitor", "GIT_CONFIG_VALUE_0": "false",
+                "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": os.devnull,
+                "GIT_CONFIG_KEY_2": "diff.autoRefreshIndex", "GIT_CONFIG_VALUE_2": "false"}
+    try:
+        for key in previous:
+            del os.environ[key]
+        os.environ.update(controls)
+        yield
+    finally:
+        for key in controls:
+            os.environ.pop(key, None)
+        os.environ.update(previous)
+
+
+def integrated_directory(path):
+    info = path.lstat()
+    require(path.resolve(strict=True) == path and stat.S_ISDIR(info.st_mode),
+            "integrated_directory_changed")
+    return info.st_dev, info.st_ino, info.st_mode
+
+
+def integrated_configured_directory(path, expected):
+    info = path.lstat()
+    require(path.resolve(strict=True) == expected, "integrated_configured_destination_changed")
+    return info.st_dev, info.st_ino, info.st_mode
+
+
+def integrated_plan(root, packet, environment_path, environment=None):
+    require(environment_path is not None, "production_environment_file_required")
+    packet = Path(packet).resolve(strict=True)
+    environment_path = Path(environment_path).resolve(strict=True)
+    private = environment_read(environment_path)
+    require(environment is None or private == environment, "production_environment_file_mismatch")
+    packet_digest = packet_transport_digest(packet)
+    members, request, source, published = farm_ready(root, packet)
+    require(request["operation"] == "production" and request["production"]["owner"] == NATIVE_OWNER
+            and "execution" in source and "result.json" not in members, "integrated_bound_production_required")
+    declaration = output_declarations(request)[0]
+    require(declaration["role"] == "BUNDLE_ROOT", "integrated_bundle_role_required")
+    spec = check_packet_execution(members, request, source)
+    scope = {}
+    observed, paths, volatile = execution_configuration(root, request, private, spec,
+        expected=source["execution"], transport_inputs=production_transport_inputs(packet, environment_path),
+        launcher_scope=scope)
+    check_execution_configuration(source["execution"], observed)
+    python, repo, artifact, native, _ = paths
+    require(git(repo, "rev-parse", "HEAD").decode().strip() == published["commit"],
+            "production_checkout_commit_mismatch")
+    verifier = repo / "tools/kaonlt_workflow.py"
+    require(verifier.resolve(strict=True) == verifier and (repo / NATIVE_OWNER).resolve(strict=True) == repo / NATIVE_OWNER,
+            "integrated_executable_alias")
+    verifier_bytes = verifier.read_bytes()
+    normalized = verifier_bytes.replace(b"\r\n", b"\n")
+    require(hashlib.sha1(b"blob " + str(len(normalized)).encode() + b"\0" + normalized).hexdigest()
+            == source["entries"]["tools/kaonlt_workflow.py"]["blob"], "production_local_verifier_changed")
+    require(packet_transport_digest(packet) == packet_digest, "production_invocation_packet_changed")
+    outer = native.with_name(native.stem + "-return.zip")
+    reservation = native.with_name("." + native.stem + "-return-private")
+    bundle_role = Path(private["BUNDLE_ROOT"])
+    bundle_root = bundle_role.resolve(strict=True)
+    require(sha(bundle_root.as_posix().encode()) == observed["roles"]["BUNDLE_ROOT"],
+            "integrated_configured_destination_changed")
+    lexical_parent = (bundle_role / declaration["path"]).parent
+    require(collection_destination(private, lexical_parent / outer.name) == outer,
+            "integrated_return_destination_changed")
+    require(not os.path.lexists(outer), "output_exists")
+    configured = {bundle_role: bundle_root, Path(private["ARTIFACT_ROOT"]): artifact}
+    configured = [(path, target, integrated_configured_directory(path, target))
+                  for path, target in configured.items()]
+    # Packaging operates on the bound canonical custody. The original
+    # environment file and its role spellings still go to the owner.
+    custody_environment = PrivateEnvironment(
+        {**private, "BUNDLE_ROOT": str(bundle_root), "ARTIFACT_ROOT": str(artifact)},
+        private.source_path, private.resolved_source, private.source_stat, private.source_digest)
+    require(not os.path.lexists(reservation), "integrated_attempt_reserved")
+    summary = artifact / spec[2]
+    evidence = {"status": artifact / (native.stem + "-gate-status.json"),
+                "log": artifact / (native.stem + ".log"), "run-summary": summary, "bundle": native}
+    delivered = {kind: native.with_name(native.stem + suffix) for kind, suffix in
+                 (("status", "-gate-status.json"), ("log", ".log"), ("run-summary", "-run-summary.json"))}
+    destinations = {p: "owner_evidence" for p in (*scope["evidence"], *evidence.values(), *delivered.values())}
+    require(outer not in destinations and reservation not in destinations, "integrated_return_collision")
+    destinations.update({outer: "outer_return", reservation: "terminal_storage"})
+    validate_writable_destinations(volatile, destinations)
+    require_protected_files_disjoint(scope["protected"], destinations)
+    before_summary = None
+    if os.path.lexists(summary):
+        info = summary.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "integrated_original_summary_alias")
+        before_summary = (info.st_dev, info.st_ino)
+    directories = {p: integrated_directory(p) for p in (native.parent, artifact, volatile)}
+    binding_id = sha(encode([packet_digest, sha(verifier_bytes), private.source_digest,
+                             outer.as_posix(), [(p.as_posix(), i) for p, i in directories.items()],
+                             [(p.as_posix(), t.as_posix(), i) for p, t, i in configured]]))
+    protected = {path.resolve(strict=True): native_log_signature(path.stat())
+                 for _, path in scope["protected"]}
+    return {"paths": paths, "environment": custody_environment, "environment_path": environment_path,
+            "packet": packet, "binding": binding_id, "directories": directories,
+            "configured": configured, "lexical_parent": lexical_parent,
+            "protected": protected, "outer": outer, "reservation": reservation, "evidence": evidence,
+            "delivered": delivered, "before_summary": before_summary,
+            "owner_args": resolved_invocation_args(request, published, paths),
+            "verifier_sha256": sha(verifier_bytes),
+            "transport": dict(zip(EXECUTION_TRANSPORT, (packet.as_posix(), environment_path.as_posix(),
+                                                       packet_digest + "." + sha(verifier_bytes)))),
+            "source": source, "published": published}
+
+
+def integrated_original(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and path.resolve(strict=True) == path,
+            "integrated_evidence_alias")
+    return stable_payload(path.parent, path.name, native_log=True)
+
+
+@contextmanager
+def integrated_capture_directory(reservation, parent_identity):
+    parent = reservation.parent
+    require(integrated_directory(parent) == parent_identity, "integrated_destination_parent_changed")
+    fd = None
+    try:
+        if os.name != "nt":
+            fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            info = os.fstat(fd)
+            require((info.st_dev, info.st_ino, info.st_mode) == parent_identity,
+                    "integrated_destination_parent_changed")
+            os.mkdir(reservation.name, mode=0o700, dir_fd=fd)
+            captured = os.open(reservation.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                require(os.path.samestat(os.fstat(captured), reservation.lstat()),
+                        "integrated_terminal_parent_changed")
+                descriptor = os.open("terminal.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
+                                     dir_fd=captured)
+                with os.fdopen(descriptor, "wb") as stream:
+                    yield stream
+            finally:
+                os.close(captured)
+        else:
+            reservation.mkdir(mode=0o700)
+            require(integrated_directory(parent) == parent_identity, "integrated_destination_parent_changed")
+            with (reservation / "terminal.log").open("xb") as stream:
+                yield stream
+    except FileExistsError:
+        raise Blocked("integrated_attempt_reserved") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def integrated_failure_evidence(plan, terminal, started, finished):
+    originals = plan["evidence"]
+    items = {"terminal": integrated_original(terminal)}
+    omitted = {}
+    terminal_bytes = diagnostic_bytes(items["terminal"], "terminal")
+    require(terminal_bytes is not None, "integrated_terminal_too_large")
+    # An exclusive initial checkpoint collision can leave someone else's valid
+    # status in the ordinary artifact root. Do not read it as this attempt.
+    boundary = (b"Initial owner status publication failed; child not started.",
+                b"Packet invocation rejected before storage admission; child not started.")
+    status = None
+    if not any(line.strip() in boundary for line in terminal_bytes.splitlines()):
+        try:
+            candidate = integrated_original(originals["status"])
+            value = diagnostic_json(diagnostic_bytes(candidate, "status"))
+            timestamp = datetime.fromisoformat(value["started_at_utc"])
+            require(started <= timestamp <= finished
+                    and value.get("expected_zip_path") == plan["paths"][3].as_posix()
+                    and value.get("source_commit") == plan["published"]["commit"],
+                    "integrated_status_unattributed")
+            validate_execution_receipt(value, plan["source"], plan["published"], success=False)
+            native_status_schema(value)
+            items["status"], status = candidate, value
+        except (Blocked, OSError, ValueError, TypeError, KeyError):
+            pass
+    if status is None:
+        omitted["status"] = "no_current_owner_checkpoint"
+    companions = (status or {}).get("companion_evidence")
+    companions = companions if isinstance(companions, dict) else {}
+    identities = {"bundle": (status or {}).get("zip_identity"),
+                  "log": companions.get("log"), "run-summary": companions.get("run_summary")}
+    # A summary published before collection identifies the same owner-created
+    # worktree and records the completed log hash, even before delivery.
+    if status is not None and status.get("analysis_completed") is True:
+        try:
+            candidate = integrated_original(originals["run-summary"])
+            info = candidate.path.lstat()
+            record = diagnostic_json(diagnostic_bytes(candidate, "run-summary"))
+            require((info.st_dev, info.st_ino) != plan["before_summary"]
+                    and record.get("schema_version") == "e8_4_fix5_canonical_five_run_summary/v1"
+                    and record["source_commit"] == status["source_commit"]
+                    and record["analysis_worktree"] == status["analysis_worktree"]
+                    and record["analysis_worktree"]["owner_created"] is True
+                    and record["zip_identity"]["path"] == status["expected_zip_path"]
+                    and record["zip_identity"]["success_receipt"] == str(originals["status"]),
+                    "integrated_summary_unattributed")
+            require(not diagnostic_identity(identities["run-summary"])
+                    or all(member_identity(candidate)[key] == identities["run-summary"][key]
+                           for key in ("bytes", "sha256")), "integrated_summary_identity_conflict")
+            items["run-summary"] = candidate
+            if not diagnostic_identity(identities["log"]):
+                identities["log"] = {"sha256": record.get("log_sha256")}
+        except (Blocked, OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+    for kind in ("log", "bundle"):
+        identity = identities[kind]
+        if isinstance(identity, dict) and HEX64.fullmatch(str(identity.get("sha256", ""))):
+            try:
+                candidate = integrated_original(originals[kind])
+                if (candidate.digest == identity["sha256"]
+                        and candidate.size == identity.get("bytes", candidate.size)):
+                    items[kind] = candidate
+            except (Blocked, OSError):
+                pass
+    for kind in ("bundle", "run-summary", "log"):
+        if kind not in items and (kind != "log" or status is None or status.get("analysis_started") is True):
+            omitted[kind] = "original_identity_unavailable_or_conflicting"
+    return items, omitted
+
+
+def run_with_return(root, packet, environment_path, expected, *, actual_python=None):
+    with integrated_git_scope():
+        return integrated_owner_return(root, packet, environment_path, expected,
+                                       actual_python=actual_python or sys.executable)
+
+
+def integrated_owner_return(root, packet, environment_path, expected, *, actual_python):
+    plan = integrated_plan(root, packet, environment_path)
+    require(HEX64.fullmatch(expected) and expected == plan["binding"], "integrated_invocation_binding_mismatch")
+    python, repo, artifact, native, _ = plan["paths"]
+    require(python_entry(actual_python) == python, "production_executing_python_mismatch")
+    require(sha(Path(__file__).read_bytes()) == plan["verifier_sha256"], "production_executing_verifier_mismatch")
+    environment, outer, reservation = plan["environment"], plan["outer"], plan["reservation"]
+    terminal = reservation / "terminal.log"
+    retained = {}
+
+    def custody():
+        require(all(integrated_configured_directory(path, target) == ident
+                    for path, target, ident in plan["configured"])
+                and plan["lexical_parent"].resolve(strict=True) == native.parent,
+                "integrated_configured_destination_changed")
+        require(all(integrated_directory(path) == ident for path, ident in plan["directories"].items()),
+                "integrated_destination_parent_changed")
+        require(integrated_directory(reservation) == reservation_identity, "integrated_terminal_parent_changed")
+        require(all(native_log_signature(path.stat()) == ident for path, ident in plan["protected"].items()),
+                "integrated_protected_input_changed")
+        for value in retained.values():
+            require(value.observe_path() == value.signature, "integrated_original_changed")
+
+    def guard():
+        custody()
+        require(not os.path.lexists(outer), "output_exists")
+
+    receipt = {"return_status": "BLOCKED", "owner_exit": None}
+    try:
+        with integrated_capture_directory(reservation, plan["directories"][reservation.parent]) as stream:
+            reservation_identity = integrated_directory(reservation)
+            guard()
+            require(not any(os.path.lexists(p) for p in (native, plan["evidence"]["status"],
+                        plan["evidence"]["log"], *plan["delivered"].values())),
+                    "integrated_owner_output_occupied")
+            terminal_identity = terminal.lstat()
+            require(stat.S_ISREG(terminal_identity.st_mode) and terminal_identity.st_nlink == 1
+                    and (os.name == "nt" or os.path.samestat(os.fstat(stream.fileno()), terminal_identity)),
+                    "integrated_terminal_changed")
+            started = datetime.now(timezone.utc)
+            process = subprocess.run([str(python), "-B", str(repo / NATIVE_OWNER), *plan["owner_args"]],
+                cwd=repo, env={**os.environ, **plan["transport"]}, stdout=stream, stderr=subprocess.STDOUT)
+            receipt["owner_exit"] = process.returncode
+            finished = datetime.now(timezone.utc)
+            stream.flush()
+            os.fsync(stream.fileno())
+        require(os.path.samestat(terminal.lstat(), terminal_identity), "integrated_terminal_changed")
+        custody()
+        retained["terminal"] = integrated_original(terminal)
+        if process.returncode < 0:
+            raise Blocked("integrated_owner_interrupted")
+        if process.returncode == 0:
+            for kind, path in {"bundle": native, **plan["delivered"]}.items():
+                retained[kind] = integrated_original(path)
+            raw = diagnostic_bytes(retained["status"], "status")
+            require(raw is not None, "integrated_success_status_too_large")
+            status = diagnostic_json(raw)
+            require(isinstance(status, dict), "integrated_success_status_invalid")
+            guard()
+            published_archive = ingest_result(plan["packet"], status, environment, outer, raw, root=repo,
+                                              publication_guard=guard)
+            receipt["return_type"] = "production"
+        else:
+            items, omitted = integrated_failure_evidence(plan, terminal, started, finished)
+            retained.update(items)
+            files = {}
+            for kind, item in items.items():
+                role = "BUNDLE_ROOT" if kind in {"terminal", "bundle"} else "ARTIFACT_ROOT"
+                files[kind] = (role, item.path.relative_to(Path(environment[role]).resolve()).as_posix())
+            receipt["omitted_evidence"] = omitted
+            receipt["diagnosis"] = diagnose_result(environment, files, packet=plan["packet"])
+            guard()
+            archived, published_archive = package_diagnosis(
+                environment, files, packet=plan["packet"], output=outer, publication_guard=guard)
+            receipt["diagnosis"] = archived["diagnosis"]
+            receipt["return_type"] = "diagnostic_only"
+        custody()
+        require(native_log_signature(outer.lstat()) == published_archive.signature,
+                "integrated_published_archive_changed")
+        payload = integrated_original(outer)
+        require(payload.signature == published_archive.signature
+                and member_identity(payload) == member_identity(published_archive),
+                "integrated_published_archive_changed")
+        custody()
+        require(payload.observe_path() == published_archive.signature, "integrated_published_archive_changed")
+        receipt.update(return_status="READY",
+                       transfer={"path": outer.as_posix(), **member_identity(published_archive)})
+        return process.returncode, receipt
+    except (Blocked, OSError, ValueError, TypeError, KeyError, KeyboardInterrupt) as exc:
+        receipt.pop("return_type", None)
+        receipt["packaging_or_capture_error"] = str(exc).split(":", 1)[0] if isinstance(exc, Blocked) else type(exc).__name__
+        receipt["available_originals"] = sorted(retained)
+        receipt["missing_evidence"] = sorted(set(DIAGNOSTIC_FILES) - set(retained))
+        return receipt["owner_exit"] or 2, receipt
 
 
 def main(argv=None):
@@ -3048,6 +3450,11 @@ def main(argv=None):
     p = commands.add_parser("command")
     p.add_argument("--packet", required=True, type=Path)
     p.add_argument("--environment", type=Path)
+    p.add_argument("--with-return", action="store_true")
+    p = commands.add_parser("run-with-return")
+    p.add_argument("--packet", required=True, type=Path)
+    p.add_argument("--environment", required=True, type=Path)
+    p.add_argument("--binding", required=True)
     for action in ("retrieve", "retrieve-bound"):
         p = commands.add_parser(action, allow_abbrev=action == "retrieve")
         p.add_argument("--packet", required=True, type=Path)
@@ -3097,8 +3504,12 @@ def main(argv=None):
         elif args.action == "command":
             print(command(root, args.packet,
                           environment_read(args.environment) if args.environment else None,
-                          environment_path=args.environment), end="")
+                          environment_path=args.environment, with_return=args.with_return), end="")
             return 0
+        elif args.action == "run-with-return":
+            code, returned = run_with_return(root, args.packet, args.environment, args.binding)
+            print(json.dumps(returned, sort_keys=True))
+            return code if code > 0 else (130 if code < 0 else 0)
         elif args.action in ("retrieve", "retrieve-bound"):
             anchor = getattr(args, "packet_sha256", UNBOUND_RETRIEVAL)
             retrieve(root, args.packet, args.environment, args.output, packet_sha256=anchor)

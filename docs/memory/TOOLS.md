@@ -46,9 +46,11 @@ substantial work.
 `<PYTHON> -B tools/kaonlt_workflow.py --help` exposes the implemented packet,
 review, publication, command-generation and exact-file retrieval operations.
 Use the [workflow procedure](decisions/deterministic-workflow.md) for request
-fields and the existing review gates. The tool imports no scientific libraries
-and never executes a production owner. Its packets and private environment
-configuration live outside tracked source; exact external paths remain private.
+fields and the existing review gates. The tool imports no scientific libraries.
+`command --with-return` renders a private invocation. Only the researcher runs
+the generated `run-with-return` operation, which launches the bound production
+owner and packages its return. Keep packets, environment files and transfer
+receipts outside tracked source.
 
 ## JLab environment
 

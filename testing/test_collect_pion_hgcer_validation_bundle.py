@@ -5,11 +5,14 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest import mock
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import zipfile
 
 
@@ -655,6 +658,95 @@ class PionHGCerValidationBundleCollectorTests(unittest.TestCase):
                     record = manifest["global_artifacts"][key]
                     self.assertEqual(sum(name == record["archive_path"] for name in names), 1)
                     self.assertEqual(archive.read(record["archive_path"]), path.read_bytes())
+
+    def test_i1_generic_collector_refuses_late_foreign_publication(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            final = Path(temporary).resolve() / "global-only-bundle.zip"
+            foreign = b"independent publisher"
+            link = os.link
+            observed = []
+
+            def race(source, destination, **options):
+                with final.open("xb") as handle:
+                    handle.write(foreign)
+                observed.append(final.stat())
+                return link(source, destination, **options)
+
+            with mock.patch.object(collector.os, "link", side_effect=race):
+                with self.assertRaisesRegex(ValueError, "^output_path_already_exists$"):
+                    self._collect_global_only(temporary)
+            self.assertEqual(len(observed), 1)
+            self.assertTrue(os.path.samestat(final.stat(), observed[0]))
+            self.assertEqual(final.read_bytes(), foreign)
+            self.assertFalse(list(final.parent.glob(".kaonlt-validation-review-*")))
+
+    def test_i1_generic_stage_link_collisions_and_unsupported_operation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            final, foreign = root / "output.zip", root / "foreign"
+            foreign.write_bytes(b"foreign")
+            os.link(foreign, final)
+            with self.assertRaisesRegex(ValueError, "output_path_already_exists"):
+                with collector._generic_zip_stage(final) as stream:
+                    stream.write(b"staged")
+            self.assertTrue(os.path.samefile(final, foreign))
+            self.assertEqual(foreign.read_bytes(), b"foreign")
+            final.unlink()
+            try:
+                final.symlink_to(root / "missing")
+            except OSError:
+                if os.name != "nt":
+                    raise
+            else:
+                with self.assertRaisesRegex(ValueError, "output_path_already_exists"):
+                    with collector._generic_zip_stage(final) as stream:
+                        stream.write(b"staged")
+                self.assertTrue(final.is_symlink())
+                final.unlink()
+            with mock.patch.object(collector.os, "link", side_effect=OSError("unsupported")):
+                with self.assertRaisesRegex(ValueError, "generic_zip_exclusive_publication_failed"):
+                    with collector._generic_zip_stage(final) as stream:
+                        stream.write(b"staged")
+            self.assertFalse(final.exists())
+            self.assertFalse(list(root.glob(".kaonlt-validation-review-*")))
+
+    def test_i1_generic_stage_changed_entry_and_two_publishers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            final = root / "output.zip"
+            with self.assertRaisesRegex(ValueError, "generic_zip_staging_changed"):
+                with collector._generic_zip_stage(final) as stream:
+                    stream.write(b"owned")
+                    stage, = root.glob(".kaonlt-validation-review-*")
+                    original = root / "displaced"
+                    # Windows does not allow replacing the still-open stage.
+                    if os.name == "nt":
+                        stream.flush()
+                        with stage.open("ab") as foreign:
+                            foreign.write(b"changed")
+                        # Force the identity check with an extra alias.
+                        os.link(stage, original)
+                    else:
+                        stage.rename(original)
+                        stage.write_bytes(b"replacement")
+            self.assertFalse(final.exists())
+            if os.name != "nt":
+                self.assertEqual(stage.read_bytes(), b"replacement")
+            barrier = Barrier(2)
+
+            def publish(raw):
+                try:
+                    with collector._generic_zip_stage(final) as stream:
+                        stream.write(raw)
+                        barrier.wait(timeout=10)
+                    return "published"
+                except ValueError as error:
+                    return str(error)
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                results = list(executor.map(publish, (b"first", b"second")))
+            self.assertCountEqual(results, ["published", "output_path_already_exists"])
+            self.assertIn(final.read_bytes(), (b"first", b"second"))
 
     def test_generic_global_only_required_artifact_failures_remain_best_effort(self):
         cases = (

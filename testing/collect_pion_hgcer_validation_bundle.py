@@ -8,7 +8,7 @@ the source bytes, and writes a new ZIP archive.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import datetime as _datetime
 import hashlib
 import importlib
@@ -18,7 +18,9 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1694,6 +1696,88 @@ def _generic_artifact_path(
     )
 
 
+@contextmanager
+def _generic_zip_stage(output_path: Path, parent_state=None):
+    """Publish an owned, closed stage by an exclusive same-directory link."""
+    parent, parent_stat = (parent_state if parent_state is not None else
+                           (output_path.parent.resolve(strict=True), output_path.parent.stat()))
+    leaf = output_path.name
+    temporary = ".kaonlt-validation-review-" + secrets.token_hex(16) + ".zip"
+    directory = None
+    with ExitStack() as stack:
+        if os.name != "nt":
+            directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, directory)
+            if not os.path.samestat(os.fstat(directory), parent_stat):
+                raise ValueError("generic_zip_parent_changed")
+        stage = parent / temporary if directory is None else temporary
+        final = parent / leaf if directory is None else leaf
+        options = {} if directory is None else {"dir_fd": directory}
+
+        def observe(path):
+            return os.stat(path, follow_symlinks=False, **options)
+
+        def guard_parent():
+            if (output_path.parent.resolve(strict=True) != parent
+                    or not os.path.samestat(parent.stat(), parent_stat)):
+                raise ValueError("generic_zip_parent_changed")
+
+        guard_parent()
+        fd = os.open(stage, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600, **options)
+        writer = stack.enter_context(os.fdopen(fd, "w+b"))
+        original = observe(stage)
+        published = False
+        try:
+            if not stat.S_ISREG(original.st_mode) or (
+                    os.name != "nt" and not os.path.samestat(original, os.fstat(fd))):
+                raise ValueError("generic_zip_staging_changed")
+            yield writer
+            writer.flush()
+            os.fsync(fd)
+            written = observe(stage)
+            if (not os.path.samestat(written, original) or written.st_nlink != 1
+                    or written.st_size != os.fstat(fd).st_size):
+                raise ValueError("generic_zip_staging_changed")
+            if directory is not None:
+                original_fd = os.dup(fd)
+                stack.callback(os.close, original_fd)
+            writer.close()
+            guard_parent()
+            if observe(stage) != written:
+                raise ValueError("generic_zip_staging_changed")
+            try:
+                if directory is None:
+                    os.link(stage, final)
+                else:
+                    # Linux linkat follows this descriptor alias to the exact
+                    # open inode even if someone replaces the staging name.
+                    os.link("/proc/self/fd/" + str(original_fd), final,
+                            dst_dir_fd=directory, follow_symlinks=True)
+            except FileExistsError:
+                raise ValueError("output_path_already_exists") from None
+            except (OSError, NotImplementedError):
+                raise ValueError("generic_zip_exclusive_publication_failed") from None
+            published = True
+            try:
+                guard_parent()
+                if not os.path.samestat(observe(final), original):
+                    raise ValueError("generic_zip_published_identity_changed")
+            except OSError:
+                raise ValueError("generic_zip_published_identity_unavailable") from None
+        finally:
+            writer.close()
+            try:
+                if directory is None:
+                    guard_parent()
+                if os.path.samestat(observe(stage), original):
+                    os.unlink(stage, **options)
+                elif published:
+                    raise ValueError("generic_zip_published_staging_cleanup_failed")
+            except (OSError, ValueError):
+                if published:
+                    raise ValueError("generic_zip_published_staging_cleanup_failed") from None
+
+
 def _collect_generic_validation_bundle(
     *, profile: Mapping[str, Any], profile_path: Optional[Union[Path, str]],
     outdir: Union[Path, str], kinematic: str, output: Union[Path, str],
@@ -1705,7 +1789,11 @@ def _collect_generic_validation_bundle(
     output_path = Path(output).expanduser()
     if not output_path.is_absolute():
         output_path = Path.cwd() / output_path
-    output_path = output_path.resolve()
+    # Resolve the parent for custody checks while retaining the final lexical leaf.
+    if os.path.lexists(output_path):
+        raise ValueError("output_path_already_exists")
+    parent = output_path.parent.resolve(strict=True)
+    parent_state = (parent, parent.stat())
     artifacts = profile["artifacts"]
     global_declarations = artifacts["global"]
     setting_declarations = artifacts["settings"]
@@ -1779,14 +1867,9 @@ def _collect_generic_validation_bundle(
         "complete": False,
     }
 
-    staging_descriptor, staging_name = tempfile.mkstemp(
-        prefix=".kaonlt-validation-review-", suffix=".zip", dir=output_path.parent,
-    )
-    os.close(staging_descriptor)
-    staging_path = Path(staging_name)
     with ExitStack() as cleanup:
-        cleanup.callback(staging_path.unlink, missing_ok=True)
-        archive = zipfile.ZipFile(staging_path, "w", compression=zipfile.ZIP_DEFLATED)
+        staged = cleanup.enter_context(_generic_zip_stage(output_path, parent_state))
+        archive = zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED)
         cleanup.callback(archive.close)
 
         def record_artifact(
@@ -1854,10 +1937,6 @@ def _collect_generic_validation_bundle(
         archive.writestr("source_state.txt", source_state_text)
         archive.writestr("source_checks.txt", source_checks_text)
         archive.close()
-        if output_path.exists():
-            raise ValueError("output_path_already_exists")
-        os.replace(staging_path, output_path)
-        cleanup.pop_all()
     return {
         "output_path": os.fspath(output_path),
         "returncode": 0 if manifest["complete"] else 1,
