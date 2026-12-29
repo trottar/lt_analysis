@@ -379,6 +379,57 @@ def child(job_path):
 
 
 OPEN_RESULT = re.compile(rb" = (?:[0-9]+<([^>]+)>|(-1) ([A-Z0-9]+)(?: .*)?)$")
+WORKER_OPEN = re.compile(
+    rb'^(?P<call>open|openat|openat2|creat)\((?:(?P<dirfd>AT_FDCWD|-?[0-9]+)(?:<[^>]*>)?, )?'
+    rb'"(?P<path>(?:[^"\\]|\\(?:[\\"abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}))*)"'
+)
+WORKER_OPEN_FLAGS = re.compile(rb", ([A-Z0-9_|]+)(?:, (0[0-7]*))?\)")
+WORKER_OPEN_HOW = re.compile(rb", \{flags=([A-Z0-9_|]+)(?:, [^{}]+)?\}, [0-9]+\)")
+WORKER_OPEN_RESULT = re.compile(rb" = (?:[0-9]+<(.+)>|-1 ([A-Z0-9]+)(?: .*)?)$")
+WORKER_CHAR_DEVICE = re.compile(rb"(.+)<char ([0-9]+):([0-9]+)>")
+SETUP_FLAGS = {b"O_PATH", b"O_CLOEXEC", b"O_NOFOLLOW"}
+
+
+def worker_open(line):
+    call = WORKER_OPEN.match(line)
+    result = WORKER_OPEN_RESULT.search(line)
+    require(call is not None and result is not None, "uninterpretable worker open syscall")
+    arguments = line[call.end():result.start()]
+    syscall = call["call"]
+    direct_open = False
+    if syscall == b"creat":
+        require(re.fullmatch(rb", 0[0-7]*\)", arguments), "uninterpretable worker creat arguments")
+        flags = {b"O_WRONLY", b"O_CREAT", b"O_TRUNC"}
+    else:
+        pattern = WORKER_OPEN_HOW if syscall == b"openat2" else WORKER_OPEN_FLAGS
+        options = pattern.fullmatch(arguments)
+        require(options is not None, "uninterpretable worker open flags")
+        tokens = options[1].split(b"|")
+        flags = set(tokens)
+        require(len(flags) == len(tokens), "ambiguous worker open flags")
+        if syscall != b"openat2":
+            direct_open = (options[2] is None
+                           and (syscall, call["dirfd"]) in {(b"open", None), (b"openat", b"AT_FDCWD")})
+    requested = codecs.escape_decode(call["path"])[0]
+    target, error = result.groups()
+    return requested, target, error, flags, direct_open
+
+
+def setup_target_matches(requested, target):
+    # strace -yy may append the character-device identity inside the fd brackets.
+    device = WORKER_CHAR_DEVICE.fullmatch(target)
+    if device is None:
+        return codecs.escape_decode(target)[0] == requested
+    path, major, minor = device.groups()
+    if codecs.escape_decode(path)[0] != requested:
+        return False
+    try:
+        info = Path(os.fsdecode(requested)).lstat()
+    except OSError:
+        return False
+    return (stat.S_ISCHR(info.st_mode)
+            and major == str(os.major(info.st_rdev)).encode()
+            and minor == str(os.minor(info.st_rdev)).encode())
 
 
 def audit_traces(paths, job, upstream, upstream_aliases=None):
@@ -386,6 +437,9 @@ def audit_traces(paths, job, upstream, upstream_aliases=None):
     directory_rules = {path for path in read_paths if path.is_dir()}
     list_paths = tuple(map(Path, job.get("list_paths", ())))
     here = Path(job["directory"])
+    setup_targets = {os.fsencode(target) for target in read_paths | set(list_paths) | {here}}
+    if job["side"] != "native":
+        setup_targets.add(os.fsencode(here / "scratch"))
     combined = {Path(value["path"]): role for role, value in job.get("roles", {}).items()}
     trace_hash = hashlib.sha256()
     relocated = {}
@@ -403,27 +457,44 @@ def audit_traces(paths, job, upstream, upstream_aliases=None):
                 trace_hash.update(line)
                 if line.startswith((b"+++", b"---")):
                     continue
-                match = OPEN_RESULT.search(line.rstrip())
-                require(match is not None, "uninterpretable open syscall result")
-                filename, failed, error = match.groups()
-                if failed:
-                    if (job["side"] == "negative" and error == b"EACCES"
-                            and b'"' + os.fsencode(job["control"]) + b'"' in line):
+                requested, target, error, flags, direct_open = worker_open(line.rstrip())
+                if error:
+                    if (job["side"] == "negative" and error == b"EACCES" and direct_open
+                            and flags - {b"O_CLOEXEC"} == {b"O_RDONLY"}
+                            and requested == os.fsencode(job["control"])):
                         denied = True
-                    if job["side"] == "portable":
-                        unexpected.extend(label for name, label in upstream_names.items() if b'"' + name + b'"' in line)
+                    if job["side"] == "portable" and requested in upstream_names:
+                        unexpected.append(upstream_names[requested])
+                    if b"O_PATH" in flags:
+                        unexpected.append(Path(os.fsdecode(requested)).name)
                     continue
                 count += 1
-                path_read = Path(os.fsdecode(filename)).resolve(strict=False)
-                if path_read in combined:
-                    seen.add(combined[path_read])
-                if path_read in upstream:
-                    upstream_seen.add(upstream[path_read])
-                if path_read in relocated:
-                    support_seen.add(relocated[path_read])
-                if path_read not in read_paths and not below(path_read, here) and not any(
-                        below(path_read, allowed) for allowed in directory_rules) and not (
-                        b"O_DIRECTORY" in line and any(below(path_read, allowed) for allowed in list_paths)):
+                if b"O_PATH" in flags:
+                    if not (direct_open and flags - {b"O_RDONLY"} == SETUP_FLAGS
+                            and requested in setup_targets and setup_target_matches(requested, target)):
+                        unexpected.append(Path(os.fsdecode(requested)).name)
+                    continue
+                if job["side"] == "portable" and requested in upstream_names:
+                    unexpected.append(upstream_names[requested])
+
+                descriptor = codecs.escape_decode(target)[0]
+                path_read = Path(os.fsdecode(re.sub(rb"<char [0-9]+:[0-9]+>$", b"", descriptor)))
+                require(path_read.is_absolute(), "uninterpretable worker descriptor target")
+                path_read = path_read.resolve(strict=False)
+                access_mode = flags & {b"O_RDONLY", b"O_RDWR", b"O_WRONLY"}
+                # A successful read-capable open is access evidence only.
+                if (access_mode in ({b"O_RDONLY"}, {b"O_RDWR"})
+                        and not flags & {b"O_DIRECTORY", b"O_TMPFILE"} and not path_read.is_dir()):
+                    if path_read in combined:
+                        seen.add(combined[path_read])
+                    if path_read in upstream:
+                        upstream_seen.add(upstream[path_read])
+                    if path_read in relocated:
+                        support_seen.add(relocated[path_read])
+                listing = (b"O_DIRECTORY" in flags and access_mode == {b"O_RDONLY"} and path_read.is_dir()
+                           and any(below(path_read, allowed) for allowed in list_paths))
+                if (path_read not in read_paths and not below(path_read, here)
+                        and not any(below(path_read, allowed) for allowed in directory_rules) and not listing):
                     unexpected.append(path_read.name)
     return {"combined_reads": sorted(seen), "upstream_reads": sorted(upstream_seen), "support_reads": sorted(support_seen),
             "unexpected": sorted(set(unexpected)), "trace_sha256": trace_hash.hexdigest(),
@@ -716,6 +787,7 @@ def run_attempt(specification, expected):
                 "charge_skim_dir": str(charge_skim_dir),
                 "private_ltanapath": str(native_dir), "pid_root": resolved["normalization"]["LTANAPATH"]}
         native_job = {**common, "side": "native", "roles": roles, "skim": config["skim_dir"], "cohort": cohort,
+                      "context": {**common["context"], "runNumLeft": " ".join(map(str, cohort["data"]["selected"]))},
                       "timing_path": str(support["timing.csv"]),
                       "normalization": norm, "reader_context": {key: reader[key] for key in ("UTILPATH", "LTANAPATH", "ANATYPE")},
                       "read_paths": sorted(set(read_paths + [str(path) for path in upstream]))}

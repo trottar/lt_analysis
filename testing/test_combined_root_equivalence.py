@@ -1,6 +1,7 @@
 """Deterministic reader/evidence fixtures. Genuine ROOT tests are optional."""
 
 import ast
+import codecs
 import copy
 import ctypes
 import errno
@@ -18,11 +19,11 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 
 import check_combined_root_equivalence as checker
 import combined_root_equivalence as core
@@ -470,6 +471,133 @@ class Observations(unittest.TestCase):
                     checker.check_observations(*changed.values())
 
 
+class NativeCohort(unittest.TestCase):
+    def test_native_job_binds_admitted_runs_at_production_observer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with patch.object(sys, "path", sys.path.copy()):
+                owner.add_source_paths()
+                self.check_native_job(root)
+
+    def check_native_job(self, root):
+        from background_config import joint_d_colleague_configuration
+
+        util, analysis, combined, skim, volatile, package = (root / name for name in
+            ("util", "analysis", "combined", "skim", "volatile", "ltsep"))
+        for directory in (util, analysis, combined, skim, volatile, package):
+            directory.mkdir()
+        caller = dict(ANATYPE="Kaon", LTANAPATH=str(analysis), UTILPATH=str(util), OUTPATH=str(combined),
+                      SKIMPATH=str(skim), VOLATILEPATH=str(volatile))
+        expected = joint_d_colleague_configuration(owner.context(), "Left")["scientific_configuration"]
+        data, dummy = expected["data_runs"], expected["dummy_runs"]
+        for sample, path in owner.cohort_paths(util).items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            runs = expected[f"{sample}_runs"]
+            path.write_text(" ".join(map(str, [98701, *reversed(runs)])), encoding="utf-8")
+            for species in ("kaon", "pion"):
+                (combined / f"Left_{species}_Analysed_{sample.capitalize()}_{owner.KINEMATICS}.root").touch()
+                for run in runs:
+                    (skim / f"{species}_{run}_-1_Raw_Data.root").touch()
+        for path in (util / "DB/PARAM/Timing_Parameters.csv",
+                     util / "scripts/efficiency/OUTPUTS" / owner.EFFICIENCY,
+                     analysis / "log" / f"Left_kaon_{data[0]}_{owner.KINEMATICS}.log"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+        path = owner.REPO / "src/cuts/rand_sub.py"
+        functions = [node for node in ast.parse(path.read_bytes()).body
+                     if isinstance(node, ast.FunctionDef) and
+                     node.name in {"_joint_d_run_cohort", "_joint_d_source_trees"}]
+        self.assertEqual(len(functions), 2)
+        rand_sub = ModuleType("rand_sub")
+        rand_sub.__dict__.update(caller, _joint_d_skim_directory=lambda: skim)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), rand_sub.__dict__)
+
+        class AtMergedTrees(Exception):
+            pass
+
+        # Observe() and the production run lookup are real. Stop at ROOT
+        # membership validation, once the production reader has resolved runs.
+        merged = rand_sub._joint_d_merged_trees = Mock(side_effect=AtMergedTrees)
+        fake_root = SimpleNamespace(TTree=Mock(), TFile=Mock())
+        fake_root.TFile.Open.return_value.IsZombie.return_value = False
+
+        class AtPortableJob(BaseException):
+            pass
+
+        def run_child(job, directory, *_args, **_kwargs):
+            if job["side"] == "portable":
+                self.assertNotIn("runNumLeft", job["context"])
+                self.assertNotIn("cohort", job)
+                self.assertEqual(core.read_cohort(job["context"], job["run_lists"], 32, 8017), admitted)
+                raise AtPortableJob
+            self.assertEqual(job["context"]["runNumLeft"], " ".join(map(str, data)))
+            admitted.update(job["cohort"])
+            self.assertEqual(admitted["data"]["excluded"], [98701])
+            self.assertEqual(admitted["dummy"]["excluded"], [98701])
+            self.assertEqual(dummy, [8017])
+            for role, info in job["roles"].items():
+                species, sample = role.split("_")
+                one_role = {**job, "roles": {role: info}}
+                with self.subTest(role=role), self.assertRaises(AtMergedTrees):
+                    core.observe(fake_root, one_role, native=True)
+                self.assertEqual(merged.call_args.args[2:4], (list(map(str, expected[f"{sample}_runs"])), species))
+                no_data = {key: value for key, value in job["context"].items() if key != "runNumLeft"}
+                if sample == "dummy":
+                    with self.assertRaises(AtMergedTrees):
+                        core.observe(fake_root, {**one_role, "context": no_data}, native=True)
+                else:
+                    for bad in (no_data, {**no_data, "runNumLeft": " ".join(map(str, reversed(data)))},
+                                {**no_data, "runNumLeft": " ".join(map(str, [98701, *data[1:]]))}):
+                        merged.reset_mock()
+                        with self.assertRaisesRegex(ValueError, "analysis and configured run lists differ"):
+                            core.observe(fake_root, {**one_role, "context": bad}, native=True)
+                        merged.assert_not_called()
+                Path(info["export"]).write_bytes(role.encode())
+            owner.write_record(directory / "index.json", {})
+            return {"index_sha256": core.digest({}),
+                    "files": {role: core.file_identity(info["export"]) for role, info in job["roles"].items()},
+                    "charge": {sample: {"payload": ""} for sample in admitted}}, {}
+
+        admitted = {}
+        commit = "8" * 40
+        opening = {"head": commit, "tracking": commit, "branch": "test"}
+        calls = {name: caller for name in ("reader", "normalization", "charge", "efficiency")}
+        request = root / "spec.json"
+        owner.write_record(request, {"schema": checker.FORMAT, "published_commit": commit, "limits": LIMITS,
+                                     "combined_dir": str(combined), "skim_dir": str(skim), "charge_skim_dir": str(skim),
+                                     "volatile_dir": str(volatile), "runtime_roots": [], "python_paths": [],
+                                     "library_paths": [], "strace": "unused"})
+
+        def relocate_fixture_export(source, destination, *, follow_symlinks):
+            self.assertFalse(follow_symlinks)
+            self.assertTrue(source.is_relative_to(volatile))
+            self.assertEqual(source, destination.parent.with_name("native") / destination.name)
+            with destination.open("xb") as output:
+                output.write(source.read_bytes())
+
+        # Windows only exercises the cohort and byte checks in this fixture.
+        # POSIX still exercises the owner's real no-follow hard link.
+        link = patch.object(owner.os, "link", side_effect=relocate_fixture_export) if os.name == "nt" else nullcontext()
+        with link, patch.dict(sys.modules, {"rand_sub": rand_sub}), patch.dict(os.environ, {"LOGNAME": "fixture"}), \
+                patch.multiple(core, load_payload_reader=Mock(), read_root=Mock(), inspect_native=Mock()), \
+                patch.multiple(owner, checkout=Mock(return_value=opening), reviewed_source=Mock(return_value={}),
+                               installed_paths=Mock(return_value=(calls, package)), validate_kaon_callers=Mock(),
+                               runtime_configuration=Mock(return_value=({"read_paths": []}, {})),
+                               private_identity=Mock(side_effect=lambda path, *_: path.stat()),
+                               git=Mock(side_effect=[os.fsencode(owner.REPO), b"https://github.com/trottar/lt_analysis.git",
+                                                    f"{commit}\trefs/heads/test".encode()]),
+                               run_child=run_child), self.assertRaises(AtPortableJob):
+            owner.run_attempt(request, commit)
+
+
+def trace_open(path, flags, *, target=None, error=None, annotation=""):
+    quoted = json.dumps(str(path), ensure_ascii=False)
+    descriptor = codecs.escape_encode(os.fsencode(path if target is None else target))[0].decode("ascii")
+    result = f"4<{descriptor}{annotation}>" if error is None else f"-1 {error} (fixture)"
+    return f"openat(AT_FDCWD, {quoted}, {flags}) = {result}\n".encode()
+
+
 class PrivateIO(unittest.TestCase):
     def test_kaon_analysis_case_and_lowercase_particle_names(self):
         calls = {"reader": {"ANATYPE": "Kaon", "LTANAPATH": str(owner.REPO)},
@@ -529,25 +657,218 @@ class PrivateIO(unittest.TestCase):
             here = path / "private"
             here.mkdir()
             trace = here / "access.1"
-            line = f'openat(AT_FDCWD, "{upstream}", O_RDONLY|O_CLOEXEC) = '
-            trace.write_bytes((line + "-1 EACCES (Permission denied)\n").encode())
+            trace.write_bytes(trace_open(upstream, "O_RDONLY|O_CLOEXEC", error="EACCES"))
             job = {"side": "negative", "directory": str(here), "read_paths": [], "control": str(upstream)}
             result = owner.audit_traces([trace], job, {upstream: "original"})
             self.assertTrue(result["denied_control"])
-            trace.write_bytes((line + f"4<{upstream}>\n").encode())
+            trace.write_bytes(trace_open(upstream, "O_RDONLY|O_CLOEXEC"))
             result = owner.audit_traces([trace], job, {upstream: "original"})
             self.assertEqual(result["unexpected"], ["upstream.root"])
             self.assertEqual(result["upstream_reads"], ["original"])
             lookalike = upstream.with_name("upstream.root.other")
-            trace.write_bytes(f'openat(AT_FDCWD, "{lookalike}", O_RDONLY) = -1 EACCES (Permission denied)\n'.encode())
+            trace.write_bytes(trace_open(lookalike, "O_RDONLY", error="EACCES"))
             self.assertFalse(owner.audit_traces([trace], job, {upstream: "original"})["denied_control"])
             support = here / "timing.csv"
-            trace.write_bytes((f'openat(AT_FDCWD, "{support}", O_RDONLY) = 4<{support}>\n'
-                               f'openat(AT_FDCWD, "{lookalike}", O_RDONLY) = -1 EACCES (Permission denied)\n').encode())
+            trace.write_bytes(trace_open(support, "O_RDONLY") + trace_open(lookalike, "O_RDONLY", error="EACCES"))
             portable = {**job, "side": "portable", "support": {"timing.csv": {}}}
             result = owner.audit_traces([trace], portable, {upstream: "original"}, {lookalike: upstream})
             self.assertEqual(result["support_reads"], ["timing.csv"])
             self.assertEqual(result["unexpected"], ["original"])
+
+    def test_worker_setup_paths_and_flags_are_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source, sibling, here = (root / label for label in ("source dir", "source dir.extra", "worker"))
+            for path in (source, sibling, here, here / "scratch"):
+                path.mkdir()
+            code = source / "declared.py"
+            descendant = source / "other.py"
+            for path in (code, descendant):
+                path.touch()
+            trace = here / "access.841"
+            setup = "O_CLOEXEC|O_NOFOLLOW|O_PATH"
+            permuted = "O_PATH|O_RDONLY|O_NOFOLLOW|O_CLOEXEC"
+            for side in ("native", "portable", "negative"):
+                job = {"directory": str(here), "side": side, "list_paths": [str(source)],
+                       "read_paths": [str(code)], "support": {}, "control": str(descendant)}
+                writable = here if side == "native" else here / "scratch"
+                baseline = (trace_open(source, setup) + trace_open(code, permuted) + trace_open(writable, setup)
+                            + trace_open(source, "O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY"))
+                trace.write_bytes(baseline)
+                result = owner.audit_traces([trace], job, {})
+                self.assertEqual(result["unexpected"], [])
+                self.assertEqual(result["traced_opens"], 4)
+                self.assertEqual(result["trace_sha256"], hashlib.sha256(baseline).hexdigest())
+                self.assertFalse(result["denied_control"])
+                for invalid in (trace_open(sibling, setup), trace_open(descendant, setup),
+                                trace_open(descendant, "O_RDONLY|O_CLOEXEC"),
+                                trace_open(descendant, "O_RDONLY|O_DIRECTORY"),
+                                trace_open(sibling, setup, target=source), trace_open(source, setup, target=sibling),
+                                trace_open(source, setup + "|O_DIRECTORY"), trace_open(source, "O_PATH|O_CLOEXEC"),
+                                trace_open(source, setup, error="ENOENT"),
+                                trace_open(source, setup).replace(b") = ", b", 0600) = "),
+                                trace_open(source, setup).replace(b"AT_FDCWD", b"5")):
+                    with self.subTest(side=side, invalid=invalid):
+                        trace.write_bytes(baseline + invalid)
+                        self.assertTrue(owner.audit_traces([trace], job, {})["unexpected"])
+            # A per-thread comparison trace does not need the capability
+            # probe's exit marker or prescribed sequence of control opens.
+            self.assertEqual(owner.capability_trace(baseline, code, descendant, restricted=True), (False, False))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux character-device identities")
+    def test_worker_character_device_setup_requires_exact_path_and_identity(self):
+        devices = (Path("/dev/null"), Path("/dev/urandom"))
+        if not all(path.exists() and stat.S_ISCHR(path.lstat().st_mode) for path in devices):
+            self.skipTest("local /dev/null and /dev/urandom character devices required")
+        annotations = {}
+        for path in devices:
+            number = path.lstat().st_rdev
+            annotations[path] = f"<char {os.major(number)}:{os.minor(number)}>"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp).resolve()
+            trace = here / "access.929"
+            regular = here / "regular"
+            regular.touch()
+            alias = here / "device-alias"
+            alias.symlink_to(devices[0])
+            setup = "O_PATH|O_NOFOLLOW|O_CLOEXEC"
+            for side in ("native", "portable", "negative"):
+                job = {"directory": str(here), "side": side, "read_paths": [*devices, regular, alias],
+                       "support": {}, "control": str(regular)}
+                for path, other in (devices, devices[::-1]):
+                    lines = (trace_open(path, setup) +
+                             trace_open(path, "O_CLOEXEC|O_RDONLY|O_NOFOLLOW|O_PATH", annotation=annotations[path]))
+                    trace.write_bytes(lines)
+                    result = owner.audit_traces([trace], job, {})
+                    self.assertEqual(result["unexpected"], [])
+                    self.assertEqual(result["traced_opens"], 2)
+                    self.assertEqual(result["trace_sha256"], hashlib.sha256(lines).hexdigest())
+                    for key in ("combined_reads", "upstream_reads", "support_reads"):
+                        self.assertEqual(result[key], [])
+                    for invalid in (trace_open(path, setup, target=other),
+                                    trace_open(path, setup, target=other, annotation=annotations[other]),
+                                    trace_open(path, setup, annotation=annotations[other]),
+                                    trace_open(path, setup, annotation="<char 1:3"),
+                                    trace_open(path, setup, annotation=annotations[path] + ">"),
+                                    trace_open(path, setup, annotation="<char 1:invalid>"),
+                                    trace_open(path, setup + "|O_DIRECTORY", annotation=annotations[path])):
+                        with self.subTest(side=side, path=path, line=invalid):
+                            trace.write_bytes(invalid)
+                            self.assertEqual(owner.audit_traces([trace], job, {})["unexpected"], [path.name])
+                    trace.write_bytes(trace_open(path, setup, annotation=annotations[path]))
+                    self.assertEqual(owner.audit_traces([trace], {**job, "read_paths": [other]}, {})["unexpected"],
+                                     [path.name])
+                for path in (regular, alias):
+                    trace.write_bytes(trace_open(path, setup, annotation=annotations[devices[0]]))
+                    self.assertEqual(owner.audit_traces([trace], job, {})["unexpected"], [path.name])
+
+    def test_access_checker_requires_read_capable_worker_opens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            originals, source = root / "upstream", root / "checkout"
+            for path in (originals, source):
+                path.mkdir()
+            binding = core.digest("worker fixtures")
+            support = dict.fromkeys(("timing.csv", "efficiency.csv", "run_lists/data", "run_lists/dummy", "log/pid"), {})
+            cohort = {"data": {"selected": [5, 9]}, "dummy": {"selected": [8017]}}
+            backing = {role: [{"run": run} for run in cohort[role.split("_")[1]]["selected"]]
+                       for role in checker.ROLES}
+            inputs = {"support": support, "cohort": cohort, "backing": backing}
+            upstream = {originals / (role + ".root"): role for role in checker.ROLES}
+            upstream.update({originals / role / str(row["run"]): f"{role}/{row['run']}"
+                             for role, rows in backing.items() for row in rows})
+            upstream.update({originals / label: label for label in support})
+            for path in upstream:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            control = next(path for path, label in upstream.items() if label == "kaon_data/5")
+            setup = "O_CLOEXEC|O_NOFOLLOW|O_PATH|O_RDONLY"
+            readonly = "O_RDONLY|O_CLOEXEC"
+            access, traces, jobs, reads = {}, {}, {}, {}
+            alias = root / "unavailable-alias.root"
+            for pid, side in enumerate(("native", "portable", "negative"), 501):
+                here = root / side
+                here.mkdir()
+                (here / "scratch").mkdir()
+                paths = {role: path for path, role in upstream.items() if role in checker.ROLES}
+                targets = list(upstream) if side == "native" else []
+                if side == "portable":
+                    paths = {role: here / (role + ".root") for role in checker.ROLES}
+                    targets = [*paths.values(), *(here / label for label in support)]
+                    for path in targets:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                if side == "negative":
+                    paths = {}
+                traces[side] = here / f"access.{pid}"
+                jobs[side] = dict(side=side, directory=str(here), list_paths=[str(source)], support=support,
+                                  control=str(control), read_paths=list(upstream) if side == "native" else [],
+                                  roles={role: {"path": str(path)} for role, path in paths.items()})
+                writable = here if side == "native" else here / "scratch"
+                reads[side] = {path: trace_open(path, readonly) for path in targets}
+                if side == "negative":
+                    reads[side][control] = trace_open(control, readonly, error="EACCES")
+                preamble = trace_open(source, setup) + trace_open(writable, setup)
+                granted = targets if side == "native" else [here]
+                preamble += b"".join(trace_open(path, setup) for path in granted)
+                traces[side].write_bytes(preamble + b"".join(reads[side].values()))
+                access[side] = dict(binding=binding, side=side, pid=pid, cwd_identity=core.digest(pid),
+                                    landlock_abi=6, exit_code=0, control_input="kaon_data/5" if side == "negative" else None)
+
+            def audit(side):
+                return {**owner.audit_traces([traces[side]], jobs[side], upstream, {alias: control}), **access[side]}
+
+            records = {side: audit(side) for side in jobs}
+
+            def check(side=None):
+                evidence = {**records, side: audit(side)} if side else records
+                checker.check_access(evidence, binding, records["native"], records["portable"], inputs, fixture=False)
+
+            check()
+            native_paths = {label: path for path, label in upstream.items()}
+            original = traces["native"].read_bytes()
+            path = native_paths["kaon_data"]
+            read = reads["native"][path]
+            openat2 = trace_open(path, "O_RDWR|O_CLOEXEC").replace(b"openat(", b"openat2(").replace(
+                b", O_RDWR|O_CLOEXEC)", b", {flags=O_RDWR|O_CLOEXEC, resolve=0}, 24)")
+            traces["native"].write_bytes(original.replace(read, openat2))
+            check("native")
+            traces["native"].write_bytes(original.replace(read, read[:read.index(b" = ")] + b" = 4\n"))
+            with self.assertRaisesRegex(ValueError, "uninterpretable worker open"):
+                check("native")
+            traces["native"].write_bytes(original)
+            cases = [("native", native_paths[label]) for label in
+                     ("kaon_data", "pion_data/9", "timing.csv", "efficiency.csv")]
+            cases += [("portable", root / "portable" / label) for label in ("pion_dummy.root", "run_lists/dummy")]
+            for side, path in cases:
+                original = traces[side].read_bytes()
+                read = reads[side][path]
+                for alternative in (b"", trace_open(path, "O_WRONLY|O_CLOEXEC"),
+                                    trace_open(path, readonly, error="EACCES")):
+                    with self.subTest(side=side, path=path.name, alternative=alternative):
+                        traces[side].write_bytes(original.replace(read, alternative))
+                        result = audit(side)
+                        self.assertEqual(result["unexpected"], [])
+                        with self.assertRaises(ValueError):
+                            check(side)
+                traces[side].write_bytes(original)
+            for side, extra in (("portable", trace_open(control, readonly)),
+                                ("portable", trace_open(alias, readonly, error="EACCES")),
+                                ("portable", trace_open(alias, readonly, target=control))):
+                original = traces[side].read_bytes()
+                traces[side].write_bytes(original + extra)
+                with self.assertRaisesRegex(ValueError, "unexpected access"):
+                    check(side)
+                traces[side].write_bytes(original)
+            original = traces["negative"].read_bytes()
+            for replacement in (b"", trace_open(control, readonly, error="EPERM"),
+                                trace_open(control, setup, error="EACCES"),
+                                trace_open(alias, readonly, error="EACCES")):
+                traces["negative"].write_bytes(original.replace(reads["negative"][control], replacement))
+                self.assertFalse(audit("negative")["denied_control"])
+                with self.assertRaises(ValueError):
+                    check("negative")
 
     @unittest.skipUnless(sys.platform == "linux", "Linux-only kernel confinement")
     def test_landlock_refuses_unsupported_kernel_or_denies_upstream(self):
