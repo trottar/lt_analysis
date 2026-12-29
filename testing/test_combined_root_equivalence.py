@@ -2,19 +2,25 @@
 
 import ast
 import copy
+import ctypes
+import errno
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import struct
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 from contextlib import redirect_stdout
 
@@ -595,6 +601,313 @@ else:
             with self.assertRaises(FileExistsError):
                 owner.publish(private, {"source.json": source, "status.json": status})
             self.assertEqual((private / "evidence.zip").read_bytes(), b"foreign")
+
+
+class Capabilities(unittest.TestCase):
+    EXPECTED = "a" * 40
+    ARGS = ["--capabilities-only", "--expected-published", EXPECTED]
+    MODULES = ("ltsep", "ROOT", "numpy", "scipy", "pandas", "matplotlib")
+
+    def observe(self, *, machine="x86_64", host="linux", abi=3, number=None, tracer="/bin/strace",
+                source_failure=None, missing=False, probe_failure=None):
+        flags = SimpleNamespace(isolated=True, no_site=True, dont_write_bytecode=True)
+
+        def source(expected, identity):
+            identity["files"][owner.SOURCE_PATHS[0]] = {"sha256": "b" * 64}
+            return source_failure
+
+        output = io.StringIO()
+        with patch.object(owner.sys, "flags", flags), patch.object(owner.sys, "platform", host), \
+                patch.object(platform, "machine", return_value=machine), patch.object(platform, "release", return_value="fixture"), \
+                patch.object(owner, "capability_source", side_effect=source), \
+                patch.object(owner, "capability_modules",
+                             return_value={"ROOT": {"state": "not_visible" if missing else "visible"}}), \
+                patch.object(owner, "landlock_library", return_value=object()), \
+                patch.object(owner, "landlock_abi", return_value=(abi, number)) as query, \
+                patch.object(owner, "capability_binary", return_value=tracer), \
+                patch.object(owner, "probe_capability", return_value=probe_failure) as probe, \
+                patch.object(owner, "checkout", side_effect=AssertionError("inventory executed")), \
+                patch.object(owner, "installed_paths", side_effect=AssertionError("storage executed")), \
+                patch.object(owner, "run_attempt", side_effect=AssertionError("analysis executed")), \
+                redirect_stdout(output):
+            code = owner.capabilities_only(self.ARGS)
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        receipt = json.loads(lines[0])
+        self.assertEqual(receipt["exit_code"], code)
+        return receipt, query.call_count, probe.call_count
+
+    def test_platform_abi_and_independent_findings(self):
+        for host, machine, abi, number, blocker, calls in (
+                ("win32", "AMD64", 3, None, "unsupported_landlock_platform", 0),
+                ("linux", "riscv64", 3, None, "unsupported_landlock_platform", 0),
+                ("linux", "x86_64", -1, errno.ENOSYS, "landlock_abi_query_failed", 1),
+                ("linux", "x86_64", -1, errno.EOPNOTSUPP, "landlock_abi_query_failed", 1),
+                ("linux", "x86_64", 1, None, "landlock_abi_below_3", 1),
+                ("linux", "x86_64", 2, None, "landlock_abi_below_3", 1),
+                ("linux", "aarch64", 3, None, None, 1),
+                ("linux", "x86_64", 6, None, None, 1)):
+            with self.subTest(host=host, machine=machine, abi=abi, number=number):
+                receipt, queries, probes = self.observe(host=host, machine=machine, abi=abi, number=number)
+                self.assertEqual((queries, probes), (calls, calls))
+                self.assertEqual(receipt["first_blocker"], blocker)
+                self.assertEqual(receipt["landlock"]["errno"], number)
+                if calls:
+                    self.assertEqual(receipt["landlock"]["abi"], abi if abi >= 0 else None)
+        receipt, _, probes = self.observe(source_failure="source_bytes_mismatch", tracer=None, missing=True)
+        self.assertEqual(receipt["first_blocker"], "source_bytes_mismatch")
+        self.assertEqual(receipt["additional_failures"], ["dependencies_not_visible", "tracer_unavailable"])
+        self.assertEqual(probes, 0)
+        receipt, _, probes = self.observe(source_failure="source_bytes_mismatch")
+        self.assertEqual(receipt["tracer"]["state"], "present_unverified")
+        self.assertEqual(probes, 0)
+        receipt, _, probes = self.observe(missing=True)
+        self.assertEqual(receipt["first_blocker"], "dependencies_not_visible")
+        self.assertEqual(probes, 1)
+
+    def test_abi_query_reports_the_syscall_errno(self):
+        syscall = Mock(side_effect=lambda *args: ctypes.set_errno(errno.ENOSYS) or -1)
+        self.assertEqual(owner.landlock_abi(SimpleNamespace(syscall=syscall)), (-1, errno.ENOSYS))
+        syscall.assert_called_once_with(444, 0, 0, 1)
+        syscall.side_effect = None
+        syscall.return_value = 4
+        self.assertEqual(owner.landlock_abi(SimpleNamespace(syscall=syscall)), (4, None))
+
+    def test_child_controls_and_no_writable_grant(self):
+        read = {"state": "readable"}
+        refused = {"state": "open_failed", "errno": errno.EACCES}
+        with patch.object(owner, "control_open", side_effect=[read, read, read, refused]), \
+                patch.object(owner, "confine", return_value=3) as confine, redirect_stdout(io.StringIO()) as output:
+            owner.capability_child(3)
+        confine.assert_called_once_with([owner.REPO / owner.CONTROL_FILES[0]], None)
+        self.assertEqual(json.loads(output.getvalue()), {"before": [read, read],
+                         "restriction": {"state": "installed", "abi": 3}, "after": [read, refused]})
+        with patch.object(owner, "control_open", side_effect=[read, refused]), \
+                patch.object(owner, "confine") as confine, redirect_stdout(io.StringIO()) as output:
+            owner.capability_child(3)
+        confine.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue())["restriction"], {"state": "not_attempted"})
+
+    def test_exact_control_trace(self):
+        allowed, denied = "/reviewed/allow.py", "/reviewed/deny.py"
+        success = "3</reviewed/allow.py>"
+        read_flags = "O_RDONLY|O_CLOEXEC"
+        setup_flags = "O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_PATH"
+
+        def opened(path, flags, result, dirfd="AT_FDCWD</reviewed>"):
+            return f'openat({dirfd}, "{path}", {flags}) = {result}\n'.encode()
+
+        first = opened(allowed, read_flags, success)
+        second = opened(denied, read_flags, "3</reviewed/deny.py>")
+        setup = opened(allowed, setup_flags, success)
+        denied_result = "-1 EACCES (Permission denied)"
+        refusal = opened(denied, read_flags, denied_result)
+        events = [first, second, setup, first, refusal]
+
+        def check(sequence, *, restricted=True):
+            return owner.capability_trace(b"".join(sequence) + b"+++ exited with 0 +++\n",
+                                          allowed, denied, restricted=restricted)
+
+        self.assertEqual(check(events), (True, True))
+        self.assertEqual(check([first, second, opened(allowed, "O_PATH|O_CLOEXEC|O_NOFOLLOW", success),
+                                first, refusal]), (True, True))
+        self.assertEqual(check(events[:2], restricted=False), (True, False))
+        self.assertEqual(check(events[:3], restricted=False), (False, False))
+        for position, event in enumerate(events):
+            with self.subTest(missing=position):
+                self.assertEqual(check(events[:position] + events[position + 1:]), (False, False))
+            with self.subTest(duplicated=position):
+                self.assertEqual(check(events[:position] + [event] + events[position:]), (False, False))
+        for position in range(len(events) - 1):
+            reordered = events.copy()
+            reordered[position:position + 2] = reversed(reordered[position:position + 2])
+            with self.subTest(reordered=position):
+                self.assertEqual(check(reordered), (False, False))
+
+        substitutions = (
+            (0, opened(allowed, "O_RDWR|O_CLOEXEC", success)),
+            (1, opened(denied, "O_RDONLY", "3</reviewed/deny.py>")),
+            (2, opened(denied, setup_flags, "3</reviewed/deny.py>")),
+            (2, opened(allowed, "O_PATH|O_CLOEXEC", success)),
+            (2, opened(allowed, "O_PATH|O_NOFOLLOW", success)),
+            (2, opened(allowed, setup_flags + "|O_RDONLY", success)),
+            (2, opened(allowed, setup_flags + "|O_DIRECTORY", success)),
+            (2, opened(allowed, setup_flags, success, dirfd="4</reviewed>")),
+            (2, opened(allowed, setup_flags, "3</reviewed/deny.py>")),
+            (2, opened(allowed, setup_flags, "-1 EACCES (Permission denied)")),
+            (2, opened("/other/allow.py", setup_flags, success)),
+            (2, first),
+            (2, setup.replace(b"openat(", b"openat2(")),
+            (3, setup),
+            (4, opened(denied, setup_flags, denied_result)),
+            (4, opened(denied, read_flags, "-1 EPERM (Operation not permitted)")),
+            (4, second),
+        )
+        for position, replacement in substitutions:
+            with self.subTest(substituted=position, replacement=replacement):
+                self.assertEqual(check(events[:position] + [replacement] + events[position + 1:]), (False, False))
+        self.assertEqual(check([opened("/other/allow.py", read_flags, success), *events]), (False, False))
+
+    def test_tracer_evidence_and_failure_modes(self):
+        allowed, denied = (os.fsencode(owner.REPO / name).replace(b"\\", b"\\\\")
+                           for name in owner.CONTROL_FILES)
+
+        def opened(path, flags=b"O_RDONLY|O_CLOEXEC"):
+            return b'openat(AT_FDCWD, "' + path + b'", ' + flags + b') = 3<' + path + b'>\n'
+
+        initial = opened(allowed) + opened(denied)
+        setup = opened(allowed, b"O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_PATH")
+        denial = b'openat(AT_FDCWD, "' + denied + b'", O_RDONLY|O_CLOEXEC) = -1 EACCES (Permission denied)\n'
+        end = b"+++ exited with 0 +++\n"
+        trace = initial + setup + opened(allowed) + denial + end
+        read = {"state": "readable"}
+        child = {"before": [read, read], "restriction": {"state": "installed", "abi": 3},
+                 "after": [read, {"state": "open_failed", "errno": errno.EACCES}]}
+        output = json.dumps(child).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            tracer = Path(tmp) / "strace"
+            tracer.write_bytes(b"\x7fELF")
+            for expected, abi, observation in (
+                    (None, 3, (None, 0, output, trace)),
+                    (None, 1, (None, 0, json.dumps({**child, "after": None,
+                     "restriction": {"state": "not_attempted"}}).encode(), initial + end)),
+                    ("trace_missing_or_unexpected", 3, (None, 0, output, trace[:-len(end)])),
+                    ("trace_missing_or_unexpected", 3, (None, 0, output, initial + opened(allowed) + denial + end)),
+                    ("trace_missing_or_unexpected", 3, (None, 0, output, initial + setup + opened(allowed) + end)),
+                    ("trace_missing_or_unexpected", 3, (None, 0, output,
+                     initial + setup + opened(allowed) + opened(denied) + end)),
+                    ("initial_controls_unreadable", 3, (None, 0, json.dumps({**child, "before": [
+                     read, {"state": "open_failed", "errno": errno.EACCES}]}).encode(), trace)),
+                    ("child_controls_failed", 3, (None, 0, json.dumps({**child, "after": [read, read]}).encode(), trace)),
+                    ("child_controls_failed", 3, (None, 0, json.dumps({**child, "after": [
+                     read, {"state": "open_failed", "errno": errno.EPERM}]}).encode(), trace)),
+                    ("landlock_restriction_failed", 3, (None, 0, json.dumps({**child, "after": None,
+                     "restriction": {"state": "failed", "stage": "ruleset", "errno": errno.EPERM}}).encode(), initial + end)),
+                    ("ptrace_denied", 3, (None, 1, b"", b"strace: ptrace: Operation not permitted")),
+                    ("tracer_or_child_failed", 3, (None, 1, b"", b"invalid option")),
+                    ("trace_timeout", 3, ("trace_timeout", None, b"", b"")),
+                    ("trace_capture_limit", 3, ("trace_capture_limit", None, b"", b"")),
+                    ("invalid_child_receipt", 3, (None, 0, b"{}", trace))):
+                with self.subTest(expected=expected, abi=abi), \
+                        patch.object(owner, "capture_capability", return_value=observation) as capture:
+                    receipt = {}
+                    self.assertEqual(owner.probe_capability(str(tracer), "b" * 64, abi, receipt), expected)
+                    command = capture.call_args.args[0]
+                    self.assertEqual(command[:1 + len(owner.OPEN_TRACE_OPTIONS)], [str(tracer), *owner.OPEN_TRACE_OPTIONS])
+                    self.assertNotIn("-o", command)
+                    self.assertNotIn("-p", command)
+                    if expected is None:
+                        self.assertEqual(receipt["state"], "usable")
+                        self.assertEqual(receipt["trace_denial"], abi >= 3)
+            tracer.write_bytes(b"#!/bin/sh\n")
+            with patch.object(owner, "capture_capability") as capture:
+                self.assertEqual(owner.probe_capability(str(tracer), "b" * 64, 3, {}), "tracer_not_native")
+                capture.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux-only pipe and process group")
+    def test_capture_bounds_real_disposable_children(self):
+        prefix = [sys.executable, "-I", "-S", "-B", "-c"]
+        with patch.object(owner, "CAPABILITY_TIMEOUT", 0.2):
+            self.assertEqual(owner.capture_capability(prefix + ["import time; time.sleep(20)"])[0], "trace_timeout")
+        self.assertEqual(owner.capture_capability(prefix + ["print('x' * 5000)"])[0], "trace_capture_limit")
+        self.assertEqual(owner.capture_capability(prefix + ["print('x')"]), (None, 0, b"x\n", b""))
+
+    @unittest.skipUnless(shutil.which("git"), "local Git unavailable")
+    def test_real_cli_reads_only_reviewed_fixture_and_external_module_locations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            root = home / "checkout"
+            root.mkdir()
+            (root / "testing").mkdir()
+            modules = home / "outside-python"
+            modules.mkdir()
+            for module in (*self.MODULES, "sitecustomize"):
+                (modules / (module + ".py")).write_text("raise AssertionError('imported')\n", encoding="utf-8")
+            environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            environment.update(PYTHONPATH=str(modules), GIT_OPTIONAL_LOCKS="0", GIT_CONFIG_NOSYSTEM="1",
+                               GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="")
+
+            def git(*args, data=None):
+                return subprocess.check_output(["git", "-c", "core.autocrlf=false", "-c", "diff.autoRefreshIndex=false",
+                                                "-c", "user.name=5F fixture", "-c", "user.email=5f@invalid", *args],
+                                               cwd=root, env=environment, input=data, stderr=subprocess.PIPE).strip()
+
+            git("init", "-b", "test")
+            paths = (owner.SOURCE_PATHS[0], *owner.CONTROL_FILES)
+            leaves = []
+            for name in paths:
+                raw = (owner.REPO / name).read_bytes()
+                (root / name).write_bytes(raw)
+                leaves.append(b"100644 blob " + git("hash-object", "-w", "--stdin", data=raw)
+                              + b"\t" + Path(name).name.encode() + b"\n")
+            subtree = git("mktree", data=b"".join(leaves))
+            tree = git("mktree", data=b"040000 tree " + subtree + b"\ttesting\n")
+            commit = git("commit-tree", tree.decode(), "-m", "disposable 5F fixture").decode()
+            git("update-ref", "refs/heads/test", commit)
+            git("update-ref", "refs/remotes/origin/test", commit)
+            # No index or checkout inventory is needed. Preserve this untracked input.
+            (root / "pending.root").write_bytes(b"frozen synthetic input")
+
+            def contents():
+                return {p.relative_to(home).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+                        for p in home.rglob("*")}
+
+            def invoke(args, *, python_flags=("-I", "-S", "-B"), driver=()):
+                before = contents()
+                result = subprocess.run([sys.executable, *python_flags, *driver, str(root / paths[0]), *args],
+                                        cwd=root, env=environment, capture_output=True, timeout=20)
+                self.assertEqual(contents(), before)
+                self.assertEqual(result.stderr, b"")
+                self.assertEqual(len(result.stdout.splitlines()), 1)
+                receipt = json.loads(result.stdout)
+                self.assertEqual(receipt["exit_code"], result.returncode)
+                return receipt
+
+            args = ["--capabilities-only", "--expected-published", commit]
+            receipt = invoke(args)
+            self.assertEqual(receipt["source"]["state"], "local_match")
+            self.assertEqual(set(receipt["source"]["files"]), set(paths))
+            for name in self.MODULES:
+                self.assertEqual(receipt["modules"][name], {"state": "visible", "locations": [str(modules / (name + ".py"))]})
+            # Drive the same argument, identity and discovery path with a
+            # simulated kernel/tracer result. The unmocked invocation above
+            # records the actual local platform without claiming a live pass.
+            driver = textwrap.dedent("""\
+                import platform
+                import runpy
+                import sys
+                from unittest.mock import patch
+
+                sys.argv = sys.argv[1:]
+                call = runpy.run_path(sys.argv[0], run_name="_kaonlt_capability_child")["main"]
+                globals_ = call.__globals__
+                git_path = globals_["capability_binary"]("git")
+                def forbidden():
+                    raise AssertionError("comparison path executed")
+                with patch.object(platform, "machine", return_value="x86_64"), \\
+                     patch.object(sys, "platform", "linux"), \\
+                     patch.dict(globals_, checkout=forbidden, installed_paths=forbidden, run_attempt=forbidden,
+                                landlock_library=object, landlock_abi=lambda _: (3, None),
+                                capability_binary=lambda name: "/fixture/strace" if name == "strace" else git_path,
+                                probe_capability=lambda tracer, sha, abi, receipt:
+                                    receipt.update(state="usable", trace_state="complete", trace_denial=True)):
+                    raise SystemExit(call())
+                """)
+            simulated = invoke(args, driver=("-c", driver))
+            self.assertEqual(simulated["status"], "scoped_capability_established", simulated)
+            self.assertTrue(simulated["tracer"]["trace_denial"])
+            for bad in (args + ["--spec", "pending.root"], ["--worker", "pending.root", *args],
+                        args + ["--expected-published", commit], args + ["--capabilities-only"],
+                        args[:-1], ["--capabilities-only=yes", *args[1:]], ["--capabilities-only", commit]):
+                with self.subTest(bad=bad):
+                    self.assertEqual(invoke(bad)["first_blocker"], "invalid_capability_arguments")
+            self.assertEqual(invoke(args, python_flags=("-I", "-S"))["first_blocker"], "requires_python_I_S_B")
+            self.assertEqual(invoke(args[:-1] + [self.EXPECTED])["first_blocker"], "local_commit_mismatch")
+            git("symbolic-ref", "HEAD", "refs/heads/other")
+            self.assertEqual(invoke(args)["first_blocker"], "local_branch_mismatch")
+            git("symbolic-ref", "HEAD", "refs/heads/test")
+            (root / paths[1]).write_bytes(b"changed control")
+            self.assertEqual(invoke(args)["first_blocker"], "source_bytes_mismatch")
 
 
 @unittest.skipUnless(HAS_ROOT and HAS_NUMPY, "disposable real PyROOT runtime unavailable")

@@ -9,12 +9,17 @@ memory_bytes, max_file_bytes, max_entries, max_row_bytes and timeout_seconds.
 The selected run lists, PID logs and calibration filenames come from the
 reviewed callers. This owner requires a Linux kernel with Landlock ABI 3 or
 later and an existing unprivileged strace. It never installs either facility.
+
+The read-only --capabilities-only mode takes only --expected-published.
+Start the reviewed interpreter with -I -S -B for this mode.
 """
 
 import argparse
+import codecs
 import ctypes
 import errno
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -25,14 +30,6 @@ import subprocess
 import sys
 import uuid
 import zipfile
-
-from check_combined_root_equivalence import (
-    FORMAT, MAX_EVIDENCE_BYTES, PINS, ROLES, check_observations, check_zip, decode,
-)
-from combined_root_equivalence import (
-    charge_records, digest, encode, file_identity, observe, read_cohort, require, timing_records,
-)
-
 
 REPO = Path(__file__).resolve().parents[1]
 OWNER = Path(__file__).resolve()
@@ -51,6 +48,13 @@ SOURCE_PATHS = (
 LIMIT_FIELDS = {"memory_bytes", "max_file_bytes", "max_entries", "max_row_bytes", "timeout_seconds"}
 GIT_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
            "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no"}
+CAPABILITY_FLAG = "--capabilities-only"
+CAPABILITY_SCHEMA = "kaonlt_5f_capabilities/v1"
+CAPABILITY_CHILD = "_kaonlt_capability_child"
+CAPABILITY_TIMEOUT = 8
+CONTROL_FILES = SOURCE_PATHS[1:3]
+OPEN_TRACE_OPTIONS = ("-yy", "-s", "4096", "-e", "trace=open,openat,openat2,creat")
+LANDLOCK_ARCHITECTURES = {"x86_64", "aarch64"}
 
 
 def below(path, directory):
@@ -261,36 +265,58 @@ class LandlockPath(ctypes.Structure):
     _fields_ = [("access", ctypes.c_uint64), ("directory_fd", ctypes.c_int32)]
 
 
-def confine(read_paths, write_path, *, list_paths=(), extra_writable=()):
-    """Install a kernel allowlist before loading Python extensions or ROOT."""
-    require(sys.platform == "linux" and os.uname().machine in ("x86_64", "aarch64"),
-            "upstream isolation NOT VERIFIED: unsupported Landlock platform")
+class LandlockError(ValueError):
+    def __init__(self, stage, message, error_number=None):
+        super().__init__(f"upstream isolation NOT VERIFIED: {message}")
+        self.stage = stage
+        self.errno = error_number
+
+
+def landlock_library():
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
+    return libc
+
+
+def landlock_abi(libc):
+    ctypes.set_errno(0)
     abi = libc.syscall(444, 0, 0, 1)
-    require(abi >= 3, "upstream isolation NOT VERIFIED: Landlock ABI 3 required")
+    return abi, ctypes.get_errno() if abi < 0 else None
+
+
+def confine(read_paths, write_path, *, list_paths=(), extra_writable=()):
+    """Install a kernel allowlist before loading Python extensions or ROOT."""
+    if sys.platform != "linux" or os.uname().machine not in LANDLOCK_ARCHITECTURES:
+        raise LandlockError("platform", "unsupported Landlock platform")
+    libc = landlock_library()
+    abi, error_number = landlock_abi(libc)
+    if abi < 3:
+        raise LandlockError("abi", "Landlock ABI 3 required", error_number)
     read_file = (1 << 0) | (1 << 2)
     read_dir = read_file | (1 << 3)
     handled = (1 << 15) - 1
     rules = LandlockRules(handled)
     fd = libc.syscall(444, ctypes.byref(rules), ctypes.sizeof(rules), 0)
-    require(fd >= 0, "upstream isolation NOT VERIFIED: Landlock ruleset creation refused")
+    if fd < 0:
+        raise LandlockError("ruleset", "Landlock ruleset creation refused", ctypes.get_errno())
     try:
+        writable = (write_path, *extra_writable) if write_path is not None else extra_writable
         allowances = ([(Path(name), None) for name in read_paths]
                       + [(Path(name), 1 << 3) for name in list_paths]
-                      + [(path, handled) for path in (write_path, *extra_writable)])
+                      + [(path, handled) for path in writable])
         for path, access in allowances:
             target = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
             try:
                 mode = os.fstat(target).st_mode
-                require(stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISCHR(mode), "invalid kernel allowlist target")
+                if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISCHR(mode)):
+                    raise ValueError("invalid kernel allowlist target")
                 rule = LandlockPath(access if access is not None else read_dir if stat.S_ISDIR(mode) else read_file, target)
-                require(libc.syscall(445, fd, 1, ctypes.byref(rule), 0) == 0,
-                        "upstream isolation NOT VERIFIED: Landlock rule rejected")
+                if libc.syscall(445, fd, 1, ctypes.byref(rule), 0) != 0:
+                    raise LandlockError("rule", "Landlock rule rejected", ctypes.get_errno())
             finally:
                 os.close(target)
-        require(libc.prctl(38, 1, 0, 0, 0) == 0 and libc.syscall(446, fd, 0) == 0,
-                "upstream isolation NOT VERIFIED: Landlock restriction refused")
+        if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.syscall(446, fd, 0) != 0:
+            raise LandlockError("restriction", "Landlock restriction refused", ctypes.get_errno())
     finally:
         os.close(fd)
     return abi
@@ -308,8 +334,11 @@ def child(job_path):
     resource.setrlimit(resource.RLIMIT_AS, (limits["memory_bytes"], limits["memory_bytes"]))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     native = job["side"] == "native"
-    abi = confine(job["read_paths"] if native else [*job["read_paths"], here],
-                  here if native else here / "scratch", list_paths=job.get("list_paths", ()))
+    try:
+        abi = confine(job["read_paths"] if native else [*job["read_paths"], here],
+                      here if native else here / "scratch", list_paths=job.get("list_paths", ()))
+    except LandlockError as error:
+        require(False, str(error))
     result = {"landlock_abi": abi, "side": job["side"], "binding": job["binding"], "pid": os.getpid(),
               "cwd_identity": digest([here_identity.st_dev, here_identity.st_ino])}
     if job["side"] == "negative":
@@ -419,8 +448,7 @@ def run_child(job, directory_path, runtime, upstream, status, *, upstream_aliase
     }
     for key, value in runtime["root_environment"].items():
         environment[key] = value
-    command = [runtime["strace"], "-ff", "-qq", "-yy", "-s", "4096", "-e",
-               "trace=open,openat,openat2,creat", "-o", str(directory_path / "access"),
+    command = [runtime["strace"], "-ff", "-qq", *OPEN_TRACE_OPTIONS, "-o", str(directory_path / "access"),
                sys.executable, "-B", str(OWNER), "--worker", str(directory_path / "job.json")]
 
     def bound_tracer():
@@ -773,12 +801,437 @@ def run_attempt(specification, expected):
     return status["exit_code"]
 
 
+def capability_invocation(arguments):
+    return any(arg.startswith("--c") and CAPABILITY_FLAG.startswith(arg.split("=", 1)[0])
+               for arg in arguments)
+
+
+def capability_expected(arguments):
+    if arguments.count(CAPABILITY_FLAG) != 1:
+        return None
+    remaining = [arg for arg in arguments if arg != CAPABILITY_FLAG]
+    option = "--expected-published"
+    if len(remaining) == 2 and remaining[0] == option:
+        value = remaining[1]
+    elif len(remaining) == 1 and remaining[0].startswith(option + "="):
+        value = remaining[0].split("=", 1)[1]
+    else:
+        return None
+    return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+
+def capability_binary(name):
+    paths = [part for part in os.get_exec_path()
+             if Path(part).is_absolute() and not below(Path(part).resolve(), REPO)]
+    found = shutil.which(name, path=os.pathsep.join(paths)) if paths else None
+    if found:
+        path = Path(found).resolve(strict=True)
+        if path.is_file() and not below(path, REPO):
+            return str(path)
+    return None
+
+
+def capability_environment():
+    # Keep installation library paths. Suppress injected loader code and Git
+    # redirects to other repositories, alternate objects or command settings.
+    return {key: value for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "LD_DEBUG", "LD_PROFILE"))
+            and key not in {"LD_PRELOAD", "LD_AUDIT", "DYLD_INSERT_LIBRARIES"}}
+
+
+def capability_source(expected, identity):
+    executable = capability_binary("git")
+    if executable is None:
+        return "git_unavailable"
+    environment = {**capability_environment(), "GIT_OPTIONAL_LOCKS": "0",
+                   "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
+                   "GIT_ALLOW_PROTOCOL": "",
+                   "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+    def local_git(*args):
+        return subprocess.check_output(
+            [executable, "--no-replace-objects", "-c", "diff.autoRefreshIndex=false",
+             "-c", "protocol.allow=never", *args], cwd=REPO, env=environment,
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        ).strip()
+
+    identity["branch"] = os.fsdecode(local_git("symbolic-ref", "-q", "HEAD"))
+    if identity["branch"] != "refs/heads/test":
+        return "local_branch_mismatch"
+    for key, ref in (("head", "HEAD"), ("local_test", "refs/heads/test"),
+                     ("tracking_test", "refs/remotes/origin/test")):
+        identity[key] = local_git("rev-parse", "--verify", ref).decode("ascii")
+    if any(identity[key] != expected for key in ("head", "local_test", "tracking_test")):
+        return "local_commit_mismatch"
+    if local_git("cat-file", "-t", expected) != b"commit":
+        return "local_commit_type_mismatch"
+    if Path(os.fsdecode(local_git("rev-parse", "--show-toplevel"))).resolve() != REPO:
+        return "local_checkout_mismatch"
+    controls = set()
+    for name in (SOURCE_PATHS[0], *CONTROL_FILES):
+        path = REPO / name
+        info = path.lstat()
+        if path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode):
+            return "source_layout_mismatch"
+        entry = local_git("ls-tree", "-z", expected, "--", name)
+        metadata, _, filename = entry.partition(b"\t")
+        fields = metadata.split()
+        if (filename != os.fsencode(name) + b"\0" or len(fields) != 3
+                or fields[0] not in {b"100644", b"100755"} or fields[1] != b"blob"):
+            return "reviewed_source_layout_mismatch"
+        with path.open("rb") as handle:
+            raw = handle.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return "source_file_too_large"
+        blob = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+        reviewed = fields[2].decode("ascii")
+        identity["files"][name] = {"observed_blob": blob, "reviewed_blob": reviewed,
+                                   "sha256": hashlib.sha256(raw).hexdigest()}
+        if blob != reviewed:
+            return "source_bytes_mismatch"
+        controls.add((info.st_dev, info.st_ino))
+    if len(controls) != 3:
+        return "source_files_alias"
+    if Path(__file__).absolute() != REPO / SOURCE_PATHS[0]:
+        return "owner_path_alias"
+    return None
+
+
+def capability_modules():
+    import importlib.machinery
+    import site
+
+    external = [entry for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                if Path(entry).is_absolute()]
+    executable = Path(sys.executable)
+    prefixes = [sys.prefix, sys.exec_prefix]
+    same_user = not hasattr(os, "getuid") or (os.getuid() == os.geteuid() and os.getgid() == os.getegid())
+    use_user_site = not os.environ.get("PYTHONNOUSERSITE") and same_user
+    venv_site = []
+    for directory in (executable.parent, executable.parent.parent):
+        config = directory / "pyvenv.cfg"
+        if config.is_file():
+            settings = dict((key.strip().lower(), value.strip().lower())
+                            for line in config.read_text(encoding="utf-8").splitlines()
+                            for key, sep, value in (line.partition("="),) if sep)
+            if settings.get("include-system-site-packages") != "true":
+                prefixes = []
+                use_user_site = False
+            venv_site = site.getsitepackages([str(directory)])
+            break
+    sites = venv_site
+    if use_user_site:
+        sites.append(site.getusersitepackages())
+    if prefixes:
+        sites.extend(site.getsitepackages(prefixes))
+    paths = []
+
+    def include(entry):
+        path = Path(entry)
+        if path.is_absolute() and not below(path.resolve(), REPO) and str(path) not in paths:
+            paths.append(str(path))
+            return True
+        return False
+
+    for entry in [*external, *sys.path]:
+        include(entry)
+    for entry in sites:
+        if not include(entry):
+            continue
+        for pth in sorted(Path(entry).glob("*.pth")):
+            if pth.name.startswith(".") or not pth.is_file() or below(pth.resolve(), REPO):
+                continue
+            # Only read path entries. Executable .pth lines and site hooks
+            # are outside the scope of this static discovery.
+            with pth.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    if line.strip() and not line.startswith(("#", "import ", "import\t")):
+                        include(Path(entry) / line.rstrip())
+    modules = {}
+    for name in ("ltsep", "ROOT", "numpy", "scipy", "pandas", "matplotlib"):
+        spec = importlib.machinery.PathFinder.find_spec(name, paths)
+        locations = ([spec.origin] if spec.origin else list(spec.submodule_search_locations or ())) if spec else []
+        modules[name] = {"state": "visible" if locations else "not_visible", "locations": locations[:4]}
+        if len(locations) > 4:
+            modules[name]["additional_locations"] = len(locations) - 4
+    return modules
+
+
+def control_open(path):
+    try:
+        with path.open("rb") as handle:
+            return {"state": "readable" if handle.read(1) else "empty"}
+    except OSError as error:
+        return {"state": "open_failed", "errno": error.errno}
+
+
+def capability_child(expected_abi):
+    allowed, denied = (REPO / name for name in CONTROL_FILES)
+    before = [control_open(path) for path in (allowed, denied)]
+    result = {"before": before, "restriction": {"state": "not_attempted"}, "after": None}
+    if expected_abi >= 3 and all(item["state"] == "readable" for item in before):
+        try:
+            abi = confine([allowed], None)
+            result["restriction"] = {"state": "installed", "abi": abi}
+            result["after"] = [control_open(path) for path in (allowed, denied)]
+        except LandlockError as error:
+            result["restriction"] = {"state": "failed", "stage": error.stage, "errno": error.errno}
+        except OSError as error:
+            result["restriction"] = {"state": "failed", "stage": "allowlist_target", "errno": error.errno}
+    print(json.dumps(result, separators=(",", ":")))
+
+
+CAPABILITY_CHILD_RUNNER = """\
+import hashlib
+from pathlib import Path
+import sys
+path, expected, abi = sys.argv[1:]
+raw = Path(path).read_bytes()
+if hashlib.sha256(raw).hexdigest() != expected:
+    raise SystemExit(1)
+scope = {"__name__": "_kaonlt_capability_child", "__file__": path}
+exec(compile(raw, path, "exec"), scope)
+scope["capability_child"](int(abi))
+"""
+CAPABILITY_OPEN = re.compile(
+    rb'^(?P<syscall>open|openat|openat2|creat)\((?:(?P<dirfd>AT_FDCWD|-?[0-9]+)(?:<[^>]*>)?, )?'
+    rb'"(?P<path>(?:[^"\\]|\\(?:[\\\"abfnrtv]|[0-7]{1,3}|x[0-9a-fA-F]{2}))*)"'
+)
+CAPABILITY_OPEN_FLAGS = re.compile(rb", ([A-Z0-9_|]+)\)")
+
+
+def capture_capability(command):
+    import resource
+    import selectors
+    import time
+
+    deadline = time.monotonic() + CAPABILITY_TIMEOUT
+    limits = {"child": 4096, "trace": 262144}
+    captured = {name: bytearray() for name in limits}
+
+    def disable_core_dump():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    with subprocess.Popen(command, cwd=REPO, env={**capability_environment(), "LC_ALL": "C"},
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True, preexec_fn=disable_core_dump) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ, "child")
+                selector.register(process.stderr, selectors.EVENT_READ, "trace")
+                while selector.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return "trace_timeout", None, b"", b""
+                    for key, _ in selector.select(remaining):
+                        name = key.data
+                        data = os.read(key.fd, min(16384, limits[name] - len(captured[name]) + 1))
+                        if not data:
+                            selector.unregister(key.fileobj)
+                        else:
+                            captured[name].extend(data)
+                            if len(captured[name]) > limits[name]:
+                                return "trace_capture_limit", None, b"", b""
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            return None, code, bytes(captured["child"]), bytes(captured["trace"])
+        except subprocess.TimeoutExpired:
+            return "trace_timeout", None, b"", b""
+        finally:
+            if process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
+
+def capability_trace(raw, allowed, denied, *, restricted):
+    lines = raw.splitlines(keepends=True)
+    if not lines or lines[-1] != b"+++ exited with 0 +++\n":
+        return False, False
+    allowed, denied = os.fsencode(allowed), os.fsencode(denied)
+    controls = {allowed, denied}
+    observations = []
+    for line in lines[:-1]:
+        call = CAPABILITY_OPEN.match(line)
+        result = OPEN_RESULT.search(line.rstrip())
+        if call is None or result is None:
+            return False, False
+        path = codecs.escape_decode(call["path"])[0]
+        target = codecs.escape_decode(result[1])[0] if result[1] else None
+        if path not in controls and target not in controls:
+            continue
+        flag_text = CAPABILITY_OPEN_FLAGS.fullmatch(line, call.end(), result.start())
+        if (path not in controls or (target is not None and target != path)
+                or (call["syscall"], call["dirfd"]) not in {(b"open", None), (b"openat", b"AT_FDCWD")}
+                or flag_text is None):
+            return False, False
+        flags = sorted(flag_text[1].split(b"|"))
+        if b"O_PATH" in flags and b"O_RDONLY" in flags:
+            # strace can show the zero access bits as O_RDONLY for O_PATH.
+            flags.remove(b"O_RDONLY")
+        observations.append((path, flags, result[3] or b"opened"))
+
+    read_flags = [b"O_CLOEXEC", b"O_RDONLY"]
+    read_allowed = (allowed, read_flags, b"opened")
+    expected = [read_allowed, (denied, read_flags, b"opened")]
+    if restricted:
+        # confine() opens the allowed file to install its Landlock rule.
+        expected.extend(((allowed, [b"O_CLOEXEC", b"O_NOFOLLOW", b"O_PATH"], b"opened"),
+                         read_allowed, (denied, read_flags, b"EACCES")))
+    complete = observations == expected
+    return complete, restricted and complete
+
+
+def probe_capability(tracer, owner_sha, abi, receipt):
+    with Path(tracer).open("rb") as handle:
+        if handle.read(4) != b"\x7fELF":
+            return "tracer_not_native"
+    command = [tracer, *OPEN_TRACE_OPTIONS, sys.executable, "-I", "-S", "-B", "-c",
+               CAPABILITY_CHILD_RUNNER, str(OWNER), owner_sha, str(max(abi, 0))]
+    failure, code, output, trace = capture_capability(command)
+    receipt["exit_code"] = code
+    if failure:
+        return failure
+    if code != 0:
+        if b"ptrace" in trace and b"Operation not permitted" in trace:
+            return "ptrace_denied"
+        return "tracer_or_child_failed"
+    try:
+        child = json.loads(output)
+        before, after = child["before"], child["after"]
+        restriction = child["restriction"]
+        restricted = restriction["state"] == "installed"
+    except (ValueError, TypeError, KeyError):
+        return "invalid_child_receipt"
+    # Keep only structured observations in the public-facing terminal record.
+    if (set(child) != {"before", "after", "restriction"} or not isinstance(restriction, dict)
+            or restriction["state"] not in {"installed", "failed", "not_attempted"}):
+        return "invalid_child_receipt"
+    for pair in (before,) if after is None else (before, after):
+        if not isinstance(pair, list) or len(pair) != 2 or any(
+                not isinstance(item, dict) or item.get("state") not in {"readable", "empty", "open_failed"}
+                or set(item) - {"state", "errno"} or type(item.get("errno", 0)) is not int for item in pair):
+            return "invalid_child_receipt"
+    receipt["controls"] = {"before": before, "after": after, "restriction": {"state": restriction["state"]}}
+    for key in ("abi", "errno"):
+        if key in restriction and (type(restriction[key]) is int or restriction[key] is None):
+            receipt["controls"]["restriction"][key] = restriction[key]
+    if restriction.get("stage") in ("platform", "abi", "ruleset", "rule", "restriction", "allowlist_target"):
+        receipt["controls"]["restriction"]["stage"] = restriction["stage"]
+    complete, denied = capability_trace(trace, *(REPO / name for name in CONTROL_FILES), restricted=restricted)
+    receipt.update(trace_state="complete" if complete else "incomplete_or_unexpected", trace_denial=denied)
+    if before != [{"state": "readable"}] * 2:
+        return "initial_controls_unreadable"
+    if restriction["state"] == "failed":
+        return "landlock_restriction_failed"
+    if abi >= 3 and (restriction != {"state": "installed", "abi": abi} or after != [
+            {"state": "readable"}, {"state": "open_failed", "errno": errno.EACCES}]):
+        return "child_controls_failed"
+    if not complete or (abi >= 3 and not denied):
+        return "trace_missing_or_unexpected"
+    receipt["state"] = "usable"
+    return None
+
+
+def observe_capabilities(expected, receipt, failures):
+    import platform
+
+    source, landlock, tracer = (receipt[key] for key in ("source", "landlock", "tracer"))
+    machine = platform.machine()
+    receipt["runtime"] = {"platform": sys.platform, "architecture": machine, "kernel": platform.release(),
+                          "python": sys.version.split()[0], "interpreter": sys.executable,
+                          "resolved_interpreter": str(Path(sys.executable).resolve())}
+    try:
+        source_failure = capability_source(expected, source)
+    except subprocess.CalledProcessError as error:
+        source["git_exit_code"] = error.returncode
+        source_failure = "local_git_observation_failed"
+    except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError) as error:
+        source["errno"] = getattr(error, "errno", None)
+        source_failure = "local_source_observation_failed"
+    source["state"] = "blocked" if source_failure else "local_match"
+    if source_failure:
+        failures.append(source_failure)
+
+    try:
+        receipt["modules"] = capability_modules()
+        if any(module["state"] == "not_visible" for module in receipt["modules"].values()):
+            failures.append("dependencies_not_visible")
+    except (OSError, RuntimeError, ImportError, ValueError) as error:
+        receipt["module_discovery_errno"] = getattr(error, "errno", None)
+        failures.append("module_discovery_failed")
+
+    supported = sys.platform == "linux" and machine in LANDLOCK_ARCHITECTURES
+    abi = -1
+    if supported:
+        try:
+            abi, landlock["errno"] = landlock_abi(landlock_library())
+        except (OSError, AttributeError) as error:
+            landlock["errno"] = getattr(error, "errno", None)
+        landlock["abi"] = abi if abi >= 0 else None
+        landlock["state"] = "query_failed" if abi < 0 else "insufficient" if abi < 3 else "sufficient"
+        if abi < 3:
+            failures.append("landlock_abi_query_failed" if abi < 0 else "landlock_abi_below_3")
+    else:
+        landlock["state"] = "unsupported_platform"
+        failures.append("unsupported_landlock_platform")
+
+    try:
+        tracer["path"] = capability_binary("strace")
+        if not tracer["path"]:
+            tracer["state"] = "unavailable"
+            failures.append("tracer_unavailable")
+        elif supported and not source_failure:
+            tracer["state"] = "blocked"
+            owner_sha = source["files"][SOURCE_PATHS[0]]["sha256"]
+            trace_failure = probe_capability(tracer["path"], owner_sha, abi, tracer)
+            if trace_failure:
+                failures.append(trace_failure)
+        else:
+            tracer["state"] = "present_unverified"
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+        tracer.update(state="blocked", errno=getattr(error, "errno", None))
+        failures.append("tracer_observation_failed")
+
+
+def capabilities_only(arguments):
+    expected = capability_expected(arguments)
+    receipt = {"schema": CAPABILITY_SCHEMA, "source": {"state": "not_checked", "expected": expected, "files": {}},
+               "landlock": {"state": "not_checked", "abi": None, "errno": None},
+               "tracer": {"state": "not_checked", "trace_state": "not_checked"}, "modules": {},
+               "unverified": ["remote publication", "third-party imports and site hooks",
+                              "full owner isolation", "storage", "ROOT analysis", "equivalence"]}
+    failures = []
+    if expected is None:
+        failures.append("invalid_capability_arguments")
+    elif not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        failures.append("requires_python_I_S_B")
+    else:
+        try:
+            observe_capabilities(expected, receipt, failures)
+        except KeyboardInterrupt:
+            failures.append("capability_observation_interrupted")
+        except (OSError, RuntimeError) as error:
+            receipt["observation_errno"] = getattr(error, "errno", None)
+            failures.append("runtime_observation_failed")
+    exit_code = int(bool(failures))
+    receipt.update(status="blocked" if failures else "scoped_capability_established", exit_code=exit_code,
+                   first_blocker=failures[0] if failures else None, additional_failures=failures[1:])
+    print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))
+    return exit_code
+
+
 def main():
+    if capability_invocation(sys.argv[1:]):
+        return capabilities_only(sys.argv[1:])
     if len(sys.argv) == 3 and sys.argv[1] == "--worker":
         child(Path(sys.argv[2]))
         return 0
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--spec", type=Path, required=True, help="private JSON request and resource bounds")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--spec", type=Path, help="private JSON request and resource bounds")
+    mode.add_argument(CAPABILITY_FLAG, action="store_true", help="read-only compatibility receipt")
     parser.add_argument("--expected-published", required=True, help="exact published test commit")
     args = parser.parse_args()
     try:
@@ -795,6 +1248,19 @@ def main():
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1
 
+
+# Capability mode needs only the standard library. Its traced child loads only
+# the verified bytes of this file and never loads the comparison helpers.
+if __name__ == "__main__" and capability_invocation(sys.argv[1:]):
+    raise SystemExit(capabilities_only(sys.argv[1:]))
+
+if __name__ != CAPABILITY_CHILD:
+    from check_combined_root_equivalence import (
+        FORMAT, MAX_EVIDENCE_BYTES, PINS, ROLES, check_observations, check_zip, decode,
+    )
+    from combined_root_equivalence import (
+        charge_records, digest, encode, file_identity, observe, read_cohort, require, timing_records,
+    )
 
 if __name__ == "__main__":
     raise SystemExit(main())
