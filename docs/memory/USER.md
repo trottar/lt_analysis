@@ -280,10 +280,16 @@ publication and independent pushed-state verification of this memory correction.
 
 ## Delivery preferences
 
-All future ChatGPT-generated Work and Codex handoffs must include a task-specific
-model and reasoning-effort recommendation. Balance scientific reliability,
-implementation complexity and Plus usage limits. Escalate model capability or
-reasoning effort only when the task warrants it.
+For every next step and handoff, give separate model and reasoning-effort
+recommendations for Work and Codex. Mark an unused role as not needed.
+For Work on 6.3 Astra, use Light for routine verification and pushed-state
+checks, Medium for contracts and ordinary diagnostics, and High for complex
+architecture or scientific reasoning. Scale independent diff review from
+Medium to High with risk. Size Codex effort to implementation complexity.
+These are recommendations. Use the lowest effort consistent with reliable
+results and Plus usage limits. Conserve tokens by reporting changes, blockers
+and the next action. Reuse verified evidence unless a relevant change or
+contradiction warrants reopening an accepted gate.
 
 Work places and reads back one standalone Markdown task contract in the
 verified target repository, then supplies one short inline Codex prompt.
