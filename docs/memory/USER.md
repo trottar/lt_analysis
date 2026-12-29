@@ -278,6 +278,16 @@ update before assessing this route, and do not claim equivalence or new results
 until demonstrated. The user requests the next chat handoff only AFTER user
 publication and independent pushed-state verification of this memory correction.
 
+## Engineering principles
+
+Reliable reproducibility and modularity guide KaonLT design decisions.
+An independent researcher should be able to reconstruct a run from preserved
+inputs, source, configuration and software, verify the result, and reuse the
+same inputs in a separate analysis. Give each component a documented purpose,
+inputs and outputs. Keep site paths and kinematic choices in configuration.
+Preserve the established scientific owners and launcher. See the
+[workflow design and 5B assessment](decisions/deterministic-workflow.md#design-principles-and-container-feasibility).
+
 ## Delivery preferences
 
 For every next step and handoff, give separate model and reasoning-effort

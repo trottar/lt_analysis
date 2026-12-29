@@ -420,6 +420,74 @@ original evidence for diagnosis; no reflexive rerun or accepted result follows.
 After two support gates without applicable evidence/action, apply the existing
 science-gate displacement alarm. The packet is a handoff, not a new phase.
 
+## Design principles and container feasibility
+
+December 28, 2026. Reliable reproducibility and modularity are the governing
+principles. The following release design is a target. It does not change
+scientific decisions, authorize execution or establish runtime acceptance.
+
+- **Reliable reproducibility.** An independent researcher should be able to
+  rerun the frozen analysis without the original user's account layout.
+  Preserve exact inputs, source, effective configuration, software identities,
+  checks and failure evidence. Validate reproduction against the original
+  outputs using approved scientific criteria. Record changed configurations
+  or independent analyses as separate runs with the original input identity.
+- **Modularity.** Keep environment resolution, kinematic selection, input
+  verification, execution and result collection separately testable. Use
+  private roles and installed ltsep for site paths, existing scientific
+  configuration for analysis choices and a reviewed execution configuration
+  for mode and isolation. Avoid duplicate authorities. Keep
+  `run_Prod_Analysis.sh` definitive. A configurable interface does not extend
+  the current owner's approved kinematics or debug coverage.
+
+### Input preservation target
+
+Integrate initial preflight into the launcher before cleanup, link setup or
+analysis writes. Derive required inputs from the selected configuration and
+actual producer and consumer code. Check data and dummy runs, ROOT files and
+required content, simulation and matching normalization, calibration, cuts,
+models and other dependencies as applicable. Report missing or conflicting
+inputs together and stop without implicit staging or regeneration.
+
+Automatically assemble or verify and reuse an immutable, self-contained input
+bundle before analysis. Bind the run to the verified bytes. Document roles,
+portable relative names, sizes, hashes, provenance, source and effective
+configuration. Exclude credentials and private site settings. A manifest
+alone cannot reproduce unavailable inputs. Keep the runtime image, input
+bundle and results bundle separate. Link their identities in the run record
+and retain the single operational return. Support independent reuse subject
+to data permissions. Complete dependency coverage, size and offline replay
+remain unverified.
+
+### 5B assessment
+
+**SOURCE VERIFIED.** The native owner isolates a volatile workspace, checks
+planned writes and binds the interpreter and resolver. It still inherits
+host dependencies. A container could constrain additional writes and preserve
+software versions. The current execution checks bind Python, search paths,
+ltsep and resolved destinations. A wrapper that changes them cannot assume
+the existing approval transfers.
+
+**INFERENCE.** Retain native execution as the reference. Defer deployment
+until configuration, input inventory and native validation establish a
+baseline. Consider an optional immutable Apptainer image with read-only
+inputs and only approved private writable locations. Evaluate rootless
+Podman for image preparation. Keep publication checks and return custody
+with the host owner. Account for implicit mounts, caches and scratch.
+Bind external CVMFS dependencies separately if used.
+
+JLab's [scientific image reference](https://pages.jlab.org/scicomp/software/jlab-container-docs/background/scientific-code/)
+describes an approximately 3 GB base with Python 3.11. The supplied farm
+observations identified Python 3.9.25 and CVMFS ROOT 6.24.08 paths.
+Discovery does not prove import compatibility. See also
+[JLab storage](https://pages.jlab.org/scicomp/software/jlab-container-docs/background/container-engine-storage/)
+and [Apptainer mounts](https://apptainer.org/docs/user/main/bind_paths_and_mounts.html).
+
+**NOT VERIFIED.** Account-specific runtime availability, image size and
+storage overhead, mount and alias behavior, atomic publication on farm
+storage, native execution and numerical equivalence. Require independent
+evidence before adoption. Never silently switch execution environments.
+
 ## Implementation and validation boundary
 
 The user authorized this workflow implementation during the December 7 audit
