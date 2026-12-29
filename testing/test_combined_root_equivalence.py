@@ -1,0 +1,640 @@
+"""Deterministic reader/evidence fixtures. Genuine ROOT tests are optional."""
+
+import ast
+import copy
+import hashlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import struct
+import stat
+import sys
+import tempfile
+import textwrap
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zipfile
+from contextlib import redirect_stdout
+
+import check_combined_root_equivalence as checker
+import combined_root_equivalence as core
+import run_combined_root_equivalence as owner
+
+
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None and importlib.util.find_spec("scipy") is not None
+HAS_ROOT = importlib.util.find_spec("ROOT") is not None
+SCHEMA = [{"branch": "value", "leaf": "value", "branch_title": "value/L", "leaf_title": "value",
+           "type": "Long64_t", "fixed_length": 1, "count": None}]
+LIMITS = {"max_entries": 100, "max_row_bytes": 256, "memory_bytes": 1 << 30,
+          "max_file_bytes": 64 << 20, "timeout_seconds": 30}
+TIMING = (b"First,Last,Bunch,Offset,Skip,Windows,Peak\n"
+          b"1,5,4,0.1,1,8,0\n3,3,4,0.2,2,12,0 # overrides the first row\n"
+          b"8017,8017,4,0,1,4,0\n")
+
+
+class FakeTree:
+    def __init__(self, rows, name, backing=()):
+        self.rows, self.name, self.backing = rows, name, backing
+        self.member = 0
+
+    def GetEntries(self):
+        return len(self.rows)
+
+    def GetName(self):
+        return self.name
+
+    def InheritsFrom(self, kind):
+        return kind == "TTree"
+
+    def GetEntry(self, row):
+        self.LoadTree(row)
+        self.row = row
+        return 1
+
+    def LoadTree(self, row):
+        if self.backing:
+            for self.member, (path, length) in enumerate(self.backing):
+                if row < length:
+                    self.path = path
+                    return row
+                row -= length
+            return -1
+        return row
+
+    def GetTree(self):
+        return self
+
+    def GetTreeNumber(self):
+        return self.member
+
+    def GetCurrentFile(self):
+        return SimpleNamespace(GetName=lambda: str(self.path))
+
+    def GetLeaf(self, name):
+        return self
+
+
+class FakeBuffers:
+    def Add(self, leaf, width):
+        self.tree = leaf
+
+    def Hex(self, bound):
+        return struct.pack("<Iq", 1, self.tree.rows[self.tree.row]).hex()
+
+
+def member(path, run, identity):
+    return {"path": str(path), "run": run, "identity": identity, "aliases": [str(path)]}
+
+
+def fixture(directory):
+    from background_config import joint_d_colleague_configuration
+
+    source = {"kind": "fixture", "pins": checker.PINS, "commit": "a" * 40, "attempt": "b" * 32,
+              "request_sha256": "c" * 64, "seed": 1, "limits": LIMITS}
+    binding = core.digest(source)
+    cohort = {"data": {"selected": [1, 2, 3], "listed": [4, 1, 2, 3], "excluded": [4]},
+              "dummy": {"selected": [8017], "listed": [8017], "excluded": []}}
+    roles = {}
+    for role in checker.ROLES:
+        sample = role.split("_")[1]
+        roles[role] = []
+        for run in cohort[sample]["selected"]:
+            path = directory / f"{role}-{run}"
+            path.write_text(f"fixture {role} {run}", encoding="utf-8")
+            roles[role].append(member(path, run, core.file_identity(path)))
+    files = {role: {"size": 25, "sha256": core.digest(role)} for role in checker.ROLES}
+    timing_path = directory / "timing.csv"
+    timing_path.write_bytes(TIMING)
+    support_ids = {"timing.csv": core.file_identity(timing_path)}
+    contents = {"timing.csv": TIMING.hex()}
+    projection = joint_d_colleague_configuration(owner.context(), "Left")["scientific_configuration"]
+    support = {"binding": binding, "identities": support_ids, "contents": contents,
+               "contents_sha256": core.digest(contents), "kaon_timing_projection": projection,
+               "pid_lookup_order": cohort["data"]["selected"]}
+    inputs = {"binding": binding, "cohort": cohort, "files": files, "support": support_ids,
+              "backing": {role: [{"run": row["run"], "identity": row["identity"]} for row in rows]
+                          for role, rows in roles.items()}}
+    index = {}
+    native, portable = (dict(binding=binding, side=side, pid=pid, cwd_identity=core.digest(pid), trees={},
+                             files=copy.deepcopy(files), peak_rss_bytes=100,
+                             charge_inputs_sha256=core.digest({"support": support_ids, "cohort": cohort}),
+                             landlock_abi=None)
+                        for side, pid in (("native", 11), ("portable", 44)))
+    native["members"] = {}
+    native["member_schema_sha256"] = {}
+    populations = {"native": {}, "portable": {}}
+    for label in checker.TREES:
+        role, name = label.split("/")
+        selected = roles[role]
+        lengths = [2, 0, 2] if role.endswith("_data") else [1]
+        spans, start = [], 0
+        for occurrence, (item, length) in enumerate(zip(selected, lengths)):
+            spans.append({"run": item["run"], "occurrence": occurrence, "length": length, "start": start,
+                          "tree": name, "local_start": 0, "source": item["identity"]["sha256"]})
+            start += length
+        index[label] = {"schema": SCHEMA, "spans": spans}
+        native["members"][label] = [span["occurrence"] for span in spans if span["length"]]
+        native["member_schema_sha256"][label] = [core.digest(SCHEMA) for _ in spans]
+        rows = [2 ** 60 + k for k in range(start)]
+        views = {"prompt_noRF": (0,), "random_noRF": tuple(range(1, start)), "prompt_RF": (0,), "random_RF": ()} if (
+            name == checker.KAON) else {"control": range(start)}
+        for side in (native, portable):
+            physical = side["side"] == "native"
+            backing = [(row["path"], length) for row, length in zip(selected, lengths) if length]
+            tree = FakeTree(rows.copy(), name, backing if physical else ())
+            with patch.object(core, "schema_of", return_value=SCHEMA):
+                result, keys = core.observe_tree(SimpleNamespace(CombinedROOTRow=FakeBuffers), tree, SCHEMA, spans,
+                                                 views, role, name, LIMITS, physical=physical, files=selected)
+            side["trees"][label] = result
+            populations[side["side"]].update({f"{label}/{view}": rows for view, rows in keys.items()})
+    charge = {}
+    for sample, decision in cohort.items():
+        runs = decision["selected"]
+        tokens = [" ".join([value] * len(runs)) for value in ("1", "0", ".5", ".25", "10", "-2")]
+        payload = "\n".join([*tokens, " ".join(map(str, runs))]) + "\n"
+        charge[sample] = {"payload": payload, "total_formatted": f"{len(runs):.3f}\n0.00000\n",
+                          "total": len(runs), "error": 0.0, "efficiency": [.5] * len(runs),
+                          "efficiency_errors": [.25] * len(runs)}
+    charge.update(factors={"normfac_data": 1/3, "normfac_dummy": 1/4.8579},
+                  data_graph={"efficiency": [.5] * 3, "errors": [.25] * 3, "absolute_errors": [.125] * 3},
+                  pid_log_diagnostics_sha256=core.digest([]))
+    for side in (native, portable):
+        side.update(index_sha256=core.digest(index), charge=copy.deepcopy(charge),
+                    draw=core.draw_record(populations[side["side"]], seed=1),
+                    timing=core.timing_records(timing_path, {"context": owner.context(), "cohort": cohort,
+                                                            "support": support_ids}, charge["factors"]))
+    backing_labels = sorted(["timing.csv", *checker.ROLES, *(
+        f"{role}/{row['run']}" for role, rows in roles.items() for row in rows)])
+    worker_ids = {"native": 11, "portable": 44, "negative": 66}
+    access = {side: {"binding": binding, "side": side, "unexpected": [], "traced_opens": 30,
+                    "trace_sha256": core.digest(side), "exit_code": 0, "facility": "fixture",
+                    "pid": worker_ids[side], "cwd_identity": core.digest(worker_ids[side]), "landlock_abi": None,
+                    "combined_reads": list(checker.ROLES) if side != "negative" else [],
+                    "upstream_reads": backing_labels if side == "native" else [],
+                    "support_reads": ["timing.csv"] if side == "portable" else [],
+                    "denied_control": side == "negative", "control_input": "kaon_data/1" if side == "negative" else None}
+              for side in ("native", "portable", "negative")}
+    preservation = dict(binding=binding, before=core.digest(1), after=core.digest(1), errors=[])
+    return dict(zip(("source", "inputs", "native", "portable", "index", "access", "preservation", "support"),
+                    (source, inputs, native, portable, index, access, preservation, support)))
+
+
+def make_zip(path, records, *, omitted=None, broken_member=None):
+    raw = {f"{name}.json": core.encode(record) for name, record in records.items() if name != omitted}
+    manifest = {"schema": checker.FORMAT, "files": {name: {
+        "size": len(data), "sha256": hashlib.sha256(data).hexdigest()} for name, data in raw.items()}}
+    with zipfile.ZipFile(path, "x") as archive:
+        archive.writestr("manifest.json", core.encode(manifest))
+        for name, data in raw.items():
+            archive.writestr(name, data if name != broken_member else data + b" ")
+
+
+@unittest.skipUnless(HAS_NUMPY, "NumPy/SciPy required by the actual selection and draw owners")
+class Observations(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        owner.add_source_paths()
+
+    def test_reference_only_and_naive_identity(self):
+        import numpy as np
+        from apply_cuts import original_skim_entry
+        from joint_d_statistics import shared_event_draw
+
+        file = owner.REPO / "src/cuts/rand_sub.py"
+        parsed = ast.parse(file.read_bytes())
+        scoped = ast.Module(body=[node for node in parsed.body if isinstance(node, ast.FunctionDef)
+                                 and node.name == "_joint_d_merged_trees"], type_ignores=[])
+
+        class File:
+            def Get(self, name):
+                return FakeTree([1], name)
+
+            def Close(self):
+                pass
+
+        scope = {"_open_joint_d_root": lambda *_: File()}
+        exec(compile(scoped, str(file), "exec"), scope)
+        with self.assertRaisesRegex(ValueError, "ordinary merged chain"):
+            scope["_joint_d_merged_trees"](File(), self.root, ["1"], "kaon", [checker.KAON], "test", lambda *_: None)
+        indirect = SimpleNamespace(LoadTree=lambda _: -1, GetTree=lambda: None,
+                                   GetCurrentFile=lambda: None, GetName=lambda: checker.KAON)
+        with self.assertRaisesRegex(ValueError, "original event identity unavailable"):
+            original_skim_entry(indirect, 0)
+
+        def population(source, entry):
+            return dict(source=[source], tree=[checker.KAON], entry=[entry], w=[1])
+
+        original = dict(noRF=population("original", 7), RF=population("original", 7))
+        naive = {**original, "RF": population("combined", 0)}
+        exact, replaced = (shared_event_draw(p, np.random.default_rng(1)) for p in (original, naive))
+        self.assertEqual([exact[key].tolist() for key in original], [[2], [2]])
+        self.assertEqual([replaced[key].tolist() for key in original], [[1], [2]])
+
+    def test_profile_and_real_run_and_charge_validators(self):
+        from background_config import joint_d_colleague_configuration, validate_joint_d_charge_result
+
+        row = joint_d_colleague_configuration(owner.context(), "Left")
+        self.assertEqual(row["scientific_projection_sha256"], checker.PINS["projection"])
+        config = row["scientific_configuration"]
+        plain = self.root / "Q4p4W2p74left_lowe"
+        dummy = self.root / "Q4p4W2p74left_lowe_dummy"
+        plain.write_text("\n".join(map(str, [1, *reversed(config["data_runs"])])))
+        dummy.write_text("\n".join(map(str, config["dummy_runs"])))
+        result = core.read_cohort(owner.context(), {"data": str(plain), "dummy": str(dummy)}, 32, 8017)
+        self.assertEqual(result["data"]["selected"], config["data_runs"])
+        self.assertEqual(result["data"]["excluded"], [1])
+        with self.assertRaisesRegex(ValueError, "missing/skipped"):
+            validate_joint_d_charge_result("1 2", "data", "1 2\n0 0\n.5\n0 0\n1 2\n1 2\n1 2\n")
+        with self.assertRaisesRegex(ValueError, "contributor mismatch"):
+            validate_joint_d_charge_result("1 2", "data", "1 2\n0 0\n.5 .5\n0 0\n1 2\n1 2\n2 1\n")
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            core.read_cohort(owner.context(), {"data": str(self.root / "Q4p4W2p74left_highe_wrong")}, 32, 8017)
+
+    def test_independent_rows_refuse_lost_local_entry_and_changed_value(self):
+        original = self.root / "original"
+        original.write_bytes(b"a")
+        row = member(original, 1, core.file_identity(original))
+        name, role = checker.KAON, "kaon_data"
+        spans = [{"run": 1, "occurrence": 0, "start": 0, "length": 3, "local_start": 0,
+                  "source": row["identity"]["sha256"], "tree": name}]
+        root = SimpleNamespace(CombinedROOTRow=FakeBuffers)
+        with patch.object(core, "schema_of", return_value=SCHEMA):
+            measured, _ = core.observe_tree(root, FakeTree([1, 2, 3], name), SCHEMA, spans, {"prompt": [0, 2]},
+                                            role, name, LIMITS)
+            modified, _ = core.observe_tree(root, FakeTree([1, 7, 3], name), SCHEMA, spans, {"prompt": [0, 2]},
+                                            role, name, LIMITS)
+            self.assertEqual(measured["views"], modified["views"])
+            self.assertNotEqual(measured["content"], modified["content"])
+            with patch("apply_cuts.original_skim_entry", return_value=(str(original), name, 0)):
+                with self.assertRaisesRegex(ValueError, "physical entry mismatch"):
+                    core.observe_tree(root, FakeTree([1, 2, 3], name, [(original, 3)]), SCHEMA, spans, {},
+                                      role, name, LIMITS, physical=True, files=[row])
+
+    def test_relocated_complete_offline_packet_and_mutations(self):
+        records = fixture(self.root)
+        records["check"] = checker.check_observations(*records.values())
+        self.assertEqual(records["check"]["equivalence"], "FIXTURE PASS")
+        records["status"] = {"binding": core.digest(records["source"]), "status": "complete", "exit_code": 0,
+                             "first_failure": None, "last_durable_stage": "compared", "secondary_errors": [],
+                             "children": {"native": 0, "portable": 0, "negative": 0}, "unknowns": []}
+        original = self.root / "return.zip"
+        make_zip(original, records)
+        target = self.root / "relocated"
+        target.mkdir()
+        relocated = original.rename(target / original.name)
+        receipt = {**core.file_identity(relocated), "status": "complete", "exit_code": 0}
+        self.assertEqual(checker.check_zip(relocated, receipt)["logical_trees"], 6)
+        with self.assertRaisesRegex(ValueError, "contradictory external"):
+            checker.check_zip(relocated, {**receipt, "exit_code": 1})
+        with self.assertRaisesRegex(ValueError, "contradictory external"):
+            checker.check_zip(relocated, {**receipt, "exit_code": False})
+        for index, status in enumerate(({"unknowns": ["upstream isolation"]},
+                                       {"children": {"native": 0, "portable": False, "negative": 0}})):
+            contradicted = copy.deepcopy(records)
+            contradicted["status"].update(status)
+            invalid = target / f"contradicted{index}.zip"
+            make_zip(invalid, contradicted)
+            with self.assertRaisesRegex(ValueError, "contradictory complete status"):
+                checker.check_zip(invalid)
+        for index, kwargs in enumerate((dict(omitted="index"), dict(broken_member="index.json"))):
+            corrupt = target / f"corrupt{index}.zip"
+            make_zip(corrupt, records, **kwargs)
+            with self.assertRaises(ValueError):
+                checker.check_zip(corrupt)
+
+    def test_offline_refusals(self):
+        records = fixture(self.root)
+        tree = checker.TREES[0]
+        cases = (
+            ("native", lambda obj: obj["members"].update({tree: [2, 0]})),
+            ("native", lambda obj: obj["members"].update({tree: [0, 0]})),
+            ("portable", lambda obj: obj["trees"][tree]["schema"].pop()),
+            ("portable", lambda obj: obj["trees"][tree]["content"].update(sha256="d" * 64)),
+            ("index", lambda obj: obj[tree]["spans"][1].update(local_start=1)),
+            ("index", lambda obj: obj[tree]["spans"][1].update(start=1)),
+            ("portable", lambda obj: obj["draw"].update(seed=2)),
+            ("portable", lambda obj: obj["draw"]["views"][obj["draw"]["order"][0]].update(sha256="e" * 64)),
+            ("portable", lambda obj: obj["charge"]["data"].update(payload="1 2")),
+            ("access", lambda obj: obj["portable"]["unexpected"].append("upstream")),
+            ("access", lambda obj: obj["negative"].update(denied_control=False)),
+            ("access", lambda obj: obj["portable"].update(exit_code=-9)),
+            ("access", lambda obj: obj["portable"].update(facility="unverified")),
+            ("source", lambda obj: obj.update(kind="genuine")),
+            ("preservation", lambda obj: obj.update(after="f" * 64)),
+            ("inputs", lambda obj: obj["files"].pop("kaon_dummy")),
+            ("portable", lambda obj: obj["files"].update(kaon_data={"sha256": "f" * 64, "size": 25})),
+        )
+        for index, (key, mutate) in enumerate(cases):
+            with self.subTest(index=index, key=key):
+                changed = copy.deepcopy(records)
+                mutate(changed[key])
+                with self.assertRaises((ValueError, KeyError)):
+                    checker.check_observations(*changed.values())
+
+    def test_coordinated_charge_and_normalization_contradictions(self):
+        records = fixture(self.root)
+        mutations = (
+            (lambda row: row["data"].update(total=77., error=.3, total_formatted="77.000\n0.30000\n"), "charge totals"),
+            (lambda row: row["dummy"].update(error=.3, total_formatted="1.000\n0.30000\n"), "charge totals"),
+            (lambda row: row["factors"].update(normfac_data=.13, normfac_dummy=.17), "experimental normalization"),
+            (lambda row: row["factors"].update(normfac_dummy=1.), "experimental normalization"),
+            (lambda row: row["data"].update(total=True, total_formatted="1.000\n0.00000\n"), "charge totals"),
+        )
+        for change, message in mutations:
+            with self.subTest(message=message):
+                changed = copy.deepcopy(records)
+                for side in ("native", "portable"):
+                    change(changed[side]["charge"])
+                with self.assertRaisesRegex(ValueError, message):
+                    checker.check_observations(*changed.values())
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas required by frozen charge CLI")
+    def test_charge_verification_uses_launcher_formatted_totals(self):
+        records = fixture(self.root)
+        charge = records["native"]["charge"]
+        values = ["0.2102", "0.3304", "0.4906"]
+        errors = ["0.03", "0.07", "0.11"]
+        lines = charge["data"]["payload"].splitlines()
+        lines[0], lines[1] = " ".join(values), " ".join(errors)
+        charge["data"]["payload"] = "\n".join(lines) + "\n"
+        resolver = SimpleNamespace(Root=lambda caller: SimpleNamespace(UTILPATH="fixture", LTANAPATH="fixture"))
+        with patch.dict(sys.modules, {"ltsep": resolver}):
+            formatted, scope = core.owner_script(owner.REPO / "src/setup/calcTotalEffectiveCharge.py",
+                                                 [lines[0], lines[1]])
+        total = float(scope["tot_eff_charge"])
+        charge["data"].update(total=total, error=float(scope["tot_eff_charge_err"]), total_formatted=formatted)
+        charge["factors"]["normfac_data"] = 1 / float(formatted.splitlines()[0])
+        checker.check_charge(charge, records["inputs"]["cohort"])
+        charge["factors"]["normfac_data"] = 1 / total
+        with self.assertRaisesRegex(ValueError, "experimental normalization"):
+            checker.check_charge(charge, records["inputs"]["cohort"])
+
+    def test_coordinated_draw_counts_and_isolation_contradictions(self):
+        records = fixture(self.root)
+        for shift in (1, records["native"]["draw"]["unique_keys"]):
+            changed = copy.deepcopy(records)
+            for side in ("native", "portable"):
+                changed[side]["draw"]["unique_keys"] -= shift
+                changed[side]["draw"]["shared_occurrences"] += shift
+            with self.assertRaisesRegex(ValueError, "draw membership contradicts"):
+                checker.check_observations(*changed.values())
+        changed = copy.deepcopy(records)
+        for side in ("native", "portable"):
+            groups = changed[side]["draw"]["view_multiplicities"]
+            groups[0]["views"][0][1] += 1
+            changed[side]["draw"]["shared_occurrences"] += groups[0]["keys"]
+        with self.assertRaisesRegex(ValueError, "draw membership contradicts selected view"):
+            checker.check_observations(*changed.values())
+
+        negatives = (("negative", {"combined_reads": list(checker.ROLES)}),
+                     ("portable", {"denied_control": True}),
+                     ("native", {"combined_reads": [*checker.ROLES, checker.ROLES[0]]}),
+                     ("portable", {"traced_opens": 1}),
+                     ("negative", {"control_input": "kaon_dummy/8017"}),
+                     ("negative", {"pid": records["native"]["pid"]}),
+                     ("negative", {"trace_sha256": records["access"]["native"]["trace_sha256"]}),
+                     ("portable", {"cwd_identity": core.digest("foreign")}),
+                     ("portable", {"exit_code": False}),
+                     ("portable", {"support_reads": []}),
+                     ("native", {"upstream_reads": ["unapproved/1"]}))
+        for side, mutation in negatives:
+            with self.subTest(side=side, mutation=mutation):
+                changed = copy.deepcopy(records)
+                changed["access"][side].update(mutation)
+                with self.assertRaisesRegex(ValueError, "access|isolation"):
+                    checker.check_observations(*changed.values())
+
+    def test_pion_timing_matches_frozen_last_row_and_is_distinct(self):
+        records = fixture(self.root)
+        timing = records["native"]["timing"]
+        source = (owner.REPO / "src/cuts/rand_sub.py").read_text(encoding="utf-8")
+        start = source.index("    TimingCutf = open(TimingCutFile)")
+        stop = source.index('    sys.path.append("normalize")', start)
+        scope = {"TimingCutFile": "fixture", "open": lambda _: io.StringIO(TIMING.decode()),
+                 "run": 3, "inpDict": owner.context(), "phi_setting": "Left"}
+        with redirect_stdout(io.StringIO()):
+            exec(compile(textwrap.dedent(source[start:stop]), "rand_sub timing fixture", "exec"), scope)
+        self.assertEqual(timing["pion"]["n_windows"], scope["pion_nWindows"])
+        self.assertEqual(timing["kaon"]["n_windows"], scope["nWindows"])
+        self.assertEqual(timing["pion"]["matching_lines"], [2, 3])
+        self.assertEqual(timing["pion"]["selected_row"]["line"], 3)
+        self.assertEqual(timing["pion"]["run"], 3)
+        self.assertNotEqual(timing["kaon"]["n_windows"], timing["pion"]["n_windows"])
+        self.assertEqual(core.pion_timing_from_table(TIMING, 8017)["n_windows"], 4.)
+        reordered = copy.deepcopy(records["inputs"]["cohort"])
+        reordered["data"]["selected"] = [3, 1, 2]
+        observed = core.timing_records(self.root / "timing.csv", {
+            "context": owner.context(), "cohort": reordered, "support": records["inputs"]["support"]},
+            records["native"]["charge"]["factors"])
+        self.assertEqual((observed["pion"]["run"], observed["pion"]["n_windows"]), (2, 8.))
+        with self.assertRaisesRegex(ValueError, "no pion timing"):
+            core.pion_timing_from_table(TIMING, 9000)
+        with self.assertRaisesRegex(ValueError, "invalid pion timing"):
+            core.pion_timing_from_table(TIMING.replace(b",2,12,", b",2,0,"), 3)
+        with self.assertRaisesRegex(ValueError, "invalid pion timing table line"):
+            core.pion_timing_from_table(TIMING + b"unparseable\n", 3)
+
+        for change in ("same-kaon-value", "missing-pion", "wrong-row", "wrong-coefficient", "rehash-table"):
+            with self.subTest(change=change):
+                changed = copy.deepcopy(records)
+                if change == "rehash-table":
+                    data = TIMING.replace(b",2,12,", b",2,16,")
+                    changed["support"]["contents"]["timing.csv"] = data.hex()
+                    changed["support"]["contents_sha256"] = core.digest(changed["support"]["contents"])
+                    changed["inputs"]["support"]["timing.csv"]["sha256"] = hashlib.sha256(data).hexdigest()
+                    for side in ("native", "portable"):
+                        changed[side]["charge_inputs_sha256"] = core.digest({
+                            "support": changed["inputs"]["support"], "cohort": changed["inputs"]["cohort"]})
+                else:
+                    for side in ("native", "portable"):
+                        row = changed[side]["timing"]
+                        if change == "same-kaon-value":
+                            row["pion"]["n_windows"] = row["kaon"]["n_windows"]
+                        elif change == "missing-pion":
+                            del row["pion"]
+                        elif change == "wrong-coefficient":
+                            row["pion"]["random_coefficients"]["dummy"] = 1
+                        else:
+                            row["pion"]["selected_row"]["line"] = 2
+                with self.assertRaisesRegex(ValueError, "timing evidence contradicts"):
+                    checker.check_observations(*changed.values())
+
+
+class PrivateIO(unittest.TestCase):
+    def test_kaon_analysis_case_and_lowercase_particle_names(self):
+        calls = {"reader": {"ANATYPE": "Kaon", "LTANAPATH": str(owner.REPO)},
+                 "charge": {"ANATYPE": "Kaon", "LTANAPATH": str(owner.REPO)}}
+        owner.validate_kaon_callers(calls)
+        for value in ("kaon", "KAON", "Pion", "KaonLT"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "Kaon checkout"):
+                    owner.validate_kaon_callers({**calls, "charge": {**calls["charge"], "ANATYPE": value}})
+        paths = owner.cohort_paths(Path("util"))
+        self.assertEqual(paths["data"].parts[-3:], ("run_list", "KaonLT", "Q4p4W2p74left_lowe"))
+        self.assertEqual(paths["dummy"].parent.name, "KaonLT")
+        self.assertEqual(owner.ANALYSIS_LEAF, "KaonLT")
+        self.assertEqual(owner.context()["ParticleType"], "kaon")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux-only inherited setgid")
+    def test_inherited_setgid_is_private_at_creation_and_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            home.chmod(0o2700)
+            attempt = owner.private_dir(home / "attempt")
+            self.assertEqual(stat.S_IMODE(attempt.stat().st_mode), 0o2700)
+            original = owner.private_identity(attempt)
+            source = {"test": "failure only"}
+            status = {"status": "failed", "exit_code": 1, "first_failure": "fixture", "binding": core.digest(source)}
+            output = owner.publish(attempt, {"source.json": source, "status.json": status})
+            self.assertEqual(checker.check_zip(output)["equivalence"], "NOT VERIFIED")
+            self.assertEqual(stat.S_IMODE(attempt.stat().st_mode), 0o2700)
+            for mode in (0o2750, 0o2701, 0o4700):
+                attempt.chmod(mode)
+                with self.assertRaisesRegex(ValueError, "unsafe or retargeted"):
+                    owner.private_identity(attempt, original)
+            attempt.chmod(0o2700)
+            with patch.object(owner.os, "geteuid", return_value=original.st_uid + 1):
+                with self.assertRaisesRegex(ValueError, "unsafe or retargeted"):
+                    owner.private_identity(attempt, original)
+            attempt.rename(home / "old-attempt")
+            owner.private_dir(attempt)
+            with self.assertRaisesRegex(ValueError, "unsafe or retargeted"):
+                owner.private_identity(attempt, original)
+
+    def test_missing_file_and_foreign_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()
+            with self.assertRaises(FileNotFoundError):
+                owner.named_file(path / "pion_8017_-1_Raw_Data.root", path, "dummy")
+            target = path / "record.json"
+            target.write_bytes(b"foreign")
+            with self.assertRaises(FileExistsError):
+                owner.write_record(target, {"task": "5F"})
+            self.assertEqual(target.read_bytes(), b"foreign")
+
+    def test_file_trace_detects_denial_and_unexpected_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()
+            upstream = path / "upstream.root"
+            here = path / "private"
+            here.mkdir()
+            trace = here / "access.1"
+            line = f'openat(AT_FDCWD, "{upstream}", O_RDONLY|O_CLOEXEC) = '
+            trace.write_bytes((line + "-1 EACCES (Permission denied)\n").encode())
+            job = {"side": "negative", "directory": str(here), "read_paths": [], "control": str(upstream)}
+            result = owner.audit_traces([trace], job, {upstream: "original"})
+            self.assertTrue(result["denied_control"])
+            trace.write_bytes((line + f"4<{upstream}>\n").encode())
+            result = owner.audit_traces([trace], job, {upstream: "original"})
+            self.assertEqual(result["unexpected"], ["upstream.root"])
+            self.assertEqual(result["upstream_reads"], ["original"])
+            lookalike = upstream.with_name("upstream.root.other")
+            trace.write_bytes(f'openat(AT_FDCWD, "{lookalike}", O_RDONLY) = -1 EACCES (Permission denied)\n'.encode())
+            self.assertFalse(owner.audit_traces([trace], job, {upstream: "original"})["denied_control"])
+            support = here / "timing.csv"
+            trace.write_bytes((f'openat(AT_FDCWD, "{support}", O_RDONLY) = 4<{support}>\n'
+                               f'openat(AT_FDCWD, "{lookalike}", O_RDONLY) = -1 EACCES (Permission denied)\n').encode())
+            portable = {**job, "side": "portable", "support": {"timing.csv": {}}}
+            result = owner.audit_traces([trace], portable, {upstream: "original"}, {lookalike: upstream})
+            self.assertEqual(result["support_reads"], ["timing.csv"])
+            self.assertEqual(result["unexpected"], ["original"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux-only kernel confinement")
+    def test_landlock_refuses_unsupported_kernel_or_denies_upstream(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve()
+            writable = owner.private_dir(path / "writable")
+            upstream = path / "existing-skim"
+            upstream.write_bytes(b"unmodified")
+            program = """import ctypes, errno, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import run_combined_root_equivalence as owner
+abi = ctypes.CDLL(None, use_errno=True).syscall(444, 0, 0, 1)
+try:
+    owner.confine([], Path(sys.argv[2]))
+except ValueError as error:
+    assert abi < 3 and 'NOT VERIFIED' in str(error), error
+else:
+    try:
+        Path(sys.argv[3]).read_bytes()
+    except PermissionError as error:
+        assert error.errno == errno.EACCES
+    else:
+        raise AssertionError('opened forbidden input')
+    (Path(sys.argv[2]) / 'control').write_bytes(b'writable')
+"""
+            result = subprocess.run([sys.executable, "-B", "-c", program, str(owner.OWNER.parent),
+                                     str(writable), str(upstream)], capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertEqual(upstream.read_bytes(), b"unmodified")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux-only containment and publication")
+    def test_path_alias_and_foreign_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            private = owner.private_dir(folder / "attempt")
+            foreign = folder / "foreign"
+            foreign.mkdir()
+            (private / "alias").symlink_to(foreign, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "unsafe directory alias"):
+                owner.directory(str(private / "alias"), "writable")
+            (foreign / "file").write_bytes(b"data")
+            (private / "file").symlink_to(foreign / "file")
+            with self.assertRaisesRegex(ValueError, "escapes its approved input role"):
+                owner.named_file(private / "file", private, "combined")
+            (private / "evidence.zip").write_bytes(b"foreign")
+            source = {"test": "failure only"}
+            status = {"status": "failed", "exit_code": 1, "first_failure": "interrupted child", "binding": core.digest(source)}
+            with self.assertRaises(FileExistsError):
+                owner.publish(private, {"source.json": source, "status.json": status})
+            self.assertEqual((private / "evidence.zip").read_bytes(), b"foreign")
+
+
+@unittest.skipUnless(HAS_ROOT and HAS_NUMPY, "disposable real PyROOT runtime unavailable")
+class TinyROOT(unittest.TestCase):
+    def test_typed_clone_and_portable_value_observation(self):
+        from array import array
+        import ROOT
+
+        owner.add_source_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "tiny.root"
+            output = ROOT.TFile.Open(str(path), "CREATE")
+            tree = ROOT.TTree(checker.KAON, checker.KAON)
+            count, value, floats = array("i", [0]), array("q", [0]), array("d", [0.0, -0.0])
+            tree.Branch("n", count, "n/I")
+            tree.Branch("value", value, "value/L")
+            tree.Branch("floats", floats, "floats[n]/D")
+            for n in (0, 2, 1):
+                count[0], value[0] = n, 2 ** 60 + n
+                tree.Fill()
+            tree.Write()
+            output.Close()
+            infile = ROOT.TFile.Open(str(path), "READ")
+            source = core.root_key(infile, checker.KAON, "TTree")
+            schema = core.schema_of(source)
+            span = [{"run": 1, "occurrence": 0, "start": 0, "length": 3, "local_start": 0,
+                     "source": core.file_identity(path)["sha256"], "tree": checker.KAON}]
+            core.load_payload_reader(ROOT)
+            expected, _ = core.observe_tree(ROOT, source, schema, span, {"all": range(3)}, "kaon_data", checker.KAON, LIMITS)
+            destination = ROOT.TFile.Open(str(path.with_name("relocated.root")), "CREATE")
+            clone = source.CloneTree(-1, "fast")
+            clone.Write(checker.KAON, ROOT.TObject.kOverwrite)
+            destination.Close()
+            infile.Close()
+            exported = ROOT.TFile.Open(str(path.with_name("relocated.root")), "READ")
+            actual, _ = core.observe_tree(ROOT, core.root_key(exported, checker.KAON, "TTree"),
+                                          schema, span, {"all": range(3)}, "kaon_data", checker.KAON, LIMITS)
+            exported.Close()
+            self.assertEqual(expected, actual)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
