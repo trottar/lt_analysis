@@ -608,6 +608,163 @@ LIST_DIRECTORY = "O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY"
 
 
 class RuntimeMetadataTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX strace path and custody fixture")
+    def test_root_metadata_refusal_requires_bound_import_evidence(self):
+        import importlib.util
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            install = root / "install"
+            lib, scratch = install / "lib", root / "scratch"
+            source = lib / "ROOT" / "__init__.py"
+            package = lib / "ltsep"
+            paths = package / "PATH_TO_DIR"
+            for directory in (source.parent, paths, scratch):
+                directory.mkdir(parents=True)
+            cache = Path(importlib.util.cache_from_source(str(source)))
+            cache.parent.mkdir()
+            config = paths / "fixture.path"
+            helper = package / "__init__.py"
+            a, d = root / "allow", root / "deny"
+            for file in (source, cache, config, helper, a, d):
+                file.touch()
+            role = owner.imports_role(lib, canonical=True)
+            runtime = {"roots": [str(install)], "roles": [role], "python_paths": [str(lib)],
+                       "library_paths": [str(lib)], "root_environment": {},
+                       "package": {"canonical": str(package)}, "path_config": {"path": str(config)},
+                       "interpreter": {"lexical": str(root / "python")}}
+            job = {"side": "native", "directory": str(root), "read": [str(a), str(install)], "list": [],
+                   "write": str(scratch), "allow": str(a), "deny": str(d), "runtime": runtime, "abi": 6}
+            read = trace_open(a, "O_RDONLY")
+            deny = trace_open(d, "O_RDONLY", error="EACCES")
+            setup = [trace_open(path, "O_PATH|O_CLOEXEC|O_NOFOLLOW") for path in (a, install, scratch)]
+            controls = [read, trace_open(d, "O_RDONLY"), *setup, read, deny, deny]
+            target = lib / "modules.timestamp"
+            call = f'openat(AT_FDCWD, "{target}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666)'
+            event = (call + " = -1 EROFS (Read-only file system)\n").encode()
+            main, secondary = root / "access.23", root / "access.10"
+            end = b"+++ exited with 0 +++\n"
+
+            def audit(main_events, secondary_events=None, findings=None):
+                main.write_bytes(b"".join([*main_events, end]))
+                traces = [main]
+                if secondary_events is not None:
+                    secondary.write_bytes(b"".join([*secondary_events, end]))
+                    traces.append(secondary)
+                return owner.imports_audit_traces(traces, job, 23, 65_536, findings)
+
+            def origin(path):
+                return {"lexical": str(path), "canonical": str(path)}
+
+            bootstrap = {"pid": 23, "sid": 19, "abi": 6, "socket_and_group_filter": True,
+                         "before": [{"state": "readable"}] * 2,
+                         "after": [{"state": "readable"}, {"state": "open_failed", "errno": errno.EACCES}]}
+            detached = {"state": "available"}
+            child = {"pid": 23, "sid": 19, "job_sha256": "fixture", "failure": None, "stage": "complete",
+                     "start": {"interpreter": runtime["interpreter"]["lexical"], "site_processed": True,
+                               "no_bytecode": True}, "root_batch": True, "typed_reader": True,
+                     "detached_login": detached, "login_guard": {"guard": owner.LOGIN_HELPER,
+                         "detached": detached, "identity_consistent": True, "fallback_used": False}}
+            modules = {name: origin(helper) for name in {*owner.IMPORT_MODULES, "background_config",
+                       "prompt_trees", "apply_cuts", "joint_d_statistics", "get_eff_charge"}}
+            modules["ROOT"] = {**origin(source), "version": "fixture"}
+            modules["ltsep"].update(Root=str(helper), Misc=str(helper))
+            child["modules"] = modules
+            scratch_write = trace_open(scratch / "cache", "O_WRONLY|O_CREAT|O_CLOEXEC")
+            for side, module_path in (("native", source), ("relocated", cache)):
+                with self.subTest(side=side):
+                    job["side"] = child["side"] = side
+                    stage = "rand_sub" if side == "native" else "getRunNumbers"
+                    modules[stage] = origin(helper)
+                    opens = [trace_open(path, "O_RDONLY") for path in (module_path, helper, config)]
+                    events = [*controls, *opens, scratch_write]
+                    annotation = b"AT_FDCWD<" + os.fsencode(root) + b">"
+                    permuted = event.replace(b"AT_FDCWD", annotation).replace(
+                        b"O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC", b"O_TRUNC|O_CLOEXEC|O_WRONLY|O_CREAT")
+                    baseline = audit(events, [])
+                    findings = {}
+                    result = audit([*events, event], [], findings) if side == "native" else audit(events, [permuted], findings)
+                    self.assertNotEqual(result["trace_sha256"], baseline["trace_sha256"])
+                    refusal = result.pop("root_metadata_write")
+                    self.assertEqual(result.pop("root_metadata_library"), lib)
+                    self.assertEqual(refusal, {"count": 1, "trace": main.name if side == "native" else secondary.name,
+                                               "line": len(events) + 1 if side == "native" else 1,
+                                               "reason": "root_modules_timestamp", "errno": "EROFS",
+                                               "binding": "provisional"})
+                    self.assertEqual(result, {**baseline, "trace_sha256": result["trace_sha256"]})
+                    result["root_metadata_write"] = refusal
+                    result["root_metadata_library"] = lib
+                    for substituted in (
+                        {**child, "modules": {**modules, "ROOT": {**origin(helper), "version": "fixture"}}},
+                        {**child, "failure": {"type": "ImportError"}, "stage": "ROOT"},
+                    ):
+                        with self.assertRaisesRegex(ValueError, "unverified_root_metadata_refusal"):
+                            owner.imports_check_child(job, "fixture", substituted, bootstrap, result, 19)
+                    with self.assertRaisesRegex(ValueError, "module_origin_missing_from_trace"):
+                        owner.imports_check_child(job, "fixture", child, bootstrap,
+                                                  {**result, "opened_files": {helper, config}}, 19)
+                    owner.imports_check_child(job, "fixture", child, bootstrap, result, 19)
+                    self.assertEqual(result["root_metadata_write"]["binding"], "verified")
+                    self.assertEqual(findings["root_metadata_write"]["binding"], "provisional")
+                    del modules[stage]
+
+            job["side"] = "native"
+            altered = (
+                event.replace(b"openat(AT_FDCWD, ", b"open("),
+                event.replace(b"AT_FDCWD", b"4</fixture>"),
+                event.replace(b"O_TRUNC", b"O_APPEND"),
+                event.replace(b"O_TRUNC", b"O_TRUNC|O_TRUNC"),
+                event.replace(b"0666", b"0600"),
+                event.replace(b"0666", b"0666, 0"),
+                event.replace(b"EROFS", b"EACCES"),
+                event.replace(b"EROFS", b"EPERM"),
+                event.replace(b"Read-only file system", b"Read-only file system) trailing"),
+                event.replace(b"/modules.timestamp", b"/other.timestamp"),
+                event.replace(b"/lib/modules.timestamp", b"/other/lib/modules.timestamp"),
+                event.replace(b"/modules.timestamp", b"/./modules.timestamp"),
+                event.replace(b"/modules.timestamp", b"/\\155odules.timestamp"),
+                event.replace(b"-1 EROFS (Read-only file system)", b"4<" + os.fsencode(target) + b">"),
+            )
+            for invalid in altered:
+                with self.subTest(event=invalid), self.assertRaises(ValueError):
+                    audit([*controls, invalid])
+            ignored = audit([*controls, event.replace(b"EROFS", b"ENOENT")])
+            self.assertNotIn("root_metadata_write", ignored)
+            self.assertEqual(ignored["write_capable_opens"], 0)
+            compare_job = {"side": "native", "directory": str(scratch), "read_paths": [str(a), str(install)],
+                           "support": {}, "roles": {"fixture": {"path": str(a)}}}
+            main.write_bytes(b"".join([*setup, read]))
+            before = owner.audit_traces([main], compare_job, {}, pid=23)
+            main.write_bytes(main.read_bytes() + event)
+            after = owner.audit_traces([main], compare_job, {}, pid=23)
+            self.assertNotEqual(before["trace_sha256"], after["trace_sha256"])
+            self.assertEqual(after, {**before, "trace_sha256": after["trace_sha256"]})
+            for main_events, secondary_events, reason in (
+                ([*controls[:-1], event, controls[-1]], None, "denied_import_write"),
+                (controls[:-1], [event], "incomplete_import_control_trace"),
+                (controls[:2], [event], "incomplete_import_setup_trace"),
+                ([*controls, event], [event], "duplicate_root_metadata_refusal"),
+                ([*controls, event, altered[-1]], None, "import_write_outside_attempt"),
+            ):
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    audit(main_events, secondary_events)
+            job["side"] = "resolver"
+            with self.assertRaisesRegex(ValueError, "denied_import_write"):
+                audit([*controls, event])
+            job["side"] = "native"
+            runtime["root_environment"]["ROOTSYS"] = str(root / "elsewhere")
+            with self.assertRaisesRegex(ValueError, "denied_import_write"):
+                audit([*controls, event])
+            runtime["root_environment"]["ROOTSYS"] = str(install)
+            self.assertIn("root_metadata_write", audit([*controls, event]))
+            runtime["library_paths"] = []
+            with self.assertRaisesRegex(ValueError, "denied_import_write"):
+                audit([*controls, event])
+            runtime["library_paths"] = [str(lib)]
+            target.symlink_to(root / "outside")
+            with self.assertRaisesRegex(ValueError, "denied_import_write"):
+                audit([*controls, event])
+
     @staticmethod
     def walk(destination, first_fd=17, reverse=False):
         root_flags = ["O_CLOEXEC", "O_PATH", "O_DIRECTORY"]

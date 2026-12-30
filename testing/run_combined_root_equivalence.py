@@ -2231,6 +2231,53 @@ def import_read_diagnostic(path, number, line, requested, descriptor, flags, pha
             or len(fd) > 10 or len(flags) > 16 or any(len(flag) > 64 for flag in flags)}
 
 
+ROOT_METADATA_OPEN = re.compile(
+    rb'openat\(AT_FDCWD(?:<(/[^<>\\\x00-\x1f]*)>)?, "([^"\\\x00-\x1f]+)", '
+    rb'([A-Z_|]+), 0666\) = -1 EROFS \(Read-only file system\)\n'
+)
+ROOT_METADATA_FLAGS = {b"O_WRONLY", b"O_CREAT", b"O_TRUNC", b"O_CLOEXEC"}
+
+
+def imports_root_library(job):
+    if job.get("side") not in ("native", "relocated"):
+        return None
+    runtime = job["runtime"]
+    searches = set(runtime.get("python_paths", ())) & set(runtime.get("library_paths", ()))
+    rootsys = runtime.get("root_environment", {}).get("ROOTSYS")
+    libraries = {
+        Path(role["canonical"]) for role in runtime.get("roles", ())
+        if role["kind"] == "directory" and not role["aliases"]
+        and role["lexical"] == role["canonical"] and role["canonical"] in searches
+        and Path(role["canonical"]).name == "lib"
+        and (rootsys is None or str(Path(role["canonical"]).parent) == rootsys)
+        and Path(role["canonical"]).resolve(strict=True) == Path(role["canonical"])
+        and imports_runtime_path(role["canonical"], runtime)
+    }
+    if len(libraries) == 1:
+        return libraries.pop()
+    return None
+
+
+def imports_root_metadata_library(line, job):
+    match = ROOT_METADATA_OPEN.fullmatch(line)
+    if match is None:
+        return None
+    cwd, requested, raw_flags = match.groups()
+    if cwd is not None and cwd != b"/" and any(
+            part in (b"", b".", b"..") for part in cwd[1:].split(b"/")):
+        return None
+    flags = raw_flags.split(b"|")
+    if len(flags) != len(ROOT_METADATA_FLAGS) or set(flags) != ROOT_METADATA_FLAGS:
+        return None
+    library = imports_root_library(job)
+    if library is None:
+        return None
+    target = library / "modules.timestamp"
+    if requested.startswith(b"/") and requested == os.fsencode(target) and not target.is_symlink():
+        return library
+    return None
+
+
 def imports_audit_traces(paths, job, pid, file_limit, findings=None):
     imports_require(paths and len(paths) <= 256, "missing_or_excessive_import_traces")
     imports_require(len({path.name for path in paths}) == len(paths), "ambiguous_import_trace_names")
@@ -2250,6 +2297,7 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
     forbidden = tuple(map(Path, job.get("forbidden_inputs", ())))
     config_dir = Path(job["runtime"]["package"]["canonical"]) / "PATH_TO_DIR"
     trace_hash = hashlib.sha256()
+    root_metadata = root_metadata_library = None
     for path in sorted(paths):
         imports_require(re.fullmatch(r"access\.[1-9][0-9]*", path.name) is not None,
                         "unexpected_trace_name")
@@ -2304,6 +2352,16 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
                     continue
                 # Successful opens are audited by descriptor identity. A
                 # denied write also matters, including refused cache creation.
+                library = (imports_root_metadata_library(line, job)
+                           if write and error == b"EROFS" and eligible else None)
+                if library is not None:
+                    imports_require(root_metadata is None, "duplicate_root_metadata_refusal")
+                    root_metadata_library = library
+                    root_metadata = {"count": 1, "trace": path.name, "line": number,
+                                     "reason": "root_modules_timestamp", "errno": "EROFS",
+                                     "binding": "provisional"}
+                    findings["root_metadata_write"] = root_metadata
+                    continue
                 imports_require(not write or error not in {b"EACCES", b"EPERM", b"EROFS"}, "denied_import_write")
                 continue
             descriptor = codecs.escape_decode(target)[0]
@@ -2353,7 +2411,9 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
             "bootstrap_opens": bootstrap_opens,
             "write_capable_opens": write_count, "denied_terminal_lookups": denied_terminal_lookups,
             "initial_controls_readable": True,
-            "confined_read_and_eacces": True, "ltsep_config_reads": config_counts, "opened_files": opened_files}
+            "confined_read_and_eacces": True, "ltsep_config_reads": config_counts, "opened_files": opened_files,
+            **({"root_metadata_write": root_metadata, "root_metadata_library": root_metadata_library}
+               if root_metadata is not None else {})}
 
 
 def imports_check_child_binding(job, job_sha, child, session):
@@ -2402,6 +2462,7 @@ def imports_check_child(job, job_sha, child, bootstrap, access, session):
     if child.get("failure") is not None:
         imports_require(isinstance(child["failure"], dict) and child.get("stage") != "complete",
                         "contradictory_import_child_failure")
+        imports_require("root_metadata_write" not in access, "unverified_root_metadata_refusal")
         return
     modules = child.get("modules", {})
     imports_require(child.get("stage") == "complete" and isinstance(modules, dict)
@@ -2441,6 +2502,17 @@ def imports_check_child(job, job_sha, child, bootstrap, access, session):
         if lexical.suffix == ".py":
             candidates.add(Path(importlib.util.cache_from_source(str(lexical))).resolve())
         imports_require(bool(candidates & access["opened_files"]), "module_origin_missing_from_trace")
+        if name == "ROOT" and "root_metadata_write" in access:
+            library = imports_root_library(job)
+            source = library / "ROOT" / "__init__.py" if library is not None else None
+            imports_require(source is not None and library == access["root_metadata_library"]
+                            and module["lexical"] == module["canonical"] == str(source)
+                            and not (library / "modules.timestamp").is_symlink(),
+                            "unverified_root_metadata_refusal")
+            bytecode = Path(importlib.util.cache_from_source(str(source)))
+            imports_require(source in access["opened_files"] or
+                            (bytecode in access["opened_files"] and bytecode.resolve(strict=True) == bytecode),
+                            "root_metadata_module_missing_from_trace")
     package = Path(job["runtime"]["package"]["canonical"])
     imports_require(Path(modules["ltsep"]["canonical"]) == package / "__init__.py"
                     and all(below(Path(modules["ltsep"][symbol]), package) for symbol in ("Root", "Misc")),
@@ -2449,6 +2521,9 @@ def imports_check_child(job, job_sha, child, bootstrap, access, session):
     chosen = job["runtime"]["path_config"]["path"]
     imports_require(chosen in reads and all(reads[chosen] > count for path, count in reads.items() if path != chosen),
                     "ltsep_path_configuration_not_observed")
+    if "root_metadata_write" in access:
+        access["root_metadata_write"] = {**access["root_metadata_write"], "binding": "verified"}
+        del access["root_metadata_library"]
 
 
 def imports_footprint(root, budget, maximum_files):
@@ -2588,11 +2663,14 @@ def imports_run_child(job, attempt, limits, status, recheck):
                 status["trace_findings"] = findings
             raise
         status["verification_stage"] = "child_verification"
+        if "root_metadata_write" in findings:
+            status["trace_findings"] = {"root_metadata_write": findings["root_metadata_write"]}
         imports_check_child(job, job_sha, child, bootstrap, access, process.pid)
         del access["opened_files"]
         if failure is not None:
             failure["child_evidence"] = "verified"
         status.update(child=child, controls=bootstrap, access=access)
+        status.pop("trace_findings", None)
         del status["verification_stage"]
 
 
@@ -2728,6 +2806,10 @@ def imports_run(config, expected_volatile, spec, raw, spec_identity, sources, re
 
 def imports_invalidate_observations(receipt):
     for child_status in receipt["children"].values():
+        refusal = child_status.get("access", {}).get("root_metadata_write")
+        if refusal is not None:
+            child_status.setdefault("trace_findings", {})["root_metadata_write"] = {
+                **refusal, "binding": "provisional"}
         for field in ("child", "controls", "access"):
             child_status.pop(field, None)
     for failure in receipt["failures"]:
