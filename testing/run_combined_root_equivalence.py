@@ -194,7 +194,7 @@ def context():
 
 def add_source_paths():
     sys.path[:0] = [str(REPO / "src" / name) for name in
-                   ("cuts", "binning", "utility", "normalize", "setup", "plotting", "models", "simc_ana", "kaon", "pion")]
+                   ("cuts", "binning", "utility", "normalize", "setup", "plotting", "models", "simc_ana")]
     sys.path.insert(0, str(REPO))
 
 
@@ -434,6 +434,12 @@ def comparison_caller(module, label, job):
                     "comparison_caller_mapping_mismatch")
 
 
+def comparison_read_write(job, here):
+    if job["side"] == "native":
+        return job["read_paths"], here
+    return [*job["read_paths"], here], here / "scratch"
+
+
 def child(job_path):
     import resource
 
@@ -446,9 +452,9 @@ def child(job_path):
     resource.setrlimit(resource.RLIMIT_AS, (limits["memory_bytes"], limits["memory_bytes"]))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     native = job["side"] == "native"
+    read_paths, writable = comparison_read_write(job, here)
     try:
-        abi = confine(job["read_paths"] if native else [*job["read_paths"], here],
-                      here if native else here / "scratch", list_paths=job.get("list_paths", ()))
+        abi = confine(read_paths, writable, list_paths=job.get("list_paths", ()))
     except LandlockError as error:
         require(False, str(error))
     result = {"landlock_abi": abi, "side": job["side"], "binding": job["binding"], "pid": os.getpid(),
@@ -513,6 +519,12 @@ WORKER_OPEN_HOW = re.compile(rb", \{flags=([A-Z0-9_|]+)(?:, [^{}]+)?\}, [0-9]+\)
 WORKER_OPEN_RESULT = re.compile(rb" = (?:[0-9]+<(.+)>|-1 ([A-Z0-9]+)(?: .*)?)$")
 WORKER_CHAR_DEVICE = re.compile(rb"(.+)<char ([0-9]+):([0-9]+)>")
 SETUP_FLAGS = {b"O_PATH", b"O_CLOEXEC", b"O_NOFOLLOW"}
+BOOTSTRAP_READ_FLAGS = {
+    b"/proc/sys/crypto/fips_enabled": {b"O_RDONLY"},
+    b"/etc/pki/tls/openssl.cnf": {b"O_RDONLY"},
+    b"/etc/crypto-policies/back-ends/opensslcnf.config": {b"O_RDONLY"},
+    b"/etc/pki/tls/openssl.d": {b"O_RDONLY", b"O_NONBLOCK", b"O_CLOEXEC", b"O_DIRECTORY"},
+}
 
 
 def worker_open(line):
@@ -557,14 +569,23 @@ def setup_target_matches(requested, target):
             and minor == str(os.minor(info.st_rdev)).encode())
 
 
-def audit_traces(paths, job, upstream, upstream_aliases=None):
+def is_bootstrap_read(line, requested, target, flags, direct):
+    return (target is not None and direct and line.startswith(b"openat(")
+            and flags == BOOTSTRAP_READ_FLAGS.get(requested)
+            and codecs.escape_decode(target)[0] == requested)
+
+
+def audit_traces(paths, job, upstream, upstream_aliases=None, *, pid=None):
     read_paths = set(map(Path, job["read_paths"]))
     directory_rules = {path for path in read_paths if path.is_dir()}
     list_paths = tuple(map(Path, job.get("list_paths", ())))
     here = Path(job["directory"])
-    setup_targets = {os.fsencode(target) for target in read_paths | set(list_paths) | {here}}
-    if job["side"] != "native":
-        setup_targets.add(os.fsencode(here / "scratch"))
+    worker_read, writable = comparison_read_write(job, here)
+    expected_setup = [os.fsencode(Path(path)) for path in (*worker_read, *list_paths, writable)]
+    setup_targets = set(expected_setup)
+    setup_events, startup_reads = [], set()
+    main_traces = [path for path in paths if path.name == f"access.{pid}"] if type(pid) is int and pid > 0 else []
+    main = main_traces[0] if len(main_traces) == 1 else None
     combined = {Path(value["path"]): role for role, value in job.get("roles", {}).items()}
     trace_hash = hashlib.sha256()
     relocated = {}
@@ -583,22 +604,27 @@ def audit_traces(paths, job, upstream, upstream_aliases=None):
                 if line.startswith((b"+++", b"---")):
                     continue
                 requested, target, error, flags, direct_open = worker_open(line.rstrip())
+                if error and job["side"] == "portable" and requested in upstream_names:
+                    unexpected.append(upstream_names[requested])
+                if b"O_PATH" in flags:
+                    valid_setup = (target is not None and direct_open and flags - {b"O_RDONLY"} == SETUP_FLAGS
+                                   and requested in setup_targets and setup_target_matches(requested, target))
+                    if path == main:
+                        setup_events.append(requested if valid_setup else None)
+                    if not valid_setup:
+                        unexpected.append(Path(os.fsdecode(requested)).name)
+                    count += error is None
+                    continue
+                if path == main and not setup_events and is_bootstrap_read(line, requested, target, flags, direct_open):
+                    startup_reads.add(Path(os.fsdecode(requested)).name)
+                    continue
                 if error:
                     if (job["side"] == "negative" and error == b"EACCES" and direct_open
                             and flags - {b"O_CLOEXEC"} == {b"O_RDONLY"}
                             and requested == os.fsencode(job["control"])):
                         denied = True
-                    if job["side"] == "portable" and requested in upstream_names:
-                        unexpected.append(upstream_names[requested])
-                    if b"O_PATH" in flags:
-                        unexpected.append(Path(os.fsdecode(requested)).name)
                     continue
                 count += 1
-                if b"O_PATH" in flags:
-                    if not (direct_open and flags - {b"O_RDONLY"} == SETUP_FLAGS
-                            and requested in setup_targets and setup_target_matches(requested, target)):
-                        unexpected.append(Path(os.fsdecode(requested)).name)
-                    continue
                 if job["side"] == "portable" and requested in upstream_names:
                     unexpected.append(upstream_names[requested])
 
@@ -621,6 +647,10 @@ def audit_traces(paths, job, upstream, upstream_aliases=None):
                 if (path_read not in read_paths and not below(path_read, here)
                         and not any(below(path_read, allowed) for allowed in directory_rules) and not listing):
                     unexpected.append(path_read.name)
+    # The comparison tracer suppresses exit markers. Establish the boundary
+    # from the bound worker's own complete, ordered Landlock setup opens.
+    if setup_events != expected_setup:
+        unexpected.extend(startup_reads)
     return {"combined_reads": sorted(seen), "upstream_reads": sorted(upstream_seen), "support_reads": sorted(support_seen),
             "unexpected": sorted(set(unexpected)), "trace_sha256": trace_hash.hexdigest(),
             "traced_opens": count, "denied_control": denied, "facility": "landlock+strace"}
@@ -669,15 +699,16 @@ def run_child(job, directory_path, runtime, upstream, status, *, upstream_aliase
     result = decode((directory_path / "scratch/observation.json").read_bytes())
     private_identity(directory_path, directory_identity)
     require(result["side"] == name and result["binding"] == job["binding"]
+            and type(result.get("pid")) is int and result["pid"] > 0
             and result["cwd_identity"] == digest([directory_identity.st_dev, directory_identity.st_ino]),
             f"worker identity changed: {name}")
-    audit = audit_traces(list(directory_path.glob("access.*")), job, upstream, upstream_aliases)
+    audit = audit_traces(list(directory_path.glob("access.*")), job, upstream, upstream_aliases, pid=result["pid"])
     if name == "negative":
         require(audit["denied_control"] and result.get("denied_control") is True,
                 "worker denial and syscall trace did not agree")
     audit.update({key: result[key] for key in ("side", "binding", "landlock_abi", "pid", "cwd_identity")})
     audit.update({"exit_code": 0, "control_input": upstream[Path(job["control"])] if name == "negative" else None})
-    require(not audit["unexpected"], f"unapproved file read during {name}")
+    require(not audit["unexpected"], f"unapproved file read during {name}: {', '.join(audit['unexpected'][:8])}")
     return result, audit
 
 
@@ -2135,6 +2166,7 @@ def import_read_diagnostic(path, number, line, requested, descriptor, flags, pha
 
 def imports_audit_traces(paths, job, pid, file_limit, findings=None):
     imports_require(paths and len(paths) <= 256, "missing_or_excessive_import_traces")
+    imports_require(len({path.name for path in paths}) == len(paths), "ambiguous_import_trace_names")
     read_paths = {Path(path) for path in job["read"]}
     read_dirs = {path for path in read_paths if path.is_dir()}
     list_dirs = {Path(path) for path in job["list"]}
@@ -2145,7 +2177,7 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
     control_events, setup_events = [], []
     findings = {} if findings is None else findings
     read_count = write_count = 0
-    denied_terminal_lookups = 0
+    denied_terminal_lookups = bootstrap_opens = 0
     config_counts = {}
     opened_files = set()
     forbidden = tuple(map(Path, job.get("forbidden_inputs", ())))
@@ -2167,6 +2199,8 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
                 imports_require(path.name == main and error is None and direct
                                 and flags - {b"O_RDONLY"} == SETUP_FLAGS and requested in setup
                                 and setup_target_matches(requested, target), "unapproved_import_setup_open")
+                imports_require(tuple(control_events) in (IMPORT_CONTROL_EVENTS[:2], IMPORT_CONTROL_EVENTS[:3]),
+                                "misordered_import_setup_trace")
                 setup_events.append(requested)
                 if requested == allow:
                     control_events.append(("allow", "setup"))
@@ -2182,6 +2216,10 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
                 imports_require(not any(below(path, root) for root in forbidden
                                         for path in (requested_path, requested_path.resolve())),
                                 "scientific_input_open_attempt")
+            if (path.name == main and not control_events and not setup_events
+                    and is_bootstrap_read(line, requested, target, flags, direct)):
+                bootstrap_opens += 1
+                continue
             write = bool(flags & {b"O_WRONLY", b"O_RDWR", b"O_CREAT", b"O_TRUNC", b"O_TMPFILE", b"O_APPEND"})
             if error:
                 if (error == b"EACCES" and direct and requested == b"/dev/tty"
@@ -2233,6 +2271,7 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
                     "incomplete_import_control_trace")
     return {"trace_sha256": trace_hash.hexdigest(), "traced_processes": len(paths),
             "setup_opens": len(setup_events), "read_capable_opens": read_count,
+            "bootstrap_opens": bootstrap_opens,
             "write_capable_opens": write_count, "denied_terminal_lookups": denied_terminal_lookups,
             "initial_controls_readable": True,
             "confined_read_and_eacces": True, "ltsep_config_reads": config_counts, "opened_files": opened_files}

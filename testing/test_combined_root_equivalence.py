@@ -602,6 +602,36 @@ def trace_open(path, flags, *, target=None, error=None, annotation=""):
     return f"openat(AT_FDCWD, {quoted}, {flags}) = {result}\n".encode()
 
 
+BOOTSTRAP_FILE = "/etc/pki/tls/openssl.cnf"
+BOOTSTRAP_DIR = "/etc/pki/tls/openssl.d"
+LIST_DIRECTORY = "O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY"
+
+
+def bootstrap_trace_reads(cwd, directory_flags=LIST_DIRECTORY):
+    events = [(path, "O_RDONLY") for path in ("/proc/sys/crypto/fips_enabled", BOOTSTRAP_FILE)]
+    events += [(BOOTSTRAP_DIR, directory_flags), ("/etc/crypto-policies/back-ends/opensslcnf.config", "O_RDONLY")]
+    return [trace_open(path, flags).replace(b"AT_FDCWD,", b"AT_FDCWD<" + os.fsencode(cwd) + b">,")
+            for path, flags in events]
+
+
+def unapproved_bootstrap_reads():
+    return {
+        "other file": trace_open(BOOTSTRAP_FILE + ".extra", "O_RDONLY"),
+        "child of listed directory": trace_open(BOOTSTRAP_DIR + "/extra", "O_RDONLY"),
+        "relative request": trace_open("openssl.cnf", "O_RDONLY", target=BOOTSTRAP_FILE),
+        "lexical alias": trace_open("/etc/pki/tls/./openssl.cnf", "O_RDONLY", target=BOOTSTRAP_FILE),
+        "different descriptor": trace_open(BOOTSTRAP_FILE, "O_RDONLY", target=BOOTSTRAP_FILE + ".extra"),
+        "directory flags on file": trace_open(BOOTSTRAP_FILE, LIST_DIRECTORY),
+        "file flags on directory": trace_open(BOOTSTRAP_DIR, "O_RDONLY"),
+        "extra file flag": trace_open(BOOTSTRAP_FILE, "O_RDONLY|O_CLOEXEC"),
+        "write mode": trace_open(BOOTSTRAP_FILE, "O_RDWR"),
+        "numeric dirfd": trace_open(BOOTSTRAP_FILE, "O_RDONLY").replace(b"AT_FDCWD", b"5</etc/pki/tls>"),
+        "open syscall": trace_open(BOOTSTRAP_FILE, "O_RDONLY").replace(b"openat(AT_FDCWD, ", b"open("),
+        "openat2 syscall": trace_open(BOOTSTRAP_FILE, "O_RDONLY").replace(
+            b", O_RDONLY)", b", {flags=O_RDONLY, resolve=0}, 24)").replace(b"openat(", b"openat2("),
+    }
+
+
 class PrivateIO(unittest.TestCase):
     def test_kaon_analysis_case_and_lowercase_particle_names(self):
         calls = {"reader": {"ANATYPE": "Kaon", "LTANAPATH": str(owner.REPO)},
@@ -718,6 +748,98 @@ class PrivateIO(unittest.TestCase):
             # A per-thread comparison trace does not need the capability
             # probe's exit marker or prescribed sequence of control opens.
             self.assertEqual(owner.capability_trace(baseline, code, descendant, restricted=True), (False, False))
+
+    def test_comparison_bootstrap_reads_require_the_workers_complete_setup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            here, source = root / "worker", root / "checkout/src/cuts"
+            scratch = here / "scratch"
+            scratch.mkdir(parents=True)
+            source.mkdir(parents=True)
+            code = source / "reader.py"
+            code.touch()
+            control = root / "upstream"
+            control.touch()
+            trace, foreign = root / "access.82", root / "access.9"
+            early = bootstrap_trace_reads(here)
+            setup_flags = "O_RDONLY|O_CLOEXEC|O_PATH|O_NOFOLLOW"
+            for side in ("native", "portable", "negative"):
+                job = {"side": side, "directory": str(here), "read_paths": [str(code)], "list_paths": [str(source)],
+                       "support": {}, "control": str(control)}
+                setup_paths = [code, source, here] if side == "native" else [code, here, source, scratch]
+                setup = [trace_open(path, setup_flags) for path in setup_paths]
+                after = (trace_open(control, "O_RDONLY", error="EACCES") if side == "negative"
+                         else trace_open(code, "O_RDONLY"))
+
+                def audit(events, *, pid=82, extra=None):
+                    raw = b"".join(events)
+                    trace.write_bytes(raw)
+                    paths = [trace]
+                    if extra is not None:
+                        foreign.write_bytes(extra)
+                        paths.append(foreign)
+                        raw += extra  # access.82 sorts before access.9
+                    result = owner.audit_traces(paths, job, {control: "upstream"}, pid=pid)
+                    self.assertEqual(result["trace_sha256"], hashlib.sha256(raw).hexdigest())
+                    return result
+
+                with self.subTest(side=side):
+                    ordinary = audit([*setup, after])
+                    self.assertEqual(ordinary["unexpected"], [])
+                    self.assertEqual(ordinary["denied_control"], side == "negative")
+                    for startup in (early, bootstrap_trace_reads(here, "O_DIRECTORY|O_CLOEXEC|O_NONBLOCK|O_RDONLY"),
+                                    [trace_open(BOOTSTRAP_FILE, "O_RDONLY", error="ENOENT")]):
+                        result = audit([*startup, *setup, after])
+                        self.assertEqual(result, {**ordinary, "trace_sha256": result["trace_sha256"]})
+                    for bad_setup in ([], setup[:-1], [setup[1], setup[0], *setup[2:]], [*setup, setup[-1]],
+                                      [trace_open(code, setup_flags, target=source), *setup[1:]],
+                                      [trace_open(code, setup_flags, error="EACCES"), *setup]):
+                        self.assertIn("openssl.cnf", audit([*early, *bad_setup, after])["unexpected"])
+                    self.assertIn("openssl.cnf", audit([*early, after], extra=b"".join(setup))["unexpected"])
+
+                    # These cases fall back to the ordinary Linux descriptor auditor.
+                    if sys.platform == "linux":
+                        for position in (1, len(setup)):
+                            self.assertIn("openssl.cnf", audit(
+                                [*setup[:position], early[1], *setup[position:], after])["unexpected"])
+                        for pid in (None, 9):
+                            self.assertIn("openssl.cnf", audit([*early, *setup, after], pid=pid)["unexpected"])
+                        self.assertIn("openssl.cnf", audit([*setup, after], extra=b"".join(early))["unexpected"])
+                        for reason, event in unapproved_bootstrap_reads().items():
+                            with self.subTest(reason=reason):
+                                self.assertTrue(audit([*early, event, *setup, after])["unexpected"])
+                        with self.assertRaisesRegex(ValueError, "ambiguous worker open flags"):
+                            audit([*early, trace_open(BOOTSTRAP_FILE, "O_RDONLY|O_RDONLY"), *setup, after])
+                    for name in ("kaon", "pion"):
+                        old_search = source.parent / name
+                        old_search.mkdir(parents=True, exist_ok=True)
+                        self.assertEqual(audit([*early, *setup, after,
+                                                trace_open(old_search, LIST_DIRECTORY)])["unexpected"], [name])
+                        missed = audit([*early, *setup, after, trace_open(old_search, LIST_DIRECTORY, error="EACCES")])
+                        self.assertEqual(missed, {**ordinary, "trace_sha256": missed["trace_sha256"]})
+                    if side != "native":
+                        denied = audit([*early, *setup, after, trace_open(control, "O_RDONLY")])
+                        self.assertIn("upstream", denied["unexpected"])
+
+    def test_source_search_order_and_required_module_origins(self):
+        roots = ("cuts", "binning", "utility", "normalize", "setup", "plotting", "models", "simc_ana")
+        paths = sys.path.copy()
+        with patch.object(sys, "path", paths.copy()):
+            owner.add_source_paths()
+            self.assertEqual(sys.path, [str(owner.REPO), *(str(owner.REPO / "src" / name) for name in roots), *paths])
+            for module, relative in {
+                "rand_sub": "src/cuts/rand_sub.py",
+                "get_eff_charge": "src/normalize/get_eff_charge.py",
+                "background_config": "src/utility/background_config.py",
+                "getRunNumbers": "src/setup/getRunNumbers.py",
+                "prompt_trees": "src/utility/prompt_trees.py",
+                "apply_cuts": "src/cuts/apply_cuts.py",
+                "joint_d_statistics": "src/cuts/joint_d_statistics.py",
+            }.items():
+                with self.subTest(module=module):
+                    spec = importlib.machinery.PathFinder.find_spec(module, sys.path)
+                    self.assertIsNotNone(spec)
+                    self.assertEqual(Path(spec.origin).resolve(), owner.REPO / relative)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux character-device identities")
     def test_worker_character_device_setup_requires_exact_path_and_identity(self):
@@ -1434,6 +1556,94 @@ class IsolatedImportPlacement(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "POSIX worker trace file access")
 class IsolatedImportTrace(unittest.TestCase):
+    def test_bootstrap_reads_precede_all_controls_in_the_bound_main_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            here, source = root / "worker", root / "checkout/src/cuts"
+            for path in (here, source):
+                path.mkdir(parents=True)
+            allow, deny, code = root / "allow", root / "deny", source / "reader.py"
+            for path in (allow, deny, code):
+                path.touch()
+            trace, foreign = root / "access.83", root / "access.12"
+            science = root / "science"
+            job = {"side": "native", "directory": str(here), "write": str(here),
+                   "read": [str(allow), str(code)], "list": [str(source)],
+                   "allow": str(allow), "deny": str(deny), "forbidden_inputs": [str(science)],
+                   "runtime": {"package": {"canonical": str(root / "runtime/ltsep")}}}
+            read = "O_RDONLY|O_CLOEXEC"
+            initial = [trace_open(path, read) for path in (allow, deny)]
+            setup = [trace_open(path, "O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_PATH") for path in (allow, code, source, here)]
+            refused = trace_open(deny, read, error="EACCES")
+            confined = [trace_open(allow, read), refused, refused]
+            exit_line = b"+++ exited with 0 +++\n"
+            early = bootstrap_trace_reads(here)
+            controls = [*initial, *setup, *confined, trace_open(code, read), exit_line]
+
+            def audit(events, *, extra=None, findings=None):
+                raw = b"".join(events)
+                trace.write_bytes(raw)
+                paths = [trace]
+                chunks = [trace.name.encode() + b"\0" + raw]
+                if extra is not None:
+                    foreign.write_bytes(extra)
+                    paths.append(foreign)
+                    chunks.insert(0, foreign.name.encode() + b"\0" + extra)
+                result = owner.imports_audit_traces(paths, job, 83, 65_536, findings)
+                self.assertEqual(result["trace_sha256"], hashlib.sha256(b"".join(chunks)).hexdigest())
+                return result
+
+            ordinary = audit(controls)
+            self.assertEqual(ordinary["bootstrap_opens"], 0)
+            self.assertEqual(ordinary["opened_files"], {code})
+            for startup in (early, bootstrap_trace_reads(here, "O_CLOEXEC|O_DIRECTORY|O_RDONLY|O_NONBLOCK")):
+                observed = audit([*startup, *controls])
+                self.assertEqual(observed, {**ordinary, "bootstrap_opens": 4, "trace_sha256": observed["trace_sha256"]})
+            missed = audit([trace_open(BOOTSTRAP_FILE, "O_RDONLY", error="EACCES"), *controls])
+            self.assertEqual(missed, {**ordinary, "trace_sha256": missed["trace_sha256"]})
+
+            for index, phase in ((1, "before_observed_setup"), (3, "during_setup_or_confined_controls"),
+                                 (len(controls) - 1, "after_confined_controls")):
+                findings = {}
+                with self.subTest(index=index), self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                    audit([*early, *controls[:index], early[1], *controls[index:]], findings=findings)
+                self.assertEqual(findings["unexpected_read"]["phase"], phase)
+            findings = {}
+            with self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                audit(controls, extra=b"".join([*early, exit_line]), findings=findings)
+            self.assertEqual(findings["unexpected_read"]["phase"], "unknown")
+            self.assertEqual(findings["unexpected_read"]["trace"], foreign.name)
+
+            for events, reason in (
+                ([*initial, *setup[:-1], *confined, exit_line], "incomplete_import_setup_trace"),
+                ([*initial, *confined, exit_line], "incomplete_import_setup_trace"),
+                ([*initial, *setup, *confined[:-1], exit_line], "incomplete_import_control_trace"),
+                ([*initial, *setup, *confined[:-1], trace_open(deny, read, error="EPERM"), exit_line],
+                 "incomplete_import_control_trace"),
+                ([setup[1], *controls], "misordered_import_setup_trace"),
+                ([*initial[:1], *setup, *confined, exit_line], "misordered_import_setup_trace"),
+                ([*initial, *setup, *setup[1:2], *confined, exit_line], "incomplete_import_setup_trace"),
+                (controls[:-1], "incomplete_or_failed_import_trace"),
+            ):
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    audit([*early, *events])
+
+            for reason, event in unapproved_bootstrap_reads().items():
+                with self.subTest(reason=reason), self.assertRaisesRegex(
+                        ValueError, "unexpected_import_read|import_write_outside_attempt"):
+                    audit([*early, event, *controls])
+            with self.assertRaisesRegex(ValueError, "ambiguous worker open flags"):
+                audit([*early, trace_open(BOOTSTRAP_FILE, "O_RDONLY|O_RDONLY"), *controls])
+            with self.assertRaisesRegex(ValueError, "scientific_input_open_attempt"):
+                audit([*early, trace_open(science / "forbidden.root", read), *controls])
+            for name in ("kaon", "pion"):
+                path = source.parent / name
+                path.mkdir()
+                with self.subTest(dir=name), self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                    audit([*early, *controls[:-1], trace_open(path, LIST_DIRECTORY), exit_line])
+                missed = audit([*early, *controls[:-1], trace_open(path, LIST_DIRECTORY, error="EACCES"), exit_line])
+                self.assertEqual(missed, {**ordinary, "bootstrap_opens": 4, "trace_sha256": missed["trace_sha256"]})
+
     def test_strict_trace_denial_and_file_access(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -2162,6 +2372,8 @@ class IsolatedImportResults(unittest.TestCase):
         events += [trace_open(allowed, read), trace_open(denied, read, error="EACCES"),
                    trace_open(denied, read, error="EACCES")]
         events += [trace_open(path, read) for path in module_reads]
+        if child_check in ("combined", "approved_trace", "unapproved_success"):
+            events[:0] = bootstrap_trace_reads(job["directory"])
         if child_check in ("combined", "unapproved_success"):
             events.append(trace_open("/fixture-unlisted/read", read, target="/fixture-unlisted/descriptor"))
         if child_check in ("combined", "approved_trace", "unapproved_success"):
@@ -2184,6 +2396,7 @@ class IsolatedImportResults(unittest.TestCase):
                 native = receipt["children"]["native"]
                 if check == "approved_trace":
                     self.assertEqual(receipt["status"], "scoped_imports_observed", receipt)
+                    self.assertEqual(native["access"]["bootstrap_opens"], 4)
                     self.assertEqual(native["access"]["denied_terminal_lookups"], 1)
                     self.assertEqual(native["access"]["write_capable_opens"], 0)
                     continue
