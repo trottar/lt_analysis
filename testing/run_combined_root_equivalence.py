@@ -60,6 +60,9 @@ CAPABILITY_TIMEOUT = 8
 CONTROL_FILES = SOURCE_PATHS[1:3]
 OPEN_TRACE_OPTIONS = ("-yy", "-s", "4096", "-e", "trace=open,openat,openat2,creat")
 LANDLOCK_ARCHITECTURES = {"x86_64", "aarch64"}
+LOGIN_HELPER = "farm_env/ltsep_paths.py"
+LOGIN_NAMES = ("LOGNAME", "USER", "LNAME", "USERNAME")
+CALLER_FIELDS = ("ANATYPE", "LTANAPATH", "UTILPATH", "VOLATILEPATH", "OUTPATH", "SKIMPATH")
 
 
 def below(path, directory):
@@ -152,7 +155,7 @@ def validate_request(config):
     return config
 
 
-def installed_paths():
+def installed_paths(*, expected_user):
     sys.path.insert(0, str(REPO))
     from farm_env.ltsep_paths import create_ltsep_root
 
@@ -164,8 +167,7 @@ def installed_paths():
     results = {}
     for label, (name, *mode) in callers.items():
         root = create_ltsep_root(str(REPO / name), *mode)
-        results[label] = {field: str(getattr(root, field)) for field in
-                          ("ANATYPE", "LTANAPATH", "UTILPATH", "VOLATILEPATH", "OUTPATH", "SKIMPATH")}
+        results[label] = caller_fields(root, expected_user)
     import ltsep
     package = Path(ltsep.__file__).resolve(strict=True).parent
     return results, package
@@ -327,6 +329,111 @@ def confine(read_paths, write_path, *, list_paths=(), extra_writable=()):
     return abi
 
 
+def check_login_environment(name):
+    imports_require(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", name)
+                    and all(not os.environ.get(key) or os.environ[key] == name for key in LOGIN_NAMES),
+                    "conflicting_or_invalid_login_identity")
+
+
+def effective_account():
+    import pwd
+
+    uid = os.geteuid()
+    try:
+        account = pwd.getpwuid(uid)
+    except (KeyError, OSError):
+        raise ImportProbeError("effective_login_unresolved") from None
+    imports_require(uid == os.getuid() == account.pw_uid, "effective_login_uid_mismatch")
+    check_login_environment(account.pw_name)
+    return {"uid": uid, "name": account.pw_name}
+
+
+def worker_source_bytes(relative, sources):
+    path = REPO / relative
+    imports_require(relative in sources and path.resolve(strict=True) == path, "confined_caller_source_drift")
+    raw = imports_read(path, IMPORT_SOURCE_LIMIT)
+    imports_require(hashlib.sha256(raw).hexdigest() == sources[relative]["sha256"], "confined_caller_source_drift")
+    return path, raw
+
+
+def worker_source(relative, sources):
+    path, _ = worker_source_bytes(relative, sources)
+    return path
+
+
+def load_confined_login_helper(sources):
+    from importlib.machinery import ModuleSpec
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    path, raw = worker_source_bytes(LOGIN_HELPER, sources)
+    package_name, module_name = "farm_env", "farm_env.ltsep_paths"
+    imports_require(package_name not in sys.modules and module_name not in sys.modules,
+                    "login_helper_preloaded")
+    # Namespace discovery lists REPO even when the helper file itself is
+    # readable. Bind just the reviewed namespace and execute the checked bytes.
+    namespace = ModuleSpec(package_name, loader=None, is_package=True)
+    namespace.submodule_search_locations.append(str(path.parent))
+    package = module_from_spec(namespace)
+    helper = module_from_spec(spec_from_file_location(module_name, path))
+    sys.modules[package_name] = package
+    sys.modules[module_name] = helper
+    try:
+        exec(compile(raw, str(path), "exec"), vars(helper))
+    except BaseException:
+        del sys.modules[module_name]
+        del sys.modules[package_name]
+        raise
+    package.ltsep_paths = helper
+    return helper
+
+
+def check_worker_account(account):
+    name, uid = account["name"], account["uid"]
+    imports_require(type(uid) is int and uid == os.getuid() == os.geteuid()
+                    and all(os.environ.get(key) == name for key in ("USER", "LOGNAME")),
+                    "confined_login_binding_mismatch")
+    check_login_environment(name)
+    return name
+
+
+def confined_login(account, sources):
+    # The parent resolves the account before detachment. Here the existing
+    # guard can use its verified environment names without a confined NSS lookup.
+    name = check_worker_account(account)
+    ltsep_paths = load_confined_login_helper(sources)
+    original_login = os.getlogin
+    try:
+        login = original_login()
+    except OSError as error:
+        detached = {"state": "failed", "errno": error.errno}
+        ltsep_paths._ensure_safe_getlogin()
+        imports_require(os.getlogin is ltsep_paths._safe_login_name, "login_guard_fallback_unverified")
+        login = os.getlogin()
+    else:
+        detached = {"state": "available"}
+    imports_require(login == name, "confined_login_identity_mismatch")
+    worker_source(LOGIN_HELPER, sources)
+    return {"guard": LOGIN_HELPER, "detached": detached,
+            "fallback_used": os.getlogin is not original_login, "identity_consistent": True}
+
+
+def require_fresh_direct_callers():
+    imports_require(not ({"rand_sub", "get_eff_charge"} & sys.modules.keys()), "direct_caller_preloaded")
+
+
+def caller_fields(root, expected_user):
+    imports_require(getattr(root, "USER", None) == expected_user, "ltsep_caller_login_mismatch")
+    return {field: str(getattr(root, field)) for field in CALLER_FIELDS}
+
+
+def comparison_caller(module, label, job):
+    relative = IMPORT_CALLERS[label][0]
+    imports_require(Path(module.__file__) == worker_source(relative, job["caller_sources"]),
+                    "comparison_caller_origin_mismatch")
+    imports_require(caller_fields(module.lt, job["account"]["name"]) == job["caller_paths"][label],
+                    "comparison_caller_mapping_mismatch")
+
+
 def child(job_path):
     import resource
 
@@ -361,6 +468,11 @@ def child(job_path):
 
         ROOT.gROOT.SetBatch(True)
         ROOT.TH1.AddDirectory(False)
+        require_fresh_direct_callers()
+        login = confined_login(job["account"], job["caller_sources"])
+        # Attribute the guard in the existing private worker log. The
+        # observation and comparison evidence schemas remain as before.
+        print(json.dumps({"confined_login": login}, sort_keys=True), flush=True)
         os.environ["LT_JOINT_D_SKIM_INPUT_DIR"] = job.get("skim", "")
         if not native:
             job["cohort"] = read_cohort(job["context"], job["run_lists"], 32, 8017)
@@ -368,7 +480,15 @@ def child(job_path):
                 path = here / name
                 require((identity is None and not os.path.lexists(path)) or
                         (identity is not None and file_identity(path) == identity), f"portable support changed: {name}")
+        if native:
+            worker_source(IMPORT_CALLERS["reader"][0], job["caller_sources"])
         observation, index = observe(ROOT, job, native=native)
+        if native:
+            comparison_caller(sys.modules["rand_sub"], "reader", job)
+        worker_source(IMPORT_CALLERS["normalization"][0], job["caller_sources"])
+        import get_eff_charge
+
+        comparison_caller(get_eff_charge, "normalization", job)
         result.update(observation)
         result["charge"] = charge_records(REPO, job, native=native)
         timing_path = Path(job["timing_path"]) if native else here / "timing.csv"
@@ -661,7 +781,8 @@ def run_attempt(specification, expected):
         published = git("ls-remote", "--exit-code", "origin", "refs/heads/test").decode().strip()
         require(published == f"{commit}\trefs/heads/test", "published test branch mismatches expected identity")
         source_files = reviewed_source(commit)
-        resolved, package = installed_paths()
+        account = effective_account()
+        resolved, package = installed_paths(expected_user=account["name"])
         reader = resolved["reader"]
         util = directory(reader["UTILPATH"], "installed utility", aliases=True)
         validate_kaon_callers(resolved)
@@ -698,8 +819,7 @@ def run_attempt(specification, expected):
                                                   sorted(package.rglob("*")) if path.is_file() and path.suffix in (".py", ".path")})
         binding = digest(source)
         status["binding"] = binding
-        runtime["user"] = os.environ.get("LOGNAME") or os.environ.get("USER")
-        require(isinstance(runtime["user"], str) and runtime["user"], "installed login identity unavailable")
+        runtime["user"] = account["name"]
         add_source_paths()
         from background_config import joint_d_colleague_configuration
 
@@ -791,7 +911,10 @@ def run_attempt(specification, expected):
                 "installed_skimpath": resolved["charge"]["SKIMPATH"], "anatype": resolved["charge"]["ANATYPE"],
                 "charge_skim_dir": str(charge_skim_dir),
                 "private_ltanapath": str(native_dir), "pid_root": resolved["normalization"]["LTANAPATH"]}
-        native_job = {**common, "side": "native", "roles": roles, "skim": config["skim_dir"], "cohort": cohort,
+        caller_binding = {"account": account, "caller_paths": {key: resolved[key] for key in ("reader", "normalization")},
+                          "caller_sources": {name: source_files[name] for name in (
+                              LOGIN_HELPER, IMPORT_CALLERS["reader"][0], IMPORT_CALLERS["normalization"][0])}}
+        native_job = {**common, **caller_binding, "side": "native", "roles": roles, "skim": config["skim_dir"], "cohort": cohort,
                       "context": {**common["context"], "runNumLeft": " ".join(map(str, cohort["data"]["selected"]))},
                       "timing_path": str(support["timing.csv"]),
                       "normalization": norm, "reader_context": {key: reader[key] for key in ("UTILPATH", "LTANAPATH", "ANATYPE")},
@@ -810,7 +933,7 @@ def run_attempt(specification, expected):
             os.link(source_path, destination, follow_symlinks=False)
             require(file_identity(destination) == native["files"][role], f"relocated bytes differ: {role}")
             portable_roles[role] = {"path": str(destination), "identity": native["files"][role]}
-        portable_job = {**common, "side": "portable", "roles": portable_roles, "index": index,
+        portable_job = {**common, **caller_binding, "side": "portable", "roles": portable_roles, "index": index,
                         "charge_payloads": {role: native["charge"][role]["payload"] for role in cohort},
                         "normalization": {"efficiency_table": EFFICIENCY, "pid_root": str(portable_dir)},
                         "run_lists": {role: str(portable_dir / "run_lists" / Path(name).name) for role, name in run_lists.items()},
@@ -1449,7 +1572,7 @@ def imports_source(expected):
         imports_require(actual == blob, "reviewed_dependency_bytes_mismatch")
         entries[name] = {"blob": blob, "sha256": hashlib.sha256(raw).hexdigest()}
     imports_require(all(name in entries for name in (*IMPORT_CALLERS_PATHS, *CONTROL_FILES, MERGER,
-                    SOURCE_PATHS[0], PROFILE, "farm_env/ltsep_paths.py"))
+                    SOURCE_PATHS[0], PROFILE, LOGIN_HELPER))
                     and entries[MERGER]["blob"] == MERGER_BLOB, "frozen_source_missing")
     return identity, entries
 
@@ -1568,12 +1691,11 @@ def imports_runtime(config, protected):
     imports_disjoint(system_targets, protected, "platform_grant_overlaps_protected_role")
     imports_require(all(not below(Path(role["lexical"]), REPO) for role in system),
                     "unsafe_platform_grant")
-    login = os.environ.get("LOGNAME") or os.environ.get("USER") or ""
-    imports_require(re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", login) is not None, "invalid_login_identity")
+    account = effective_account()
     return {**searches, "interpreter": interpreter, "tracer": tracer, "roots": sorted(map(str, approved)),
             "platform": sorted(map(str, system_targets)), "root_environment": root_environment,
             "binary_paths": sorted({str(Path(role["canonical"]).parent) for role in (interpreter, tracer)}),
-            "user": login, "roles": [*records, *system]}
+            "user": account["name"], "account": account, "roles": [*records, *system]}
 
 
 def imports_configuration(config, expected_volatile, spec):
@@ -1709,9 +1831,9 @@ scope["imports_child_entry"](job, phase, job_path, job_sha, owner_sha)
 def imports_job(side, here, attempt, runtime, inputs, sources, anchor, abi):
     code = sorted(str(REPO / name) for name in sources if name.endswith(".py")
                   and name != SOURCE_PATHS[3] and name != MERGER)
-    # Do not grant checkout directories for file reads. Python may list just
-    # the source directories and the checkout's farm_env namespace parent.
-    list_paths = sorted({str(Path(path).parent) for path in code} | {str(REPO)})
+    # Python may list source directories. The authenticated login helper
+    # resolves without a checkout-root listing grant.
+    list_paths = sorted({str(Path(path).parent) for path in code})
     allowed = attempt / (side + "-allow.txt")
     denied = attempt / (side + "-deny.txt")
     diagnostics = attempt / (side + "-diagnostics")
@@ -1822,7 +1944,9 @@ def imports_resolver_observation(job):
     import ast
 
     original_login = os.getlogin
-    resolved, package = installed_paths()
+    name = check_worker_account(job["runtime"]["account"])
+    load_confined_login_helper(job["sources"])
+    resolved, package = installed_paths(expected_user=name)
     validate_kaon_callers(resolved)
     imports_require(package == Path(job["runtime"]["package"]["canonical"])
                     and set(resolved) == set(IMPORT_CALLERS), "installed_resolver_package_mismatch")
@@ -1885,6 +2009,11 @@ def imports_worker(job, job_sha):
         result["modules"][name] = {**origin, "version": str(getattr(module, "__version__", ""))[:128] or None}
         return module
 
+    def direct_caller(label):
+        relative = IMPORT_CALLERS[label][0]
+        module = load(Path(relative).stem, relative)
+        return caller_fields(module.lt, runtime["account"]["name"])
+
     try:
         # Python adds the -c empty entry after site initialization. Replace
         # that one entry with the ordinary script directory before imports.
@@ -1901,13 +2030,16 @@ def imports_worker(job, job_sha):
                            "site_processed": not sys.flags.no_site, "no_bytecode": sys.flags.dont_write_bytecode}
         result["stage"] = "reviewed_helpers"
         core, _ = imports_load_helpers(job["sources"])
-        original_login = os.getlogin
-        try:
-            os.getlogin()
-            result["detached_login"] = {"state": "available"}
-        except OSError as error:
-            result["detached_login"] = {"state": "failed", "errno": error.errno}
-        if side != "resolver":
+        if side == "resolver":
+            result["stage"] = "installed_paths"
+            try:
+                login = os.getlogin()
+            except OSError as error:
+                result["detached_login"] = {"state": "failed", "errno": error.errno}
+            else:
+                imports_require(login == check_worker_account(runtime["account"]), "confined_login_identity_mismatch")
+                result["detached_login"] = {"state": "available"}
+        else:
             add_source_paths()
             root = load("ROOT")
         result["search_before_ltsep"] = list(sys.path)
@@ -1937,6 +2069,10 @@ def imports_worker(job, job_sha):
             result["root_batch"] = bool(root.gROOT.IsBatch())
             result["modules"]["ROOT"]["version"] = str(root.gROOT.GetVersion())[:128]
             imports_require(result["root_batch"] and bool(result["modules"]["ROOT"]["version"]), "root_batch_unverified")
+            result["stage"] = "login_guard"
+            require_fresh_direct_callers()
+            result["login_guard"] = confined_login(runtime["account"], job["sources"])
+            result["detached_login"] = result["login_guard"]["detached"]
             load("background_config", "src/utility/background_config.py")
             if side == "relocated":
                 load("getRunNumbers", "src/setup/getRunNumbers.py")
@@ -1947,16 +2083,14 @@ def imports_worker(job, job_sha):
             callers = {}
             if side == "native":
                 os.environ["LT_JOINT_D_SKIM_INPUT_DIR"] = job["inputs"]["skim_dir"]["lexical"]
-                callers["reader"] = load("rand_sub", IMPORT_CALLERS["reader"][0])
+                callers["reader"] = direct_caller("reader")
             else:
                 os.environ["LT_JOINT_D_SKIM_INPUT_DIR"] = ""
             load("apply_cuts", "src/cuts/apply_cuts.py")
             load("joint_d_statistics", "src/cuts/joint_d_statistics.py")
-            result["login_changed_before_normalization"] = os.getlogin is not original_login
-            callers["normalization"] = load("get_eff_charge", IMPORT_CALLERS["normalization"][0])
-            result["direct_callers"] = {label: {field: str(getattr(module.lt, field)) for field in
-                                        ("ANATYPE", "LTANAPATH", "UTILPATH", "VOLATILEPATH", "OUTPATH", "SKIMPATH")}
-                                        for label, module in callers.items()}
+            result["login_changed_before_normalization"] = result["login_guard"]["fallback_used"]
+            callers["normalization"] = direct_caller("normalization")
+            result["direct_callers"] = callers
             for name in IMPORT_MODULES:
                 if name not in result["modules"]:
                     load(name)
@@ -1983,7 +2117,23 @@ def imports_worker(job, job_sha):
         stream.write(output)
 
 
-def imports_audit_traces(paths, job, pid, file_limit):
+IMPORT_CONTROL_EVENTS = (("allow", b"readable"), ("deny", b"readable"), ("allow", "setup"),
+                         ("allow", b"readable"), ("deny", b"EACCES"), ("deny", b"EACCES"))
+
+
+def import_read_diagnostic(path, number, line, requested, descriptor, flags, phase):
+    result = WORKER_OPEN_RESULT.search(line)
+    fd = re.match(rb" = ([0-9]+)<", line[result.start():])[1]
+    return {"trace": path.name, "line": number, "syscall": WORKER_OPEN.match(line)["call"].decode(),
+            "request": os.fsdecode(requested)[:512], "decoded_target": os.fsdecode(descriptor)[:512],
+            "flags": [flag[:64].decode() for flag in sorted(flags)[:16]],
+            "result": {"state": "opened", "fd": int(fd[:10])},
+            "phase": phase,
+            "truncated": len(os.fsdecode(requested)) > 512 or len(os.fsdecode(descriptor)) > 512
+            or len(fd) > 10 or len(flags) > 16 or any(len(flag) > 64 for flag in flags)}
+
+
+def imports_audit_traces(paths, job, pid, file_limit, findings=None):
     imports_require(paths and len(paths) <= 256, "missing_or_excessive_import_traces")
     read_paths = {Path(path) for path in job["read"]}
     read_dirs = {path for path in read_paths if path.is_dir()}
@@ -1993,7 +2143,9 @@ def imports_audit_traces(paths, job, pid, file_limit):
     allow, deny = os.fsencode(job["allow"]), os.fsencode(job["deny"])
     main = f"access.{pid}"
     control_events, setup_events = [], []
+    findings = {} if findings is None else findings
     read_count = write_count = 0
+    denied_terminal_lookups = 0
     config_counts = {}
     opened_files = set()
     forbidden = tuple(map(Path, job.get("forbidden_inputs", ())))
@@ -2006,7 +2158,7 @@ def imports_audit_traces(paths, job, pid, file_limit):
         lines = raw.splitlines(keepends=True)
         imports_require(lines and lines[-1] == b"+++ exited with 0 +++\n", "incomplete_or_failed_import_trace")
         trace_hash.update(path.name.encode() + b"\0" + raw)
-        for line in lines[:-1]:
+        for number, line in enumerate(lines[:-1], start=1):
             imports_require(len(line) <= 16_384 and line.endswith(b"\n"), "invalid_import_trace_line")
             if re.fullmatch(rb"--- SIG[A-Z0-9]+ \{[^\n]*\} ---\n", line):
                 continue
@@ -2032,6 +2184,11 @@ def imports_audit_traces(paths, job, pid, file_limit):
                                 "scientific_input_open_attempt")
             write = bool(flags & {b"O_WRONLY", b"O_RDWR", b"O_CREAT", b"O_TRUNC", b"O_TMPFILE", b"O_APPEND"})
             if error:
+                if (error == b"EACCES" and direct and requested == b"/dev/tty"
+                        and flags == {b"O_RDWR", b"O_NONBLOCK"} and line.startswith(b"openat(")):
+                    denied_terminal_lookups += 1
+                    findings["denied_terminal_lookups"] = denied_terminal_lookups
+                    continue
                 # Successful opens are audited by descriptor identity. A
                 # denied write also matters, including refused cache creation.
                 imports_require(not write or error not in {b"EACCES", b"EPERM", b"EROFS"}, "denied_import_write")
@@ -2048,23 +2205,36 @@ def imports_audit_traces(paths, job, pid, file_limit):
                 write_count += 1
                 continue
             listing = b"O_DIRECTORY" in flags and canonical in list_dirs
-            imports_require(listing or canonical in read_paths or below(canonical, writable)
-                            or any(below(canonical, directory) for directory in read_dirs),
-                            "unexpected_import_read")
+            if not (listing or canonical in read_paths or below(canonical, writable)
+                    or any(below(canonical, directory) for directory in read_dirs)):
+                if "unexpected_read" not in findings:
+                    phase = "unknown"
+                    progress = tuple(control_events)
+                    if path.name == main and progress == IMPORT_CONTROL_EVENTS[:len(progress)]:
+                        if progress == IMPORT_CONTROL_EVENTS:
+                            phase = "after_confined_controls"
+                        elif setup_events:
+                            phase = "during_setup_or_confined_controls"
+                        elif len(progress) <= 2:
+                            phase = "before_observed_setup"
+                    findings["unexpected_read"] = import_read_diagnostic(
+                        path, number, line, requested, descriptor, flags, phase)
+                continue
             if not listing and b"O_RDONLY" in flags and b"O_DIRECTORY" not in flags and not canonical.is_dir():
                 read_count += 1
                 opened_files.add(canonical)
                 if canonical.parent == config_dir and canonical.suffix == ".path":
                     config_counts[str(canonical)] = config_counts.get(str(canonical), 0) + 1
+    imports_require("unexpected_read" not in findings, "unexpected_import_read")
     imports_require({path.name for path in paths} >= {main}
                     and len(setup_events) == len(setup) and set(setup_events) == setup,
                     "incomplete_import_setup_trace")
-    imports_require(control_events == [("allow", b"readable"), ("deny", b"readable"), ("allow", "setup"),
-                                        ("allow", b"readable"), ("deny", b"EACCES"), ("deny", b"EACCES")],
+    imports_require(tuple(control_events) == IMPORT_CONTROL_EVENTS,
                     "incomplete_import_control_trace")
     return {"trace_sha256": trace_hash.hexdigest(), "traced_processes": len(paths),
             "setup_opens": len(setup_events), "read_capable_opens": read_count,
-            "write_capable_opens": write_count, "initial_controls_readable": True,
+            "write_capable_opens": write_count, "denied_terminal_lookups": denied_terminal_lookups,
+            "initial_controls_readable": True,
             "confined_read_and_eacces": True, "ltsep_config_reads": config_counts, "opened_files": opened_files}
 
 
@@ -2082,7 +2252,7 @@ def imports_reported_failure(job, job_sha, child, session):
     failure = child["failure"]
     if failure is None:
         return None
-    stages = {*IMPORT_MODULES, "site_paths", "reviewed_helpers", "installed_paths", "root_batch", "typed_reader",
+    stages = {*IMPORT_MODULES, "site_paths", "reviewed_helpers", "installed_paths", "root_batch", "typed_reader", "login_guard",
               "background_config", "getRunNumbers", "prompt_trees", "rand_sub", "apply_cuts",
               "joint_d_statistics", "get_eff_charge"}
     stage = child.get("stage")
@@ -2130,6 +2300,15 @@ def imports_check_child(job, job_sha, child, bootstrap, access, session):
         imports_require(set(modules) == expected and child.get("root_batch") is True
                         and child.get("typed_reader") is True and bool(modules["ROOT"].get("version")),
                         "incomplete_worker_import_observation")
+        login = child.get("login_guard")
+        detached = child.get("detached_login")
+        imports_require(isinstance(login, dict) and isinstance(detached, dict)
+                        and login.get("guard") == LOGIN_HELPER and login.get("detached") == detached
+                        and login.get("identity_consistent") is True
+                        and ((detached == {"state": "available"} and login.get("fallback_used") is False)
+                             or (detached.get("state") == "failed" and type(detached.get("errno")) is int
+                                 and login.get("fallback_used") is True)),
+                        "incomplete_confined_login_observation")
     for name, module in modules.items():
         lexical = imports_path(module["lexical"])
         canonical = imports_path(module["canonical"])
@@ -2283,7 +2462,13 @@ def imports_run_child(job, attempt, limits, status, recheck):
         bootstrap = decoder(imports_read(Path("bootstrap.json"), 4096, dir_fd=scratch_fd))
         imports_require(isinstance(bootstrap, dict), "invalid_import_bootstrap_report")
         status["verification_stage"] = "trace_audit"
-        access = imports_audit_traces(list(diagnostics.glob("access.*")), job, child["pid"], limits["file"])
+        findings = {}
+        try:
+            access = imports_audit_traces(list(diagnostics.glob("access.*")), job, child["pid"], limits["file"], findings)
+        except (ValueError, OSError):
+            if findings:
+                status["trace_findings"] = findings
+            raise
         status["verification_stage"] = "child_verification"
         imports_check_child(job, job_sha, child, bootstrap, access, process.pid)
         del access["opened_files"]
@@ -2450,6 +2635,7 @@ def imports_only(arguments):
                            "probe": "-I -S -B stdlib bootstrap; inherited confinement before -B site; -c shim",
                            "environment_delta_before_exec": ["LD_LIBRARY_PATH omitted for tracer and bootstrap"],
                            "parent_resolver": "separate confined process",
+                           "direct_login_guard": "shared with confined native and portable comparison workers",
                            "scientific_input_grants": 0, "retained_only_under": "private_volatile_attempt",
                            "trace_and_log_grants": "parent-owned sibling outside worker write grants",
                            "process_filter": "socket creation and session/process-group changes denied",
@@ -2473,7 +2659,9 @@ def imports_only(arguments):
                    first_blocker=failures[0] if failures else None, secondary_failures=failures[1:])
     raw = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
     if len(raw.encode()) > IMPORT_RECEIPT_LIMIT:
-        receipt.update(status="blocked", exit_code=1, children={}, runtime={}, stage="receipt",
+        diagnostics = {side: {key: child[key] for key in ("trace_findings", "verification_stage", "exit_code")}
+                       for side, child in receipt["children"].items() if "trace_findings" in child}
+        receipt.update(status="blocked", exit_code=1, children=diagnostics, runtime={}, stage="receipt",
                        first_blocker=receipt["first_blocker"] or {"stage": "receipt", "reason": "receipt_limit"},
                        secondary_failures=[*receipt["secondary_failures"],
                                            {"stage": "receipt", "reason": "receipt_limit"}])

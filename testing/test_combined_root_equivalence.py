@@ -23,7 +23,7 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
-from contextlib import nullcontext, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 
 import check_combined_root_equivalence as checker
 import combined_root_equivalence as core
@@ -581,7 +581,11 @@ class NativeCohort(unittest.TestCase):
         link = patch.object(owner.os, "link", side_effect=relocate_fixture_export) if os.name == "nt" else nullcontext()
         with link, patch.dict(sys.modules, {"rand_sub": rand_sub}), patch.dict(os.environ, {"LOGNAME": "fixture"}), \
                 patch.multiple(core, load_payload_reader=Mock(), read_root=Mock(), inspect_native=Mock()), \
-                patch.multiple(owner, checkout=Mock(return_value=opening), reviewed_source=Mock(return_value={}),
+                patch.multiple(owner, checkout=Mock(return_value=opening),
+                               effective_account=Mock(return_value={"name": "fixture", "uid": 17}),
+                               reviewed_source=Mock(return_value={name: {"sha256": "a" * 64} for name in (
+                                   owner.LOGIN_HELPER, owner.IMPORT_CALLERS["reader"][0],
+                                   owner.IMPORT_CALLERS["normalization"][0])}),
                                installed_paths=Mock(return_value=(calls, package)), validate_kaon_callers=Mock(),
                                runtime_configuration=Mock(return_value=({"read_paths": []}, {})),
                                private_identity=Mock(side_effect=lambda path, *_: path.stat()),
@@ -1382,7 +1386,8 @@ class IsolatedImportPlacement(unittest.TestCase):
                 binary.chmod(0o700)
             config.update(strace=str(runtime / "strace"), library_paths=[str(alias)], python_paths=[str(lib)])
             with patch.object(owner, "REPO", checkout), patch.object(sys, "executable", str(runtime / "python")), \
-                    patch.object(sys, "path", [str(lib)]), patch.dict(os.environ, {"LOGNAME": "fixture"}, clear=True):
+                    patch.object(sys, "path", [str(lib)]), \
+                    patch.object(owner, "effective_account", return_value={"name": "fixture", "uid": os.geteuid()}):
                 record = owner.imports_runtime(config, {checkout, volatile, request})
                 self.assertEqual(record["library_paths"], [str(alias)])
                 owner.imports_package(record, set())
@@ -1450,16 +1455,57 @@ class IsolatedImportTrace(unittest.TestCase):
                       trace_open(allowed, read), trace_open(denied, read, error="EACCES"),
                       trace_open(denied, read, error="EACCES"), b"+++ exited with 0 +++\n"]
 
-            def audit(lines):
+            def audit(lines, findings=None):
                 trace.write_bytes(b"".join(lines))
-                return owner.imports_audit_traces([trace], job, 23, 65_536)
+                return owner.imports_audit_traces([trace], job, 23, 65_536, findings)
 
             record = audit(events)
             self.assertTrue(record["confined_read_and_eacces"])
             self.assertEqual(record["setup_opens"], 2)
             self.assertEqual(record["read_capable_opens"], 0)
+            tty = trace_open("/dev/tty", "O_RDWR|O_NONBLOCK", error="EACCES")
+            tty = tty.replace(b"AT_FDCWD,", b"AT_FDCWD<" + os.fsencode(scratch) + b">,")
+            terminal = audit([*events[:-1], tty, tty, events[-1]])
+            self.assertEqual(terminal, {**record, "trace_sha256": terminal["trace_sha256"],
+                                        "denied_terminal_lookups": 2})
+            foreign_alias = scratch / "alias"
+            foreign = root / "unapproved"
+            foreign.touch()
+            foreign_alias.symlink_to(foreign)
+            findings = {}
+            with self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                audit([*events[:-1], trace_open(foreign_alias, read, target=foreign), tty, events[-1]], findings)
+            self.assertEqual(findings, {"denied_terminal_lookups": 1, "unexpected_read": {
+                "trace": trace.name, "line": len(events), "syscall": "openat", "request": str(foreign_alias),
+                "decoded_target": str(foreign), "flags": ["O_CLOEXEC", "O_RDONLY"],
+                "result": {"state": "opened", "fd": 4}, "phase": "after_confined_controls", "truncated": False}})
+            extra = root / "access.24"
+            extra.write_bytes(trace_open(foreign, read) + events[-1])
+            trace.write_bytes(b"".join(events))
+            findings = {}
+            with self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                owner.imports_audit_traces([trace, extra], job, 23, 65_536, findings)
+            self.assertEqual(findings["unexpected_read"]["phase"], "unknown")
+            self.assertEqual(findings["unexpected_read"]["trace"], extra.name)
+            enotty = trace_open("/dev/tty", "O_RDWR|O_NONBLOCK", error="ENOTTY")
+            self.assertEqual(audit([*events[:-1], enotty, events[-1]])["denied_terminal_lookups"], 0)
             write = trace_open(root / "escaped", "O_WRONLY|O_CREAT|O_CLOEXEC")
             denied_cache = trace_open(scratch / "cache", "O_WRONLY|O_CLOEXEC", error="EACCES")
+            rejected_terminals = [
+                trace_open(path, "O_RDWR|O_NONBLOCK", error="EACCES")
+                for path in ("/dev/tty0", "tty", "../dev/tty", "/dev//tty")
+            ] + [
+                trace_open("/dev/tty", flags, error="EACCES")
+                for flags in ("O_RDWR", "O_RDWR|O_NONBLOCK|O_CLOEXEC", "O_RDWR|O_NONBLOCK|O_TRUNC",
+                              "O_RDWR|O_NONBLOCK|O_CREAT")
+            ] + [
+                tty.replace(b"AT_FDCWD<" + os.fsencode(scratch) + b">", b"3</dev>"),
+                trace_open("/dev/tty", "O_RDWR|O_NONBLOCK", error="EPERM"),
+                trace_open("/dev/tty", "O_RDWR|O_NONBLOCK"),
+            ]
+            for attempt in rejected_terminals:
+                with self.assertRaisesRegex(ValueError, "denied_import_write|import_write_outside_attempt"):
+                    audit([*events[:-1], attempt, events[-1]])
             for bad in (events[:-1], events[:2] + events[3:], events[:6] + events[7:],
                         [*events[:5], trace_open(denied, read, error="EPERM"), *events[6:]],
                         [*events[:5], trace_open(denied, read), *events[6:]],
@@ -1470,6 +1516,29 @@ class IsolatedImportTrace(unittest.TestCase):
                 with self.subTest(bad=bad):
                     with self.assertRaises(ValueError):
                         audit(bad)
+
+
+@contextmanager
+def fresh_login_namespace():
+    with patch.dict(sys.modules):
+        sys.modules.pop("farm_env", None)
+        sys.modules.pop("farm_env.ltsep_paths", None)
+        yield
+
+
+@contextmanager
+def deny_checkout_listing(checkout):
+    from importlib import _bootstrap_external
+
+    listdir = _bootstrap_external._os.listdir
+
+    def confined_listdir(path):
+        if path == str(checkout):
+            raise PermissionError(errno.EACCES, "checkout listing denied")
+        return listdir(path)
+
+    with patch.object(_bootstrap_external._os, "listdir", side_effect=confined_listdir):
+        yield
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux startup and process-bound fixtures")
@@ -1570,6 +1639,9 @@ class IsolatedImportProcesses(unittest.TestCase):
             charge = checkout / owner.IMPORT_CALLERS["charge"][0]
             charge.parent.mkdir(parents=True)
             charge.write_bytes((owner.REPO / owner.IMPORT_CALLERS["charge"][0]).read_bytes())
+            helper = checkout / owner.LOGIN_HELPER
+            helper.parent.mkdir()
+            helper.write_bytes((owner.REPO / owner.LOGIN_HELPER).read_bytes())
             (checkout / "OUTPUT").symlink_to(volatile / "OUTPUT", target_is_directory=True)
             skim = root / "Skim_ROOTfiles/Analysis/KaonLT"
             skim.mkdir(parents=True)
@@ -1580,36 +1652,138 @@ class IsolatedImportProcesses(unittest.TestCase):
                 callers[label] = {"LTANAPATH": str(checkout), "VOLATILEPATH": str(volatile), "ANATYPE": "Kaon",
                                   "UTILPATH": str(util), "SKIMPATH": str(skim.parent.parent),
                                   "OUTPATH": str(checkout / "OUTPUT/Analysis/KaonLT" if mode else util / "OUTPUT/None")}
-            runtime = {"package": {"canonical": str(root)}, "utility": {"canonical": str(util)}}
+            runtime = {"package": {"canonical": str(root)}, "utility": {"canonical": str(util)},
+                       "account": {"name": "fixture", "uid": os.geteuid()}}
             job = {"runtime": runtime, "volatile": str(volatile), "inputs": {
                        "charge_skim_dir": {"canonical": str(skim)}, "skim_dir_cache": {"canonical": str(skim)},
                        "combined_dir": {"canonical": str(combined)}},
-                   "sources": {owner.IMPORT_CALLERS["charge"][0]: {"sha256": hashlib.sha256(charge.read_bytes()).hexdigest()}}}
+                   "sources": {path.relative_to(checkout).as_posix(): {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                               for path in (charge, helper)}}
 
-            def installed():
-                try:
-                    os.getlogin()
-                except OSError:
-                    os.getlogin = lambda: "fixture"
-                return callers, root
+            def installed(caller, *mode):
+                label, = (label for label, (name, *expected) in owner.IMPORT_CALLERS.items()
+                          if Path(caller) == checkout / name and mode == tuple(expected))
+                return SimpleNamespace(USER=os.getlogin(), **callers[label])
 
-            with patch.object(owner, "REPO", checkout), patch.object(owner, "installed_paths", side_effect=installed), \
-                    patch.object(os, "getlogin", side_effect=OSError(errno.ENOTTY, "detached fixture")):
-                result = owner.imports_resolver_observation(job)
-                self.assertTrue(result["login_fallback_used"])
-                self.assertEqual(result["callers"]["reader"]["outpath"][1], str(combined))
-                self.assertEqual(result["callers"]["charge"]["outpath"][1], str(util / "OUTPUT/None"))
-                self.assertEqual(result["charge_presence"]["canonical"], str(skim))
-                job["volatile"] = str(root)
-                with self.assertRaisesRegex(ValueError, "installed_volatile_mismatch"):
-                    owner.imports_resolver_observation(job)
+            def observe_resolver():
+                with patch.object(owner, "REPO", checkout), patch.object(sys, "path", sys.path.copy()), \
+                        fresh_login_namespace(), deny_checkout_listing(checkout), \
+                        patch.dict(sys.modules, {"ltsep": SimpleNamespace(Root=installed, __file__=str(root / "ltsep.py"))}), \
+                        patch.dict(os.environ, {"USER": "fixture", "LOGNAME": "fixture"}, clear=True), \
+                        patch.object(os, "getlogin", side_effect=OSError(errno.ENOTTY, "detached fixture")):
+                    return owner.imports_resolver_observation(job)
+
+            (root / "ltsep.py").touch()
+            result = observe_resolver()
+            self.assertTrue(result["login_fallback_used"])
+            self.assertEqual(result["callers"]["reader"]["outpath"][1], str(combined))
+            self.assertEqual(result["callers"]["charge"]["outpath"][1], str(util / "OUTPUT/None"))
+            self.assertEqual(result["charge_presence"]["canonical"], str(skim))
+            job["volatile"] = str(root)
+            with self.assertRaisesRegex(ValueError, "installed_volatile_mismatch"):
+                observe_resolver()
 
 
 @unittest.skipUnless(sys.platform == "linux", "POSIX import origin and lifecycle fixtures")
 class IsolatedImportResults(unittest.TestCase):
     SOURCE_MODULES = {"rand_sub": "src/cuts/rand_sub.py", "get_eff_charge": "src/normalize/get_eff_charge.py",
                       "background_config": "src/utility/background_config.py", "prompt_trees": "src/utility/prompt_trees.py",
-                      "apply_cuts": "src/cuts/apply_cuts.py", "joint_d_statistics": "src/cuts/joint_d_statistics.py"}
+                      "apply_cuts": "src/cuts/apply_cuts.py", "joint_d_statistics": "src/cuts/joint_d_statistics.py",
+                      "getRunNumbers": "src/setup/getRunNumbers.py"}
+
+    def test_authenticated_namespace_load_without_checkout_listing(self):
+        import importlib
+
+        raw = (owner.REPO / owner.LOGIN_HELPER).read_bytes()
+        sources = {owner.LOGIN_HELPER: {"sha256": hashlib.sha256(raw).hexdigest()}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout = root / "checkout"
+            helper = checkout / owner.LOGIN_HELPER
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(raw)
+            shadow = root / "shadow/farm_env"
+            shadow.mkdir(parents=True)
+            (shadow / "__init__.py").write_text("raise AssertionError('shadow executed')\n", encoding="utf-8")
+            with patch.object(owner, "REPO", checkout), deny_checkout_listing(checkout):
+                with fresh_login_namespace(), patch.object(sys, "path", [str(checkout)]):
+                    with self.assertRaisesRegex(ModuleNotFoundError, "farm_env"):
+                        importlib.import_module("farm_env.ltsep_paths")
+                search = [str(shadow.parent), *sys.path]
+                with fresh_login_namespace(), patch.object(sys, "path", search.copy()):
+                    module = owner.load_confined_login_helper(sources)
+                    from farm_env import ltsep_paths
+                    from farm_env.ltsep_paths import create_ltsep_root
+
+                    self.assertIs(module, ltsep_paths)
+                    self.assertIs(module.create_ltsep_root, create_ltsep_root)
+                    self.assertEqual(Path(module.__file__), helper)
+                    self.assertEqual(sys.modules["farm_env"].__path__, [str(helper.parent)])
+                    self.assertEqual(sys.path, search)
+                with fresh_login_namespace():
+                    substitute = ModuleType("farm_env.ltsep_paths")
+                    substitute.__file__ = str(helper)
+                    sys.modules[substitute.__name__] = substitute
+                    with self.assertRaisesRegex(ValueError, "login_helper_preloaded"):
+                        owner.load_confined_login_helper(sources)
+                    self.assertIs(sys.modules[substitute.__name__], substitute)
+                with fresh_login_namespace():
+                    helper.write_text("raise AssertionError('changed source executed')\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "confined_caller_source_drift"):
+                        owner.load_confined_login_helper(sources)
+                    self.assertNotIn("farm_env", sys.modules)
+                    helper.unlink()
+                    alias_target = root / "ltsep_paths.py"
+                    alias_target.write_bytes(raw)
+                    helper.symlink_to(alias_target)
+                    with self.assertRaisesRegex(ValueError, "confined_caller_source_drift"):
+                        owner.load_confined_login_helper(sources)
+                    self.assertNotIn("farm_env.ltsep_paths", sys.modules)
+
+    def test_real_login_guard_checks_parent_worker_and_source_identity(self):
+        import pwd
+
+        account = {"name": "fixture", "uid": os.geteuid()}
+        sources = {owner.LOGIN_HELPER: {"sha256": hashlib.sha256(
+            (owner.REPO / owner.LOGIN_HELPER).read_bytes()).hexdigest()}}
+        environment = {"USER": account["name"], "LOGNAME": account["name"]}
+        record = SimpleNamespace(pw_name=account["name"], pw_uid=account["uid"])
+        with patch.dict(os.environ, environment, clear=True), patch.object(pwd, "getpwuid", return_value=record) as lookup:
+            self.assertEqual(owner.effective_account(), account)
+            lookup.assert_called_once_with(account["uid"])
+            with patch.object(pwd, "getpwuid", side_effect=KeyError):
+                with self.assertRaisesRegex(ValueError, "effective_login_unresolved"):
+                    owner.effective_account()
+            for key in owner.LOGIN_NAMES:
+                with patch.dict(os.environ, {key: "different"}):
+                    with self.assertRaisesRegex(ValueError, "conflicting_or_invalid_login_identity"):
+                        owner.effective_account()
+            with fresh_login_namespace(), patch.object(os, "getlogin", return_value=account["name"]) as direct:
+                result = owner.confined_login(account, sources)
+                self.assertEqual(result["detached"], {"state": "available"})
+                self.assertFalse(result["fallback_used"])
+                self.assertIs(os.getlogin, direct)
+                with self.assertRaisesRegex(ValueError, "confined_login_binding_mismatch"):
+                    owner.confined_login({**account, "uid": account["uid"] + 1}, sources)
+                with self.assertRaisesRegex(ValueError, "confined_caller_source_drift"):
+                    owner.confined_login(account, {owner.LOGIN_HELPER: {"sha256": "0" * 64}})
+            with fresh_login_namespace(), patch.object(os, "getlogin", return_value="different"):
+                with self.assertRaisesRegex(ValueError, "confined_login_identity_mismatch"):
+                    owner.confined_login(account, sources)
+            for number in (errno.EACCES, errno.ENOTTY):
+                with fresh_login_namespace(), patch.object(os, "getlogin", side_effect=OSError(number, "fixture")) as fresh:
+                    self.assertIs(os.getlogin, fresh)
+                    result = owner.confined_login(account, sources)
+                    self.assertEqual(result, {"guard": owner.LOGIN_HELPER, "identity_consistent": True,
+                                              "detached": {"state": "failed", "errno": number}, "fallback_used": True})
+                    self.assertIs(os.getlogin, sys.modules["farm_env.ltsep_paths"]._safe_login_name)
+                    self.assertEqual(os.getlogin(), account["name"])
+                    self.assertNotIn(account["name"], json.dumps(result))
+                    child = subprocess.run(
+                        [sys.executable, "-I", "-S", "-B", "-c",
+                         "import os, posix; assert os.getlogin is posix.getlogin"],
+                        start_new_session=True, capture_output=True, timeout=10, check=False)
+                    self.assertEqual(child.returncode, 0, child.stderr)
 
     def test_worker_import_order_errors_and_module_origins(self):
         import importlib
@@ -1626,7 +1800,7 @@ class IsolatedImportResults(unittest.TestCase):
             definition.touch()
             events = []
             sources, modules = {}, {}
-            fields = dict(ANATYPE="Kaon", LTANAPATH=str(checkout), UTILPATH=str(root),
+            fields = dict(USER="fixture", ANATYPE="Kaon", LTANAPATH=str(checkout), UTILPATH=str(root),
                           VOLATILEPATH=str(root), OUTPATH=str(root), SKIMPATH=str(root))
             for name in (*owner.IMPORT_MODULES, *self.SOURCE_MODULES):
                 if name in self.SOURCE_MODULES:
@@ -1643,45 +1817,62 @@ class IsolatedImportResults(unittest.TestCase):
                 modules[name] = SimpleNamespace(__file__=str(path), __version__="fixture", lt=SimpleNamespace(**fields))
             modules["ltsep"].Root = object()
             modules["ltsep"].Misc = object()
+            helper = checkout / owner.LOGIN_HELPER
+            helper.parent.mkdir()
+            helper.write_bytes((owner.REPO / owner.LOGIN_HELPER).read_bytes())
+            sources[owner.LOGIN_HELPER] = {"sha256": hashlib.sha256(helper.read_bytes()).hexdigest()}
             modules["ROOT"].gROOT = SimpleNamespace(SetBatch=lambda mode: events.append(("batch", mode)),
                                                    IsBatch=lambda: True, GetVersion=lambda: "simulated-root")
             modules["ROOT"].TH1 = SimpleNamespace(AddDirectory=lambda mode: events.append(("TH1", mode)))
             modules["ROOT"].gInterpreter = SimpleNamespace(Declare=lambda code: events.append("declare") or True)
-            fake_sys = SimpleNamespace(path=["", str(runtime)], modules={}, executable=sys.executable,
+            fake_sys = SimpleNamespace(path=["", str(runtime)], modules=sys.modules, executable=sys.executable,
                                        prefix=str(runtime), base_prefix=sys.base_prefix,
                                        version=sys.version, flags=sys.flags)
             job = {"side": "native", "directory": str(root), "scratch": str(scratch), "sources": sources,
                    "runtime": {"package": {"canonical": str(package)}, "roots": [str(runtime)],
+                               "account": {"name": "fixture", "uid": os.geteuid()},
                                "python_paths": [str(runtime)]}, "inputs": {"skim_dir": {"lexical": str(root)}}}
             cases = (
-                (None, None, None),
-                ("rand_sub", ModuleNotFoundError("fixture", name="root_numpy"), "ModuleNotFoundError"),
-                ("get_eff_charge", ImportError("fixture binary load failed"), "ImportError"),
-                ("matplotlib", PermissionError(errno.EACCES, "fixture cache"), "PermissionError"),
-                ("uproot", SimpleNamespace(__file__=str(root / "foreign.py")), "ImportProbeError"),
+                ("native", None, None, None, errno.EACCES),
+                ("relocated", None, None, None, errno.ENOTTY),
+                ("relocated", None, None, None, None),
+                ("native", "rand_sub", ModuleNotFoundError("fixture", name="root_numpy"), "ModuleNotFoundError", errno.ENOTTY),
+                ("relocated", "get_eff_charge", ImportError("fixture binary load failed"), "ImportError", errno.EACCES),
+                ("native", "matplotlib", PermissionError(errno.EACCES, "fixture cache"), "PermissionError", errno.EACCES),
+                ("native", "uproot", SimpleNamespace(__file__=str(root / "foreign.py")), "ImportProbeError", errno.ENOTTY),
             )
-            for name, behavior, error_type in cases:
-                with self.subTest(name=name):
+            find_spec = importlib.machinery.PathFinder.find_spec
+
+            def find_runtime_module(name, *args, **kwargs):
+                return SimpleNamespace(origin=str(init)) if name == "ltsep" else find_spec(name, *args, **kwargs)
+
+            for side, name, behavior, error_type, login_errno in cases:
+                with self.subTest(side=side, name=name, errno=login_errno):
                     events.clear()
+                    job["side"] = side
                     fake_sys.path = ["", str(runtime)]
                     (root / "foreign.py").touch()
 
                     def load(module):
                         events.append(module)
+                        if module in ("rand_sub", "get_eff_charge"):
+                            self.assertEqual(os.getlogin(), "fixture")
                         if module != name:
                             return modules[module]
                         if isinstance(behavior, Exception):
                             raise behavior
                         return behavior
 
-                    with patch.object(owner, "sys", fake_sys), patch.object(owner, "REPO", checkout), \
+                    with fresh_login_namespace(), deny_checkout_listing(checkout), \
+                            patch.object(owner, "sys", fake_sys), patch.object(owner, "REPO", checkout), \
                             patch.object(owner, "OWNER", checkout / "testing/run_combined_root_equivalence.py"), \
                             patch.object(owner, "imports_load_helpers", return_value=(core, checker)), \
                             patch.object(importlib, "import_module", side_effect=load), \
-                            patch.object(importlib.machinery.PathFinder, "find_spec", return_value=SimpleNamespace(origin=str(init))), \
+                            patch.object(importlib.machinery.PathFinder, "find_spec", side_effect=find_runtime_module), \
                             patch.object(inspect, "getfile", return_value=str(definition)), \
-                            patch.object(os, "getlogin", side_effect=OSError(errno.ENOTTY, "fixture login")), \
-                            patch.dict(os.environ), \
+                            patch.object(os, "getlogin", return_value="fixture",
+                                         side_effect=OSError(login_errno, "fixture login") if login_errno else None), \
+                            patch.dict(os.environ, {"USER": "fixture", "LOGNAME": "fixture"}, clear=True), \
                             patch.object(owner, "read_cohort", side_effect=AssertionError("cohort must not run")), \
                             patch.object(owner, "observe", side_effect=AssertionError("comparison must not run")), \
                             patch.object(owner, "charge_records", side_effect=AssertionError("charge must not run")):
@@ -1690,8 +1881,14 @@ class IsolatedImportResults(unittest.TestCase):
                     receipt = json.loads(output.read_bytes())
                     output.unlink()
                     self.assertEqual(events[:3], ["ROOT", "ltsep", "numpy"])
-                    self.assertLess(events.index("declare"), events.index("rand_sub"))
-                    self.assertEqual(receipt["detached_login"], {"state": "failed", "errno": errno.ENOTTY})
+                    self.assertIn("login_guard", receipt, receipt)
+                    if side == "native":
+                        self.assertLess(events.index("declare"), events.index("rand_sub"))
+                    else:
+                        self.assertNotIn("rand_sub", events)
+                    self.assertEqual(receipt["detached_login"], {"state": "failed", "errno": login_errno}
+                                     if login_errno else {"state": "available"})
+                    self.assertEqual(receipt["login_guard"]["fallback_used"], bool(login_errno))
                     if error_type is None:
                         self.assertEqual(receipt["stage"], "complete")
                         self.assertTrue(receipt["typed_reader"])
@@ -1715,6 +1912,90 @@ class IsolatedImportResults(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "import_child_binding_mismatch"):
             owner.imports_check_child(job, "a", child, controls, {"confined_read_and_eacces": False}, 19)
 
+    def test_comparison_workers_apply_real_guard_after_confinement(self):
+        checkout = owner.REPO
+        path_by_label = {label: checkout / owner.IMPORT_CALLERS[label][0]
+                         for label in ("reader", "normalization")}
+        sources = {str(path.relative_to(checkout).as_posix()): {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                   for path in [checkout / owner.LOGIN_HELPER, *path_by_label.values()]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            fields = dict.fromkeys(owner.CALLER_FIELDS, str(root))
+            fields["ANATYPE"] = owner.ANATYPE
+            modules = {path.stem: SimpleNamespace(__file__=str(path), lt=SimpleNamespace(USER="fixture", **fields))
+                       for path in path_by_label.values()}
+            fake_root = SimpleNamespace(__name__="ROOT", __file__="fixture-root.py",
+                                        gROOT=Mock(), TH1=Mock())
+            for side in ("native", "portable", "negative", "wrong_mapping"):
+                with self.subTest(side=side):
+                    here = owner.private_dir(root / side)
+                    scratch = owner.private_dir(here / "scratch")
+                    job_path = here / "job.json"
+                    job = {"side": "portable" if side == "wrong_mapping" else side,
+                           "binding": "fixture", "limits": LIMITS, "read_paths": [], "support": {}, "cohort": {},
+                           "account": {"uid": os.geteuid(), "name": "fixture"}, "caller_sources": sources,
+                           "caller_paths": dict.fromkeys(path_by_label, fields), "context": {}, "run_lists": {},
+                           "control": str(root / "control"), "timing_path": str(root / "timing.csv")}
+                    if side == "wrong_mapping":
+                        job["caller_paths"]["normalization"] = {**fields, "ANATYPE": "different"}
+                    job_path.write_bytes(core.encode(job))
+                    order = []
+
+                    def observe(*_args, **_kwargs):
+                        order.append("reader")
+                        from farm_env import ltsep_paths
+                        self.assertIs(os.getlogin, ltsep_paths._safe_login_name)
+                        self.assertEqual(ltsep_paths.__file__, str(checkout / owner.LOGIN_HELPER))
+                        sys.modules.update(modules)
+                        return {}, {}
+
+                    def charge(*_args, **_kwargs):
+                        order.append("normalization")
+                        from farm_env.ltsep_paths import create_ltsep_root
+                        self.assertIs(create_ltsep_root, sys.modules["farm_env.ltsep_paths"].create_ltsep_root)
+                        self.assertEqual(os.getlogin(), "fixture")
+                        return {"factors": {}}
+
+                    def control_open(path, *args, **kwargs):
+                        if path == job["control"]:
+                            raise PermissionError(errno.EACCES, "fixture")
+                        return open(path, *args, **kwargs)
+
+                    output = io.StringIO()
+                    with fresh_login_namespace(), deny_checkout_listing(checkout), \
+                            patch.object(Path, "cwd", return_value=here), patch.object(sys, "path", sys.path.copy()), \
+                            patch.dict(sys.modules, {"ROOT": fake_root, "numpy": SimpleNamespace(
+                                __name__="numpy", __file__="fixture-numpy.py"), "ltsep": SimpleNamespace(
+                                __name__="ltsep", __file__="fixture-ltsep.py")}), \
+                            patch.dict(os.environ, {"USER": "fixture", "LOGNAME": "fixture"}, clear=True), \
+                            patch.object(os, "getlogin", side_effect=OSError(errno.EACCES, "fixture")) as fresh, \
+                            patch("resource.setrlimit"), patch.object(owner, "open", create=True, side_effect=control_open), \
+                            patch.multiple(owner, confine=Mock(side_effect=lambda *_a, **_k: order.append("confined") or 6),
+                                           file_identity=Mock(return_value={}), observe=observe, charge_records=charge,
+                                           read_cohort=Mock(return_value={}), timing_records=Mock(return_value={})), \
+                            redirect_stdout(output):
+                        if side == "wrong_mapping":
+                            with self.assertRaisesRegex(ValueError, "comparison_caller_mapping_mismatch"):
+                                owner.child(job_path)
+                            self.assertEqual(order, ["confined", "reader"])
+                            continue
+                        owner.child(job_path)
+                        if side == "negative":
+                            self.assertIs(os.getlogin, fresh)
+                            fresh.assert_not_called()
+                            self.assertNotIn("farm_env", sys.modules)
+                    result = json.loads((scratch / "observation.json").read_bytes())
+                    self.assertNotIn("confined_login", result)
+                    if side == "negative":
+                        self.assertEqual(order, ["confined"])
+                        self.assertTrue(result["denied_control"])
+                        self.assertEqual(output.getvalue(), "")
+                    else:
+                        self.assertEqual(order, ["confined", "reader", "normalization"])
+                        login = json.loads(output.getvalue())["confined_login"]
+                        self.assertEqual(login["detached"], {"state": "failed", "errno": errno.EACCES})
+                        self.assertTrue(login["identity_consistent"] and login["fallback_used"])
+
     def simulated_receipt(self, *, abi=6, drift=None, child_check=None):
         """Synthetic parent lifecycle. No package import, tracer or kernel claim."""
         import pwd
@@ -1729,8 +2010,13 @@ class IsolatedImportResults(unittest.TestCase):
                           "max_file_bytes": checker.MAX_EVIDENCE_BYTES, "max_entries": 128,
                           "max_row_bytes": 65_536, "timeout_seconds": 5})
             request.write_bytes(core.encode(config))
-            roles = {"canonical": str(platform_dir), "lexical": str(platform_dir)}
-            platform_config = platform_dir / "fixture.path"
+            package = platform_dir / "ltsep"
+            pathing = package / "PATH_TO_DIR"
+            pathing.mkdir(parents=True)
+            utility = root / "utility"
+            utility.mkdir()
+            roles = {"canonical": str(package), "lexical": str(package)}
+            platform_config = pathing / "fixture.path"
             platform_config.write_bytes(b"# synthetic binding")
             runtime = {"roots": [str(platform_dir)], "platform": [], "roles": [owner.imports_role(platform_dir)],
                        "interpreter": {"lexical": "/fixture/python"}, "tracer": {"lexical": "/fixture/strace"},
@@ -1738,7 +2024,7 @@ class IsolatedImportResults(unittest.TestCase):
                        "binary_paths": [], "user": "fixture",
                        "path_config": {"path": str(platform_config),
                                        "sha256": hashlib.sha256(platform_config.read_bytes()).hexdigest()},
-                       "declared_inputs": {}, "utility": owner.imports_role(root)}
+                       "declared_inputs": {}, "utility": owner.imports_role(utility)}
             identity = {"branch": "refs/heads/test", "head": expected, "local_test": expected, "tracking_test": expected}
             sources = {owner.SOURCE_PATHS[0]: {"sha256": "1" * 64}}
             fields = {"ANATYPE": "Kaon", "LTANAPATH": str(checkout), "UTILPATH": str(root),
@@ -1747,6 +2033,12 @@ class IsolatedImportResults(unittest.TestCase):
                         "volatile": str(volatile), "outpath": [str(combined)] * 2, "skimpath": [str(skim)] * 2}
             children = []
             run_child = owner.imports_run_child
+            if child_check in ("approved_trace", "unapproved_success"):
+                for relative in self.SOURCE_MODULES.values():
+                    path = checkout / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                    sources[relative] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
             def observe_child(job, attempt, limits, status, recheck):
                 recheck()
@@ -1754,7 +2046,8 @@ class IsolatedImportResults(unittest.TestCase):
                 children.append(side)
                 self.assertTrue(attempt.is_relative_to(volatile))
                 self.assertFalse(attempt.is_relative_to(volatile / "OUTPUT"))
-                self.assertFalse({str(volatile), str(combined), str(skim), str(request)} & set(job["read"]))
+                protected = {str(checkout), str(volatile), str(combined), str(skim), str(request)}
+                self.assertFalse(protected & set(job["read"] + job["list"]))
                 self.assertTrue(Path(job["write"]).is_relative_to(attempt))
                 if side == "native" and child_check is not None:
                     with patch.object(owner.subprocess, "Popen",
@@ -1791,7 +2084,7 @@ class IsolatedImportResults(unittest.TestCase):
 
             args = ["--imports-only", "--spec", str(request), "--expected-published", expected,
                     "--expected-volatile", str(volatile)]
-            flags = SimpleNamespace(isolated=True, no_site=True, dont_write_bytecode=True)
+            flags = SimpleNamespace(isolated=True, no_site=True, dont_write_bytecode=True, optimize=sys.flags.optimize)
             output = io.StringIO()
             with patch.object(owner.sys, "flags", flags), patch.object(owner, "REPO", checkout), \
                     patch.object(owner, "imports_source", side_effect=source), \
@@ -1816,6 +2109,35 @@ class IsolatedImportResults(unittest.TestCase):
         fault = {"type": "ModuleNotFoundError", "errno": None, "dependency": "root_numpy"}
         child = {"side": "native", "pid": 17, "sid": 19, "job_sha256": job_sha,
                  "stage": "rand_sub", "failure": fault, "modules": {"unverified-payload": {"version": "fixture"}}}
+        module_reads = []
+        if child_check == "combined":
+            child["failure"] = {"type": "PermissionError", "errno": errno.EACCES}
+        if child_check in ("approved_trace", "unapproved_success"):
+            runtime = job["runtime"]
+            package = Path(runtime["package"]["canonical"])
+            module_dir = package.parent
+            module_names = (set(owner.IMPORT_MODULES) | set(self.SOURCE_MODULES)) - {"getRunNumbers"}
+            modules = {}
+            for name in sorted(module_names):
+                relative = self.SOURCE_MODULES.get(name)
+                path = owner.REPO / relative if relative else (
+                    package / "__init__.py" if name == "ltsep" else module_dir / (name + ".py"))
+                path.touch()
+                module_reads.append(path)
+                modules[name] = {"lexical": str(path), "canonical": str(path), "version": "simulated"}
+            modules["ltsep"].update(Root=str(package / "ltsep.py"), Misc=str(package / "ltsep.py"))
+            module_reads.append(Path(runtime["path_config"]["path"]))
+            resolved = {"ANATYPE": owner.ANATYPE, "LTANAPATH": str(owner.REPO),
+                        "UTILPATH": str(Path(job["volatile"]).parent),
+                        "VOLATILEPATH": job["volatile"], "OUTPATH": job["inputs"]["combined_dir"]["canonical"],
+                        "SKIMPATH": job["inputs"]["skim_dir"]["canonical"]}
+            detached = {"state": "failed", "errno": errno.EACCES}
+            child.update(stage="complete", failure=None, modules=modules, root_batch=True, typed_reader=True,
+                         direct_callers=dict.fromkeys(("reader", "normalization"), resolved),
+                         detached_login=detached, login_guard={"guard": owner.LOGIN_HELPER, "detached": detached,
+                                                               "fallback_used": True, "identity_consistent": True},
+                         start={"interpreter": runtime["interpreter"]["lexical"],
+                                "site_processed": True, "no_bytecode": True})
         if child_check == "unbound":
             child["job_sha256"] = "f" * 64
         if child_check == "contradictory":
@@ -1839,6 +2161,12 @@ class IsolatedImportResults(unittest.TestCase):
         events += [trace_open(path, "O_PATH|O_NOFOLLOW|O_CLOEXEC") for path in sorted(setup)]
         events += [trace_open(allowed, read), trace_open(denied, read, error="EACCES"),
                    trace_open(denied, read, error="EACCES")]
+        events += [trace_open(path, read) for path in module_reads]
+        if child_check in ("combined", "unapproved_success"):
+            events.append(trace_open("/fixture-unlisted/read", read, target="/fixture-unlisted/descriptor"))
+        if child_check in ("combined", "approved_trace", "unapproved_success"):
+            tty = trace_open("/dev/tty", "O_RDWR|O_NONBLOCK", error="EACCES")
+            events.append(tty.replace(b"AT_FDCWD,", b"AT_FDCWD<" + os.fsencode(job["directory"]) + b">,"))
         if child_check not in ("trace", "contradictory"):
             events.append(b"+++ exited with 0 +++\n")
         (diagnostics / "access.17").write_bytes(b"".join(events))
@@ -1848,6 +2176,34 @@ class IsolatedImportResults(unittest.TestCase):
         context.__enter__ = Mock(return_value=process)
         context.__exit__ = Mock(return_value=False)
         return context
+
+    def test_terminal_classification_and_unapproved_read_at_real_admission(self):
+        for check in ("combined", "unapproved_success", "approved_trace"):
+            with self.subTest(check=check):
+                receipt = self.simulated_receipt(child_check=check, drift="source" if check == "combined" else None)
+                native = receipt["children"]["native"]
+                if check == "approved_trace":
+                    self.assertEqual(receipt["status"], "scoped_imports_observed", receipt)
+                    self.assertEqual(native["access"]["denied_terminal_lookups"], 1)
+                    self.assertEqual(native["access"]["write_capable_opens"], 0)
+                    continue
+                self.assertEqual(receipt["status"], "blocked")
+                self.assertEqual(set(receipt["children"]), {"native"})
+                self.assertFalse({"child", "controls", "access"} & native.keys())
+                self.assertNotIn("unverified-payload", json.dumps(receipt))
+                if check == "combined":
+                    self.assertEqual(receipt["first_blocker"], {
+                        "stage": "native", "child_stage": "rand_sub", "type": "PermissionError", "errno": errno.EACCES,
+                        "reason": "confined_child_failed", "child_evidence": "unverified",
+                    })
+                    self.assertEqual([item["reason"] for item in receipt["secondary_failures"]],
+                                     ["unexpected_import_read", "reviewed_source_drift"])
+                else:
+                    self.assertEqual(receipt["first_blocker"]["reason"], "unexpected_import_read")
+                findings = native["trace_findings"]
+                self.assertEqual(findings["denied_terminal_lookups"], 1)
+                self.assertEqual(findings["unexpected_read"]["decoded_target"], "/fixture-unlisted/descriptor")
+                self.assertEqual(findings["unexpected_read"]["phase"], "after_confined_controls")
 
     def test_child_failure_precedes_trace_verification_and_preservation_failures(self):
         for check, expected in (("trace", "incomplete_or_failed_import_trace"),
