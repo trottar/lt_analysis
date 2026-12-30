@@ -1231,6 +1231,683 @@ class Capabilities(unittest.TestCase):
             self.assertEqual(invoke(args)["first_blocker"], "source_bytes_mismatch")
 
 
+class IsolatedImportCLI(unittest.TestCase):
+    EXPECTED = "a" * 40
+
+    def arguments(self, spec, volatile):
+        return ["--imports-only", "--spec", str(spec), "--expected-published", self.EXPECTED,
+                "--expected-volatile", str(volatile)]
+
+    def invoke(self, arguments, *, flags=("-I", "-S", "-B"), environment=None):
+        return subprocess.run([sys.executable, *flags, str(owner.OWNER), *arguments],
+                              capture_output=True, text=True, env=environment, timeout=15)
+
+    def test_early_dispatch_rejects_collisions_and_does_not_process_site(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            spec = root / "unopened.json"
+            site = root / "sitecustomize.py"
+            sentinel = root / "site-hook-ran"
+            site.write_text(f"from pathlib import Path\nPath({str(sentinel)!r}).touch()\n", encoding="utf-8")
+            environment = {**os.environ, "PYTHONPATH": str(root)}
+            args = self.arguments(spec, root)
+            for bad in (args[:-2], args + args[1:3], args + ["--imports-only"],
+                        ["--imp", *args[1:]], ["--imports-only=yes", *args[1:]],
+                        ["--worker", str(spec), *args], ["--capabilities-only", *args],
+                        [*args[:-2], "--expected-v", str(root)]):
+                with self.subTest(bad=bad):
+                    result = self.invoke(bad, environment=environment)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr, "")
+                    receipt = json.loads(result.stdout)
+                    self.assertEqual(receipt["first_blocker"]["reason"], "invalid_imports_arguments")
+                    self.assertIsNone(receipt["attempt"])
+                    self.assertFalse(receipt["children"])
+            result = self.invoke(args, flags=("-I", "-S"), environment=environment)
+            self.assertEqual(json.loads(result.stdout)["first_blocker"]["reason"], "requires_python_I_S_B")
+            self.assertEqual({item.name for item in root.iterdir()}, {site.name})
+            help_result = self.invoke(["--help"], environment=environment)
+            self.assertEqual(help_result.returncode, 0)
+            self.assertIn("<independently-approved-canonical-volatile-root>", help_result.stdout)
+            self.assertFalse(sentinel.exists())
+
+    def test_ordinary_interfaces_are_invariant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            capability = self.invoke(["--capabilities-only", "--spec", str(root)])
+            receipt = json.loads(capability.stdout)
+            self.assertEqual(receipt["schema"], owner.CAPABILITY_SCHEMA)
+            self.assertEqual(receipt["first_blocker"], "invalid_capability_arguments")
+            normal = self.invoke(["--spec", str(root / "absent.json"), "--expected-published", self.EXPECTED],
+                                 flags=("-B",))
+            self.assertEqual(normal.returncode, 1)
+            self.assertEqual(normal.stdout, "")
+            self.assertIn("BLOCKED:", normal.stderr)
+            self.assertFalse(list(root.iterdir()))
+
+
+@unittest.skipUnless(sys.platform == "linux", "POSIX descriptor and permission fixtures")
+class IsolatedImportPlacement(unittest.TestCase):
+    def layout(self, root):
+        checkout, volatile, skim, runtime = [root / name for name in ("checkout", "volatile", "skim", "runtime")]
+        for path in (checkout, volatile, skim, runtime):
+            path.mkdir(mode=0o700)
+        combined = volatile / "OUTPUT/Analysis/KaonLT"
+        combined.mkdir(parents=True)
+        (checkout / "OUTPUT").symlink_to(volatile / "OUTPUT", target_is_directory=True)
+        request = root / "spec.json"
+        request.write_bytes(b"fixture request")
+        request.chmod(0o600)
+        config = {"combined_dir": str(checkout / "OUTPUT/Analysis/KaonLT"), "skim_dir": str(skim),
+                  "charge_skim_dir": str(skim), "volatile_dir": str(volatile), "runtime_roots": [str(runtime)]}
+        return checkout, volatile, combined, skim, runtime, request, config
+
+    def test_output_link_anchor_and_attempt_disjointness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout, volatile, combined, skim, runtime, request, config = self.layout(root)
+            runtime_record = owner.imports_role(runtime)
+            with patch.object(owner, "REPO", checkout), patch.object(owner, "imports_runtime",
+                    return_value={"roots": [str(runtime)], "roles": [runtime_record]}):
+                anchor, roles, _, protected = owner.imports_configuration(config, str(volatile), request)
+                self.assertEqual(Path(roles["combined_dir"]["canonical"]), combined)
+                self.assertEqual(Path(roles["skim_dir_cache"]["canonical"]), skim)
+                name = "kaonlt-5f-imports-" + "1" * 32
+                intended = volatile / name
+                with self.assertRaisesRegex(ValueError, "overlaps_protected_role"):
+                    owner.imports_placement(anchor, name, {*protected, intended / "input"})
+                self.assertFalse(intended.exists())
+                intended.symlink_to(root / "missing", target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "redirected_attempt"):
+                    owner.imports_placement(anchor, name, protected)
+                intended.unlink()
+                intended.mkdir()
+                with self.assertRaisesRegex(ValueError, "occupied_attempt"):
+                    owner.imports_placement(anchor, name, protected)
+                intended.rmdir()
+                path = owner.imports_placement(anchor, name, protected)
+                previous = os.umask(0o077)
+                try:
+                    info = owner.imports_create_attempt(anchor, path, protected)
+                finally:
+                    os.umask(previous)
+                self.assertEqual(stat.S_IMODE(info.st_mode), 0o700)
+                self.assertEqual(owner.imports_placement(anchor, name, protected, attempt=info), path)
+                self.assertEqual((checkout / "OUTPUT").resolve(), volatile / "OUTPUT")
+                self.assertEqual(list(combined.iterdir()), [])
+                with self.assertRaisesRegex(ValueError, "independent_volatile_mismatch"):
+                    owner.imports_configuration(config, str(runtime), request)
+            config["runtime_roots"] = [str(volatile)]
+            with self.assertRaisesRegex(ValueError, "runtime_root_overlaps_protected_role"):
+                owner.imports_runtime(config, {volatile, combined})
+            volatile.rename(root / "old-anchor")
+            volatile.mkdir()
+            with self.assertRaisesRegex(ValueError, "bound_role_retargeted"):
+                owner.imports_placement(anchor, name, protected)
+
+    def test_spec_alias_mode_and_byte_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            private = root / "spec.json"
+            private.write_bytes(b'{"request":1}')
+            with self.assertRaisesRegex(ValueError, "unsafe_private_request"):
+                owner.imports_spec(private)
+            private.chmod(0o600)
+            first = owner.imports_spec(private)
+            alias = root / "alias.json"
+            alias.symlink_to(private)
+            with self.assertRaisesRegex(ValueError, "unsafe_private_request"):
+                owner.imports_spec(alias)
+            private.write_bytes(b'{"request":2}')
+            self.assertNotEqual(first, owner.imports_spec(private))
+
+    def test_lexical_library_alias_and_installed_package_roles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout, volatile, _, _, runtime, request, config = self.layout(root)
+            lib = runtime / "lib"
+            lib.mkdir()
+            alias = runtime / "lib64"
+            alias.symlink_to(lib, target_is_directory=True)
+            platform_source = root / "installed-utility"
+            platform_source.mkdir()
+            package = lib / "ltsep/PATH_TO_DIR"
+            package.mkdir(parents=True)
+            (package.parent / "__init__.py").touch()
+            path_config = package / "fixture.path"
+            path_config.write_text(f"LTANAPATH = {checkout}\nVOLATILEPATH = {volatile}\nUTILPATH = {platform_source}\n")
+            for name in ("python", "strace"):
+                binary = runtime / name
+                binary.write_bytes(b"\x7fELFfixture")
+                binary.chmod(0o700)
+            config.update(strace=str(runtime / "strace"), library_paths=[str(alias)], python_paths=[str(lib)])
+            with patch.object(owner, "REPO", checkout), patch.object(sys, "executable", str(runtime / "python")), \
+                    patch.object(sys, "path", [str(lib)]), patch.dict(os.environ, {"LOGNAME": "fixture"}, clear=True):
+                record = owner.imports_runtime(config, {checkout, volatile, request})
+                self.assertEqual(record["library_paths"], [str(alias)])
+                owner.imports_package(record, set())
+                self.assertEqual(record["package"]["canonical"], str(package.parent))
+                self.assertEqual(record["utility"]["canonical"], str(platform_source))
+                path_config.write_text(f"LTANAPATH = {checkout}\nUTILPATH = {runtime}\n")
+                with self.assertRaisesRegex(ValueError, "runtime_grant_covers_ltsep_inputs"):
+                    owner.imports_package(record, set())
+                alias.unlink()
+                alias.symlink_to(platform_source, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "unapproved_runtime_path"):
+                    owner.imports_runtime(config, {checkout, volatile, request})
+
+    def test_reviewed_source_binds_dependency_bytes_without_pending_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            names = {*owner.IMPORT_CALLERS_PATHS, *owner.CONTROL_FILES, owner.SOURCE_PATHS[0],
+                     owner.MERGER, owner.PROFILE, "farm_env/ltsep_paths.py"}
+            records = []
+            for name in names:
+                raw = (owner.REPO / name).read_bytes()
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+                blob = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                records.append(f"100644 blob {blob}\t{name}\0".encode())
+            pending = root / "src/read-me-never.py"
+            pending.write_text("raise AssertionError('pending work is not a dependency')")
+            actual_read = owner.imports_read
+
+            def checked_read(path, limit):
+                self.assertNotEqual(path, pending)
+                return actual_read(path, limit)
+
+            with patch.object(owner, "REPO", root), patch.object(owner, "capability_source", return_value=None), \
+                    patch.object(owner, "imports_git", return_value=b"".join(sorted(records))), \
+                    patch.object(owner, "imports_read", side_effect=checked_read):
+                _, reviewed = owner.imports_source("a" * 40)
+                self.assertEqual(set(reviewed), names)
+                (root / "farm_env/ltsep_paths.py").write_bytes(b"replacement")
+                with self.assertRaisesRegex(ValueError, "reviewed_dependency_bytes_mismatch"):
+                    owner.imports_source("a" * 40)
+
+
+@unittest.skipUnless(sys.platform == "linux", "POSIX worker trace file access")
+class IsolatedImportTrace(unittest.TestCase):
+    def test_strict_trace_denial_and_file_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            allowed, denied, scratch = root / "allowed", root / "forbidden", root / "scratch"
+            allowed.touch()
+            denied.touch()
+            scratch.mkdir()
+            trace = root / "access.23"
+            science = root / "protected"
+            science.mkdir()
+            job = {"allow": str(allowed), "deny": str(denied), "read": [str(allowed)],
+                   "directory": str(scratch), "write": str(scratch), "list": [],
+                   "forbidden_inputs": [str(science)],
+                   "runtime": {"package": {"canonical": str(root / "package")}}}
+            setup = "O_CLOEXEC|O_RDONLY|O_NOFOLLOW|O_PATH"
+            read = "O_RDONLY|O_CLOEXEC"
+            events = [trace_open(allowed, read), trace_open(denied, read),
+                      trace_open(allowed, setup), trace_open(scratch, setup),
+                      trace_open(allowed, read), trace_open(denied, read, error="EACCES"),
+                      trace_open(denied, read, error="EACCES"), b"+++ exited with 0 +++\n"]
+
+            def audit(lines):
+                trace.write_bytes(b"".join(lines))
+                return owner.imports_audit_traces([trace], job, 23, 65_536)
+
+            record = audit(events)
+            self.assertTrue(record["confined_read_and_eacces"])
+            self.assertEqual(record["setup_opens"], 2)
+            self.assertEqual(record["read_capable_opens"], 0)
+            write = trace_open(root / "escaped", "O_WRONLY|O_CREAT|O_CLOEXEC")
+            denied_cache = trace_open(scratch / "cache", "O_WRONLY|O_CLOEXEC", error="EACCES")
+            for bad in (events[:-1], events[:2] + events[3:], events[:6] + events[7:],
+                        [*events[:5], trace_open(denied, read, error="EPERM"), *events[6:]],
+                        [*events[:5], trace_open(denied, read), *events[6:]],
+                        [*events[:-1], write, events[-1]], [*events[:-1], denied_cache, events[-1]],
+                        [*events[:-1], trace_open(root / "foreign", read), events[-1]],
+                        [*events[:-1], trace_open(science / "unused", read, error="EACCES"), events[-1]],
+                        [*events[:2], trace_open(allowed, setup, target=denied), *events[3:]]):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ValueError):
+                        audit(bad)
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux startup and process-bound fixtures")
+class IsolatedImportProcesses(unittest.TestCase):
+    def test_bootstrap_orders_denial_and_confinement_before_normal_site(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            here = owner.private_dir(root / "native")
+            scratch = owner.private_dir(here / "scratch")
+            diagnostics = owner.private_dir(root / "native-diagnostics")
+            job = {"directory": str(here), "scratch": str(scratch), "side": "native",
+                   "diagnostics": str(diagnostics),
+                   "allow": str(root / "allow.txt"), "deny": str(root / "deny.txt"),
+                   "read": [str(root / "allow.txt")], "list": [], "write": str(here), "abi": 6,
+                   "runtime": {"interpreter": {"lexical": sys.executable}, "binary_paths": ["/usr/bin"],
+                               "python_paths": ["/approved/python"], "library_paths": ["/approved/lib"],
+                               "user": "fixture", "root_environment": {}}}
+            events = []
+
+            def open_control(path):
+                events.append(path.name)
+                if events.count("deny.txt") == 2:
+                    return {"state": "open_failed", "errno": errno.EACCES}
+                return {"state": "readable"}
+
+            def execute(executable, arguments, environment):
+                events.append("exec")
+                self.assertEqual(executable, sys.executable)
+                self.assertEqual(arguments[:2], [sys.executable, "-B"])
+                self.assertEqual(environment["LD_LIBRARY_PATH"], "/approved/lib")
+                self.assertNotIn("ROOTSYS", environment)
+                self.assertEqual(environment["PYTHONNOUSERSITE"], "1")
+                self.assertEqual(environment["MPLCONFIGDIR"], str(scratch))
+                self.assertTrue((scratch / "bootstrap.json").is_file())
+                raise SystemExit(71)
+
+            flags = SimpleNamespace(isolated=True, no_site=True, dont_write_bytecode=True)
+            def confines(read, writable, *, list_paths):
+                self.assertEqual(read, job["read"])
+                self.assertEqual(writable, here)
+                self.assertEqual(list_paths, [])
+                events.append("confine")
+                return 6
+
+            with patch.object(owner.sys, "flags", flags), patch.object(owner.Path, "cwd", return_value=here), \
+                    patch.object(owner, "control_open", side_effect=open_control), \
+                    patch.object(owner, "confine", side_effect=confines), \
+                    patch.object(owner, "imports_restrict_process", side_effect=lambda: events.append("filter")), \
+                    patch.object(os, "execve", side_effect=execute):
+                with self.assertRaisesRegex(SystemExit, "71"):
+                    owner.imports_child_entry(json.dumps(job), "bootstrap", str(diagnostics / "job.json"), "a", "b")
+            self.assertEqual(events, ["allow.txt", "deny.txt", "confine", "filter", "allow.txt", "deny.txt", "exec"])
+
+    def test_timeout_reaps_owned_process_and_preserves_private_storage(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            here = owner.private_dir(root / "native")
+            scratch = owner.private_dir(here / "scratch")
+            diagnostics = owner.private_dir(root / "native-diagnostics")
+            job = {"directory": str(here), "scratch": str(scratch),
+                   "diagnostics": str(diagnostics),
+                   "runtime": {"tracer": {"lexical": "/fixture/strace"},
+                               "interpreter": {"lexical": sys.executable}, "binary_paths": ["/usr/bin"],
+                               "python_paths": [], "library_paths": [], "user": "fixture", "root_environment": {}},
+                   "sources": {owner.SOURCE_PATHS[0]: {"sha256": "b" * 64}}}
+            limits = {"file": 1_000_000, "memory": 256 * 1024**2, "space": 1_000_000,
+                      "entries": 100, "deadline": time.monotonic() + 0.3}
+            spawn = subprocess.Popen
+            children = []
+
+            def replacement(command, **kwargs):
+                process = spawn([sys.executable, "-I", "-S", "-B", "-c", "import time; time.sleep(20)"], **kwargs)
+                children.append(process)
+                return process
+
+            status = {}
+            previous = os.umask(0o077)
+            try:
+                with patch.object(owner.subprocess, "Popen", side_effect=replacement):
+                    with self.assertRaisesRegex(ValueError, "import_probe_timeout"):
+                        owner.imports_run_child(job, root, limits, status, lambda: None)
+            finally:
+                os.umask(previous)
+            self.assertIsNotNone(children[0].poll())
+            self.assertNotEqual(status["exit_code"], 0)
+            self.assertTrue((diagnostics / "job.json").is_file())
+            self.assertTrue((diagnostics / "child.log").is_file())
+
+    def test_detached_resolver_observes_different_outpath_without_running_charge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout = root / "checkout"
+            volatile = root / "volatile"
+            combined = volatile / "OUTPUT/Analysis/KaonLT"
+            combined.mkdir(parents=True)
+            charge = checkout / owner.IMPORT_CALLERS["charge"][0]
+            charge.parent.mkdir(parents=True)
+            charge.write_bytes((owner.REPO / owner.IMPORT_CALLERS["charge"][0]).read_bytes())
+            (checkout / "OUTPUT").symlink_to(volatile / "OUTPUT", target_is_directory=True)
+            skim = root / "Skim_ROOTfiles/Analysis/KaonLT"
+            skim.mkdir(parents=True)
+            util = root / "utility"
+            util.mkdir()
+            callers = {}
+            for label, (_, *mode) in owner.IMPORT_CALLERS.items():
+                callers[label] = {"LTANAPATH": str(checkout), "VOLATILEPATH": str(volatile), "ANATYPE": "Kaon",
+                                  "UTILPATH": str(util), "SKIMPATH": str(skim.parent.parent),
+                                  "OUTPATH": str(checkout / "OUTPUT/Analysis/KaonLT" if mode else util / "OUTPUT/None")}
+            runtime = {"package": {"canonical": str(root)}, "utility": {"canonical": str(util)}}
+            job = {"runtime": runtime, "volatile": str(volatile), "inputs": {
+                       "charge_skim_dir": {"canonical": str(skim)}, "skim_dir_cache": {"canonical": str(skim)},
+                       "combined_dir": {"canonical": str(combined)}},
+                   "sources": {owner.IMPORT_CALLERS["charge"][0]: {"sha256": hashlib.sha256(charge.read_bytes()).hexdigest()}}}
+
+            def installed():
+                try:
+                    os.getlogin()
+                except OSError:
+                    os.getlogin = lambda: "fixture"
+                return callers, root
+
+            with patch.object(owner, "REPO", checkout), patch.object(owner, "installed_paths", side_effect=installed), \
+                    patch.object(os, "getlogin", side_effect=OSError(errno.ENOTTY, "detached fixture")):
+                result = owner.imports_resolver_observation(job)
+                self.assertTrue(result["login_fallback_used"])
+                self.assertEqual(result["callers"]["reader"]["outpath"][1], str(combined))
+                self.assertEqual(result["callers"]["charge"]["outpath"][1], str(util / "OUTPUT/None"))
+                self.assertEqual(result["charge_presence"]["canonical"], str(skim))
+                job["volatile"] = str(root)
+                with self.assertRaisesRegex(ValueError, "installed_volatile_mismatch"):
+                    owner.imports_resolver_observation(job)
+
+
+@unittest.skipUnless(sys.platform == "linux", "POSIX import origin and lifecycle fixtures")
+class IsolatedImportResults(unittest.TestCase):
+    SOURCE_MODULES = {"rand_sub": "src/cuts/rand_sub.py", "get_eff_charge": "src/normalize/get_eff_charge.py",
+                      "background_config": "src/utility/background_config.py", "prompt_trees": "src/utility/prompt_trees.py",
+                      "apply_cuts": "src/cuts/apply_cuts.py", "joint_d_statistics": "src/cuts/joint_d_statistics.py"}
+
+    def test_worker_import_order_errors_and_module_origins(self):
+        import importlib
+        import importlib.metadata
+        import inspect
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout, runtime, scratch = [owner.private_dir(root / name) for name in ("checkout", "runtime", "scratch")]
+            package = owner.private_dir(runtime / "ltsep")
+            init = package / "__init__.py"
+            init.touch()
+            definition = package / "ltsep.py"
+            definition.touch()
+            events = []
+            sources, modules = {}, {}
+            fields = dict(ANATYPE="Kaon", LTANAPATH=str(checkout), UTILPATH=str(root),
+                          VOLATILEPATH=str(root), OUTPATH=str(root), SKIMPATH=str(root))
+            for name in (*owner.IMPORT_MODULES, *self.SOURCE_MODULES):
+                if name in self.SOURCE_MODULES:
+                    relative = self.SOURCE_MODULES[name]
+                    path = checkout / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"# simulated source\n")
+                    sources[relative] = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                elif name == "ltsep":
+                    path = init
+                else:
+                    path = runtime / (name + ".py")
+                    path.touch()
+                modules[name] = SimpleNamespace(__file__=str(path), __version__="fixture", lt=SimpleNamespace(**fields))
+            modules["ltsep"].Root = object()
+            modules["ltsep"].Misc = object()
+            modules["ROOT"].gROOT = SimpleNamespace(SetBatch=lambda mode: events.append(("batch", mode)),
+                                                   IsBatch=lambda: True, GetVersion=lambda: "simulated-root")
+            modules["ROOT"].TH1 = SimpleNamespace(AddDirectory=lambda mode: events.append(("TH1", mode)))
+            modules["ROOT"].gInterpreter = SimpleNamespace(Declare=lambda code: events.append("declare") or True)
+            fake_sys = SimpleNamespace(path=["", str(runtime)], modules={}, executable=sys.executable,
+                                       prefix=str(runtime), base_prefix=sys.base_prefix,
+                                       version=sys.version, flags=sys.flags)
+            job = {"side": "native", "directory": str(root), "scratch": str(scratch), "sources": sources,
+                   "runtime": {"package": {"canonical": str(package)}, "roots": [str(runtime)],
+                               "python_paths": [str(runtime)]}, "inputs": {"skim_dir": {"lexical": str(root)}}}
+            cases = (
+                (None, None, None),
+                ("rand_sub", ModuleNotFoundError("fixture", name="root_numpy"), "ModuleNotFoundError"),
+                ("get_eff_charge", ImportError("fixture binary load failed"), "ImportError"),
+                ("matplotlib", PermissionError(errno.EACCES, "fixture cache"), "PermissionError"),
+                ("uproot", SimpleNamespace(__file__=str(root / "foreign.py")), "ImportProbeError"),
+            )
+            for name, behavior, error_type in cases:
+                with self.subTest(name=name):
+                    events.clear()
+                    fake_sys.path = ["", str(runtime)]
+                    (root / "foreign.py").touch()
+
+                    def load(module):
+                        events.append(module)
+                        if module != name:
+                            return modules[module]
+                        if isinstance(behavior, Exception):
+                            raise behavior
+                        return behavior
+
+                    with patch.object(owner, "sys", fake_sys), patch.object(owner, "REPO", checkout), \
+                            patch.object(owner, "OWNER", checkout / "testing/run_combined_root_equivalence.py"), \
+                            patch.object(owner, "imports_load_helpers", return_value=(core, checker)), \
+                            patch.object(importlib, "import_module", side_effect=load), \
+                            patch.object(importlib.machinery.PathFinder, "find_spec", return_value=SimpleNamespace(origin=str(init))), \
+                            patch.object(inspect, "getfile", return_value=str(definition)), \
+                            patch.object(os, "getlogin", side_effect=OSError(errno.ENOTTY, "fixture login")), \
+                            patch.dict(os.environ), \
+                            patch.object(owner, "read_cohort", side_effect=AssertionError("cohort must not run")), \
+                            patch.object(owner, "observe", side_effect=AssertionError("comparison must not run")), \
+                            patch.object(owner, "charge_records", side_effect=AssertionError("charge must not run")):
+                        owner.imports_worker(job, "b" * 64)
+                    output = scratch / "imports.json"
+                    receipt = json.loads(output.read_bytes())
+                    output.unlink()
+                    self.assertEqual(events[:3], ["ROOT", "ltsep", "numpy"])
+                    self.assertLess(events.index("declare"), events.index("rand_sub"))
+                    self.assertEqual(receipt["detached_login"], {"state": "failed", "errno": errno.ENOTTY})
+                    if error_type is None:
+                        self.assertEqual(receipt["stage"], "complete")
+                        self.assertTrue(receipt["typed_reader"])
+                        self.assertIsNone(receipt["failure"])
+                    else:
+                        self.assertEqual(receipt["stage"], name)
+                        self.assertEqual(receipt["failure"]["type"], error_type)
+
+    def test_incomplete_and_contradictory_child_success_are_refused(self):
+        job = {"side": "native", "abi": 6, "runtime": {"interpreter": {"lexical": "/fixture/python"}}}
+        child = {"side": "native", "pid": 17, "sid": 19, "job_sha256": "a", "stage": "complete", "failure": None,
+                 "start": {"interpreter": "/fixture/python", "site_processed": True, "no_bytecode": True}}
+        controls = {"pid": 17, "sid": 19, "abi": 6, "socket_and_group_filter": True,
+                    "before": [{"state": "readable"}] * 2,
+                    "after": [{"state": "readable"}, {"state": "open_failed", "errno": errno.EACCES}]}
+        access = {"confined_read_and_eacces": True}
+        with self.assertRaisesRegex(ValueError, "incomplete_worker_import_observation"):
+            owner.imports_check_child(job, "a", child, controls, access, 19)
+        with self.assertRaisesRegex(ValueError, "contradictory_import_child_failure"):
+            owner.imports_check_child(job, "a", {**child, "failure": {"type": "ImportError"}}, controls, access, 19)
+        with self.assertRaisesRegex(ValueError, "import_child_binding_mismatch"):
+            owner.imports_check_child(job, "a", child, controls, {"confined_read_and_eacces": False}, 19)
+
+    def simulated_receipt(self, *, abi=6, drift=None, child_check=None):
+        """Synthetic parent lifecycle. No package import, tracer or kernel claim."""
+        import pwd
+        import resource
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            checkout, volatile, combined, skim, platform_dir, request, config = IsolatedImportPlacement().layout(root)
+            expected = "a" * 40
+            config.update(schema=checker.FORMAT, published_commit=expected, strace="/fixture/strace",
+                          library_paths=[], python_paths=[], limits={"memory_bytes": 256 * 1024**2,
+                          "max_file_bytes": checker.MAX_EVIDENCE_BYTES, "max_entries": 128,
+                          "max_row_bytes": 65_536, "timeout_seconds": 5})
+            request.write_bytes(core.encode(config))
+            roles = {"canonical": str(platform_dir), "lexical": str(platform_dir)}
+            platform_config = platform_dir / "fixture.path"
+            platform_config.write_bytes(b"# synthetic binding")
+            runtime = {"roots": [str(platform_dir)], "platform": [], "roles": [owner.imports_role(platform_dir)],
+                       "interpreter": {"lexical": "/fixture/python"}, "tracer": {"lexical": "/fixture/strace"},
+                       "package": roles, "library_paths": [], "python_paths": [], "root_environment": {},
+                       "binary_paths": [], "user": "fixture",
+                       "path_config": {"path": str(platform_config),
+                                       "sha256": hashlib.sha256(platform_config.read_bytes()).hexdigest()},
+                       "declared_inputs": {}, "utility": owner.imports_role(root)}
+            identity = {"branch": "refs/heads/test", "head": expected, "local_test": expected, "tracking_test": expected}
+            sources = {owner.SOURCE_PATHS[0]: {"sha256": "1" * 64}}
+            fields = {"ANATYPE": "Kaon", "LTANAPATH": str(checkout), "UTILPATH": str(root),
+                      "VOLATILEPATH": str(volatile), "OUTPATH": str(combined), "SKIMPATH": str(skim)}
+            resolved = {"anatype": "Kaon", "checkout": str(checkout), "utility": str(root),
+                        "volatile": str(volatile), "outpath": [str(combined)] * 2, "skimpath": [str(skim)] * 2}
+            children = []
+            run_child = owner.imports_run_child
+
+            def observe_child(job, attempt, limits, status, recheck):
+                recheck()
+                side = job["side"]
+                children.append(side)
+                self.assertTrue(attempt.is_relative_to(volatile))
+                self.assertFalse(attempt.is_relative_to(volatile / "OUTPUT"))
+                self.assertFalse({str(volatile), str(combined), str(skim), str(request)} & set(job["read"]))
+                self.assertTrue(Path(job["write"]).is_relative_to(attempt))
+                if side == "native" and child_check is not None:
+                    with patch.object(owner.subprocess, "Popen",
+                                      side_effect=lambda *args, **kwargs: self.simulated_failed_worker(job, child_check)):
+                        monitor = (patch.object(owner, "imports_footprint",
+                                   side_effect=owner.ImportProbeError("import_attempt_space_limit"))
+                                   if child_check == "monitor" else nullcontext())
+                        with monitor:
+                            run_child(job, attempt, limits, status, recheck)
+                    return
+                serial = len(children) + 10
+                callers = {"normalization": fields}
+                if side == "native":
+                    callers["reader"] = fields
+                imported = ("ltsep",) if side == "resolver" else (
+                    *owner.IMPORT_MODULES, "get_eff_charge", "rand_sub" if side == "native" else "getRunNumbers")
+                modules = {name: {"version": "simulated", "lexical": f"/fixture/runtime/{name}.py",
+                                  "canonical": f"/fixture/runtime/{name}.py"} for name in imported}
+                status.update(exit_code=0, child={"pid": serial, "sid": serial + 100,
+                              "failure": None, "stage": "complete", "direct_callers": callers,
+                              "modules": modules, "root_batch": side != "resolver", "typed_reader": side != "resolver",
+                              "resolver": {"callers": {label: resolved for label in owner.IMPORT_CALLERS}}},
+                              access={"synthetic": True, "traced_processes": 1, "read_capable_opens": len(modules),
+                                      "initial_controls_readable": True, "confined_read_and_eacces": True},
+                              controls={"synthetic": True, "abi": 6, "before": [{"state": "readable"}] * 2,
+                                        "after": [{"state": "readable"}, {"state": "open_failed", "errno": errno.EACCES}]})
+                if drift == "request":
+                    request.write_bytes(b"changed by fixture")
+
+            def source(_):
+                if children and drift == "source":
+                    return identity, {}
+                return identity, sources
+
+            args = ["--imports-only", "--spec", str(request), "--expected-published", expected,
+                    "--expected-volatile", str(volatile)]
+            flags = SimpleNamespace(isolated=True, no_site=True, dont_write_bytecode=True)
+            output = io.StringIO()
+            with patch.object(owner.sys, "flags", flags), patch.object(owner, "REPO", checkout), \
+                    patch.object(owner, "imports_source", side_effect=source), \
+                    patch.object(owner, "imports_load_helpers", return_value=(core, checker)), \
+                    patch.object(owner, "imports_runtime", return_value=runtime), \
+                    patch.object(owner, "imports_package"), patch.object(owner, "landlock_abi", return_value=(abi, None)), \
+                    patch.object(owner, "imports_run_child", side_effect=observe_child), redirect_stdout(output):
+                code = owner.imports_only(args)
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(code, receipt["exit_code"])
+            self.assertEqual(list(combined.iterdir()), [])
+            self.assertEqual(list(skim.iterdir()), [])
+            if abi < 3:
+                self.assertEqual({path.name for path in volatile.iterdir()}, {"OUTPUT"})
+            else:
+                self.assertTrue(Path(receipt["attempt"]["path"]).is_dir())
+            return receipt
+
+    def simulated_failed_worker(self, job, child_check):
+        diagnostics, scratch = Path(job["diagnostics"]), Path(job["scratch"])
+        job_sha = hashlib.sha256((diagnostics / "job.json").read_bytes()).hexdigest()
+        fault = {"type": "ModuleNotFoundError", "errno": None, "dependency": "root_numpy"}
+        child = {"side": "native", "pid": 17, "sid": 19, "job_sha256": job_sha,
+                 "stage": "rand_sub", "failure": fault, "modules": {"unverified-payload": {"version": "fixture"}}}
+        if child_check == "unbound":
+            child["job_sha256"] = "f" * 64
+        if child_check == "contradictory":
+            child.update(stage="complete", failure=None)
+        if child_check == "malformed":
+            fault["child_stage"] = "override"
+        controls = {"pid": 17, "sid": 19, "abi": 5 if child_check == "verification" else 6,
+                    "socket_and_group_filter": True, "before": [{"state": "readable"}] * 2,
+                    "after": [{"state": "readable"}, {"state": "open_failed", "errno": errno.EACCES}]}
+        (scratch / "imports.json").write_bytes(core.encode(child))
+        (scratch / "bootstrap.json").write_bytes(core.encode(controls))
+        if child_check == "scratch_retargeted":
+            scratch.rename(scratch.with_name("old-scratch"))
+            scratch.mkdir(mode=0o700)
+            child.update(stage="complete", failure=None)
+            (scratch / "imports.json").write_bytes(core.encode(child))
+        allowed, denied = Path(job["allow"]), Path(job["deny"])
+        setup = set(job["read"]) | set(job["list"]) | {job["write"]}
+        read = "O_RDONLY|O_CLOEXEC"
+        events = [trace_open(allowed, read), trace_open(denied, read)]
+        events += [trace_open(path, "O_PATH|O_NOFOLLOW|O_CLOEXEC") for path in sorted(setup)]
+        events += [trace_open(allowed, read), trace_open(denied, read, error="EACCES"),
+                   trace_open(denied, read, error="EACCES")]
+        if child_check not in ("trace", "contradictory"):
+            events.append(b"+++ exited with 0 +++\n")
+        (diagnostics / "access.17").write_bytes(b"".join(events))
+        process = Mock(pid=19, returncode=1 if child_check == "exit" else 0)
+        process.wait.return_value = process.returncode
+        context = Mock()
+        context.__enter__ = Mock(return_value=process)
+        context.__exit__ = Mock(return_value=False)
+        return context
+
+    def test_child_failure_precedes_trace_verification_and_preservation_failures(self):
+        for check, expected in (("trace", "incomplete_or_failed_import_trace"),
+                                ("verification", "import_child_binding_mismatch"),
+                                ("scratch_retargeted", "probe_operation_failed"),
+                                ("monitor", "import_attempt_space_limit"),
+                                ("exit", "tracer_bootstrap_or_child_failed")):
+            with self.subTest(check=check):
+                receipt = self.simulated_receipt(child_check=check, drift="source")
+                self.assertEqual(receipt["exit_code"], 1)
+                self.assertEqual(receipt["status"], "blocked")
+                self.assertEqual(receipt["first_blocker"], {
+                    "stage": "native", "child_stage": "rand_sub", "type": "ModuleNotFoundError", "errno": None,
+                    "reason": "confined_child_failed", "dependency": "root_numpy", "child_evidence": "unverified",
+                })
+                reasons = [failure["reason"] for failure in receipt["secondary_failures"]]
+                if check == "scratch_retargeted":
+                    # Depending on the imported helper, private_identity's
+                    # Refusal is the origin of this blocked parent gate.
+                    self.assertEqual(receipt["secondary_failures"][0]["check"], "worker_preservation")
+                self.assertEqual(reasons, [expected, "reviewed_source_drift"], receipt)
+                self.assertEqual(set(receipt["children"]), {"native"})
+                self.assertFalse({"child", "controls", "access"} & receipt["children"]["native"].keys())
+                self.assertNotIn("unverified-payload", json.dumps(receipt))
+
+    def test_unauthenticated_diagnostics_and_unverified_success_are_not_admitted(self):
+        for check, expected in (("unbound", "import_child_binding_mismatch"),
+                                ("malformed", "contradictory_import_child_failure"),
+                                ("contradictory", "incomplete_or_failed_import_trace")):
+            with self.subTest(check=check):
+                receipt = self.simulated_receipt(child_check=check)
+                self.assertEqual(receipt["status"], "blocked")
+                self.assertEqual(receipt["first_blocker"]["reason"], expected, receipt)
+                self.assertNotIn("child_stage", receipt["first_blocker"])
+                self.assertFalse({"child", "controls", "access"} & receipt["children"]["native"].keys())
+                self.assertNotIn("unverified-payload", json.dumps(receipt))
+
+    def test_exit_binding_failure_invalidates_previously_checked_child_observations(self):
+        receipt = self.simulated_receipt(child_check="complete", drift="source")
+        self.assertEqual(receipt["status"], "blocked")
+        self.assertEqual(receipt["first_blocker"]["child_stage"], "rand_sub")
+        self.assertEqual(receipt["first_blocker"]["child_evidence"], "unverified")
+        self.assertEqual([item["reason"] for item in receipt["secondary_failures"]], ["reviewed_source_drift"])
+        self.assertEqual(set(receipt["children"]), {"native", "relocated", "resolver"})
+        for status in receipt["children"].values():
+            self.assertFalse({"child", "controls", "access"} & status.keys())
+
+    def test_simulated_terminal_receipt_and_drift(self):
+        receipt = self.simulated_receipt()
+        self.assertEqual(receipt["status"], "scoped_imports_observed", receipt)
+        self.assertEqual(set(receipt["children"]), {"native", "relocated", "resolver"})
+        self.assertEqual(receipt["startup"]["parity"], "withheld")
+        for abi, drift, reason in ((1, None, "landlock_abi_below_3"),
+                                    (6, "source", "reviewed_source_drift"), (6, "request", "private_request_drift")):
+            with self.subTest(abi=abi, drift=drift):
+                receipt = self.simulated_receipt(abi=abi, drift=drift)
+                self.assertEqual(receipt["status"], "blocked", receipt)
+                self.assertEqual(receipt["first_blocker"]["reason"], reason, receipt)
+
+
 @unittest.skipUnless(HAS_ROOT and HAS_NUMPY, "disposable real PyROOT runtime unavailable")
 class TinyROOT(unittest.TestCase):
     def test_typed_clone_and_portable_value_observation(self):
