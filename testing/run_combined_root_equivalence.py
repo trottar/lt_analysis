@@ -519,6 +519,17 @@ WORKER_OPEN_HOW = re.compile(rb", \{flags=([A-Z0-9_|]+)(?:, [^{}]+)?\}, [0-9]+\)
 WORKER_OPEN_RESULT = re.compile(rb" = (?:[0-9]+<(.+)>|-1 ([A-Z0-9]+)(?: .*)?)$")
 WORKER_CHAR_DEVICE = re.compile(rb"(.+)<char ([0-9]+):([0-9]+)>")
 SETUP_FLAGS = {b"O_PATH", b"O_CLOEXEC", b"O_NOFOLLOW"}
+METADATA_LEAVES = {b"/etc/userdb", b"/run/userdb", b"/run/host",
+                   b"/usr/local/lib/userdb", b"/usr/lib/userdb"}
+METADATA_DIRECTORIES = {b"/etc", b"/run", b"/usr", b"/usr/lib",
+                         b"/usr/local", b"/usr/local/lib"}
+METADATA_ROOT = re.compile(
+    rb'openat\(AT_FDCWD</[^>\r\n]*>, "/", ([A-Z0-9_|]+)\) = ([0-9]+)</>\n'
+)
+METADATA_COMPONENT = re.compile(
+    rb'openat\(([0-9]+)<(/[a-z/]*)>, "([a-z]+)", ([A-Z0-9_|]+)\) = '
+    rb'(?:([0-9]+)<(/[a-z/]+)>|(-1 ENOENT)(?: \([^()\r\n]*\))?)\n'
+)
 BOOTSTRAP_READ_FLAGS = {
     b"/proc/sys/crypto/fips_enabled": {b"O_RDONLY"},
     b"/etc/pki/tls/openssl.cnf": {b"O_RDONLY"},
@@ -575,6 +586,45 @@ def is_bootstrap_read(line, requested, target, flags, direct):
             and codecs.escape_decode(target)[0] == requested)
 
 
+def metadata_flags(raw, expected):
+    tokens = raw.split(b"|")
+    flags = set(tokens)
+    return len(tokens) == len(flags) and flags - {b"O_RDONLY"} == expected
+
+
+class RuntimeMetadataWalk:
+    """Recognize contiguous opens from one trace, using its fd annotations."""
+
+    def __init__(self):
+        self.start = None
+        self.first_complete = None
+        self.parent = None
+        self.fd = None
+
+    def consume(self, line, number, *, eligible):
+        if self.start is None:
+            root = METADATA_ROOT.fullmatch(line) if eligible else None
+            if root is None or not metadata_flags(root[1], {b"O_PATH", b"O_CLOEXEC", b"O_DIRECTORY"}):
+                return False
+            self.start, self.parent, self.fd = number, b"/", root[2]
+            return True
+
+        component = METADATA_COMPONENT.fullmatch(line)
+        if component is not None:
+            fd, parent, name, flags, opened_fd, descriptor, missing = component.groups()
+            requested = parent.rstrip(b"/") + b"/" + name
+            if fd == self.fd and parent == self.parent and metadata_flags(flags, SETUP_FLAGS):
+                if requested in METADATA_DIRECTORIES and descriptor == requested and opened_fd != fd:
+                    self.parent, self.fd = requested, opened_fd
+                    return True
+                if requested in METADATA_LEAVES and missing:
+                    if self.first_complete is None:
+                        self.first_complete = self.start
+                    self.start = None
+                    return True
+        return False
+
+
 def audit_traces(paths, job, upstream, upstream_aliases=None, *, pid=None):
     read_paths = set(map(Path, job["read_paths"]))
     directory_rules = {path for path in read_paths if path.is_dir()}
@@ -596,11 +646,20 @@ def audit_traces(paths, job, upstream, upstream_aliases=None, *, pid=None):
     upstream_names = {os.fsencode(path): label for path, label in upstream.items()}
     upstream_names.update({os.fsencode(path): upstream[target] for path, target in (upstream_aliases or {}).items()})
     require(paths, "upstream isolation NOT VERIFIED: missing native syscall trace")
+    metadata_location = None
     for path in sorted(paths):
+        walk = RuntimeMetadataWalk()
+        owned = (main is not None and path.parent == main.parent
+                 and re.fullmatch(r"access\.[1-9][0-9]*", path.name) is not None)
         with path.open("rb") as trace:
-            for line in trace:
+            for number, line in enumerate(trace, start=1):
                 require(len(line) <= 16_384, "uninterpretable syscall trace line")
                 trace_hash.update(line)
+                if walk.consume(line, number, eligible=owned and (path != main or setup_events == expected_setup)):
+                    continue
+                if walk.start is not None:
+                    unexpected.append(f"{path.name}:{number}: invalid runtime metadata walk")
+                    walk.start = None
                 if line.startswith((b"+++", b"---")):
                     continue
                 requested, target, error, flags, direct_open = worker_open(line.rstrip())
@@ -647,10 +706,18 @@ def audit_traces(paths, job, upstream, upstream_aliases=None, *, pid=None):
                 if (path_read not in read_paths and not below(path_read, here)
                         and not any(below(path_read, allowed) for allowed in directory_rules) and not listing):
                     unexpected.append(path_read.name)
+        if walk.start is not None:
+            unexpected.append(f"{path.name}:{walk.start}: incomplete runtime metadata walk")
+        if walk.first_complete is not None and metadata_location is None:
+            metadata_location = f"{path.name}:{walk.first_complete}"
     # The comparison tracer suppresses exit markers. Establish the boundary
     # from the bound worker's own complete, ordered Landlock setup opens.
     if setup_events != expected_setup:
         unexpected.extend(startup_reads)
+        # Secondary trace order cannot establish the main boundary. Discard
+        # provisional recognition unless the bound main setup is complete.
+        if metadata_location is not None:
+            unexpected.append(f"{metadata_location}: missing verified main setup for runtime metadata")
     return {"combined_reads": sorted(seen), "upstream_reads": sorted(upstream_seen), "support_reads": sorted(support_seen),
             "unexpected": sorted(set(unexpected)), "trace_sha256": trace_hash.hexdigest(),
             "traced_opens": count, "denied_control": denied, "facility": "landlock+strace"}
@@ -2190,8 +2257,16 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
         lines = raw.splitlines(keepends=True)
         imports_require(lines and lines[-1] == b"+++ exited with 0 +++\n", "incomplete_or_failed_import_trace")
         trace_hash.update(path.name.encode() + b"\0" + raw)
+        walk = RuntimeMetadataWalk()
         for number, line in enumerate(lines[:-1], start=1):
             imports_require(len(line) <= 16_384 and line.endswith(b"\n"), "invalid_import_trace_line")
+            eligible = (path.name != main or (tuple(control_events) == IMPORT_CONTROL_EVENTS
+                        and len(setup_events) == len(setup) and set(setup_events) == setup))
+            if walk.consume(line, number, eligible=eligible):
+                continue
+            if walk.start is not None:
+                findings["runtime_metadata"] = {"trace": path.name, "line": number, "reason": "invalid_walk"}
+                imports_require(False, "unapproved_import_setup_open")
             if re.fullmatch(rb"--- SIG[A-Z0-9]+ \{[^\n]*\} ---\n", line):
                 continue
             requested, target, error, flags, direct = worker_open(line.rstrip())
@@ -2263,7 +2338,11 @@ def imports_audit_traces(paths, job, pid, file_limit, findings=None):
                 opened_files.add(canonical)
                 if canonical.parent == config_dir and canonical.suffix == ".path":
                     config_counts[str(canonical)] = config_counts.get(str(canonical), 0) + 1
+        if walk.start is not None:
+            findings["runtime_metadata"] = {"trace": path.name, "line": walk.start, "reason": "incomplete_walk"}
+            imports_require(False, "unapproved_import_setup_open")
     imports_require("unexpected_read" not in findings, "unexpected_import_read")
+    # All secondary walks are provisional until this independent main gate.
     imports_require({path.name for path in paths} >= {main}
                     and len(setup_events) == len(setup) and set(setup_events) == setup,
                     "incomplete_import_setup_trace")

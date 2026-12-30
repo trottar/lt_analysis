@@ -607,6 +607,136 @@ BOOTSTRAP_DIR = "/etc/pki/tls/openssl.d"
 LIST_DIRECTORY = "O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_DIRECTORY"
 
 
+class RuntimeMetadataTests(unittest.TestCase):
+    @staticmethod
+    def walk(destination, first_fd=17, reverse=False):
+        root_flags = ["O_CLOEXEC", "O_PATH", "O_DIRECTORY"]
+        component_flags = ["O_NOFOLLOW", "O_PATH", "O_CLOEXEC"]
+        if reverse:
+            root_flags = ["O_RDONLY", *reversed(root_flags)]
+            component_flags = ["O_RDONLY", *reversed(component_flags)]
+        events = [f'openat(AT_FDCWD</fixture/worker>, "/", {"|".join(root_flags)}) = {first_fd}</>\n']
+        parent = "/"
+        components = destination.split("/")[1:]
+        for index, component in enumerate(components):
+            fd = first_fd + 3 * index
+            absolute = parent.rstrip("/") + "/" + component
+            result = (f"{fd + 3}<{absolute}>" if index < len(components) - 1
+                      else "-1 ENOENT (No such file or directory)")
+            events.append(f'openat({fd}<{parent}>, "{component}", {"|".join(component_flags)}) = {result}\n')
+            parent = absolute
+        return [event.encode() for event in events]
+
+    def test_runtime_metadata_is_bound_to_complete_worker_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            here = root / "worker"
+            (here / "scratch").mkdir(parents=True)
+            allowed, denied = root / "allowed", root / "denied"
+            allowed.touch()
+            denied.touch()
+            setup_flags = "O_PATH|O_NOFOLLOW|O_CLOEXEC"
+            read = trace_open(allowed, "O_RDONLY")
+            deny = trace_open(denied, "O_RDONLY", error="EACCES")
+            setup = [trace_open(path, setup_flags) for path in (allowed, here)]
+            controls = [read, trace_open(denied, "O_RDONLY"), *setup, read, deny, deny]
+            import_job = {"allow": str(allowed), "deny": str(denied), "read": [str(allowed)],
+                          "write": str(here), "list": [], "directory": str(here),
+                          "runtime": {"package": {"canonical": str(root)}}}
+            main, secondary = root / "access.82", root / "access.10"
+            exit_line = b"+++ exited with 0 +++\n"
+            all_walks = []
+            for index, destination in enumerate(
+                    ("/etc/userdb", "/run/userdb", "/run/host", "/usr/local/lib/userdb", "/usr/lib/userdb")):
+                all_walks.extend(self.walk(destination, first_fd=17 + index * 10, reverse=bool(index % 2)))
+
+            def imports(events, other=None, findings=None):
+                main.write_bytes(b"".join([*events, exit_line]))
+                if other is not None:
+                    secondary.write_bytes(b"".join([*other, exit_line]))
+                paths = [main] if other is None else [main, secondary]
+                # Exercise the trace classifier on Windows without POSIX custody syscalls.
+                context = (nullcontext() if os.name == "posix" else
+                           patch.object(owner, "imports_read", side_effect=lambda path, maximum: path.read_bytes()))
+                with context:
+                    return owner.imports_audit_traces(paths, import_job, 82, 65_536, findings)
+
+            walk = self.walk("/usr/local/lib/userdb")
+            altered = {
+                "root flags": [walk[0].replace(b"O_DIRECTORY", b"O_RDWR"), *walk[1:]],
+                "duplicate token": [*walk[:-1], walk[-1].replace(b"O_PATH", b"O_PATH|O_PATH")],
+                "write": [*walk[:-1], walk[-1].replace(b"O_PATH", b"O_WRONLY")],
+                "read-capable": [*walk[:-1], walk[-1].replace(b"O_PATH", b"O_RDONLY")],
+                "syscall": [*walk[:-1], walk[-1].replace(b"openat", b"openat2")],
+                "success at leaf": [*walk[:-1], walk[-1].split(b" = ")[0] + b" = 99</usr/local/lib/userdb>\n"],
+                "errno": [*walk[:-1], walk[-1].replace(b"ENOENT", b"EACCES")],
+                "parent fd": [*walk[:-1], walk[-1].replace(b"26<", b"27<")],
+                "parent annotation": [*walk[:-1], walk[-1].replace(b"</usr/local/lib>", b"</usr/lib>")],
+                "descriptor substitution": [walk[0], walk[1].replace(b"20</usr>", b"20</etc>"), *walk[2:]],
+                "alias": [*walk[:-1], walk[-1].replace(b'"userdb"', b'"alias/userdb"')],
+                "dot": [*walk[:-1], walk[-1].replace(b'"userdb"', b'"./userdb"')],
+                "unrelated": self.walk("/usr/local/lib/host"),
+                "missing step": [walk[0], *walk[2:]],
+                "truncated": walk[:-1],
+                "interleaved": [walk[0], read, *walk[1:]],
+            }
+            baseline = imports(controls, [])
+            result = imports([*controls, *all_walks, *walk], all_walks)
+            self.assertNotEqual(result["trace_sha256"], baseline["trace_sha256"])
+            self.assertEqual(result, {**baseline, "trace_sha256": result["trace_sha256"]})
+            findings = {}
+            with self.assertRaisesRegex(ValueError, "unapproved_import_setup_open"):
+                imports([*controls, *altered["parent fd"]], findings=findings)
+            self.assertEqual(findings["runtime_metadata"],
+                             {"trace": main.name, "line": len(controls) + len(walk), "reason": "invalid_walk"})
+            for reason, events in altered.items():
+                with self.subTest(audit="imports", reason=reason):
+                    with self.assertRaisesRegex(ValueError, "unapproved_import_setup_open"):
+                        imports([*controls, *events])
+            for events, other in (([*walk, *controls], None), (controls[:-1], walk),
+                                  ([*controls, walk[0]], walk[1:]), ([], walk)):
+                with self.assertRaises(ValueError):
+                    imports(events, other)
+            unapproved = root / "unapproved"
+            unapproved.touch()
+            with self.assertRaisesRegex(ValueError, "unexpected_import_read"):
+                imports([*controls, *walk, trace_open(unapproved, "O_RDONLY")])
+
+            for side in ("native", "portable", "negative"):
+                job = {"side": side, "directory": str(here), "read_paths": [str(allowed)], "support": {},
+                       "control": str(denied), "roles": {"fixture": {"path": str(allowed)}}}
+                expected_setup = setup if side == "native" else [*setup, trace_open(here / "scratch", setup_flags)]
+                actual = [*expected_setup, deny if side == "negative" else read]
+
+                def comparison(events, other=None):
+                    main.write_bytes(b"".join(events))
+                    if other is not None:
+                        secondary.write_bytes(b"".join(other))
+                    paths = [main] if other is None else [main, secondary]
+                    return owner.audit_traces(paths, job, {denied: "control"}, pid=82)
+
+                baseline = comparison(actual, [])
+                result = comparison([*actual, *all_walks, *walk], all_walks)
+                self.assertEqual(baseline["unexpected"], [])
+                self.assertEqual(baseline["denied_control"], side == "negative")
+                self.assertEqual(baseline["combined_reads"], [] if side == "negative" else ["fixture"])
+                self.assertNotEqual(result["trace_sha256"], baseline["trace_sha256"])
+                self.assertEqual(result, {**baseline, "trace_sha256": result["trace_sha256"]})
+                for reason, events in altered.items():
+                    with self.subTest(audit=side, reason=reason):
+                        if reason in {"duplicate token", "syscall"}:
+                            with self.assertRaisesRegex(ValueError, "worker open flags"):
+                                comparison([*actual, *events])
+                        else:
+                            self.assertTrue(comparison([*actual, *events])["unexpected"])
+                for events, other in (([*walk, *actual], None), ([], walk),
+                                      ([*actual, walk[0]], walk[1:]),
+                                      ([*actual, *walk, expected_setup[0]], None)):
+                    self.assertTrue(comparison(events, other)["unexpected"])
+                self.assertIn("unapproved", comparison(
+                    [*actual, *walk, trace_open(unapproved, "O_RDONLY")])["unexpected"])
+
+
 def bootstrap_trace_reads(cwd, directory_flags=LIST_DIRECTORY):
     events = [(path, "O_RDONLY") for path in ("/proc/sys/crypto/fips_enabled", BOOTSTRAP_FILE)]
     events += [(BOOTSTRAP_DIR, directory_flags), ("/etc/crypto-policies/back-ends/opensslcnf.config", "O_RDONLY")]
